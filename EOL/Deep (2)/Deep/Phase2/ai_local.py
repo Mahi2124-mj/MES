@@ -62,7 +62,6 @@ PAGES = {
     "bin-filling":       ("/bin-filling",        "Bin Filling",          ["bin filling", "bin"]),
     "shift-allocation":  ("/shift-allocation",   "Shift Allocation",     ["allocation", "manpower"]),
     "quality-dashboard": ("/quality-dashboard",  "Quality Dashboard",    ["quality dashboard", "quality"]),
-    "maintenance-dashboard": ("/maintenance-dashboard", "Maintenance Dashboard", ["maintenance"]),
     "logs":              ("/logs",               "Log Viewer",           ["log viewer", "logs"]),
     "six-sigma":         ("/six-sigma",          "6 Sigma",              ["six sigma", "6 sigma", "ball guide"]),
     "redbin-lock":       ("/redbin-lock",        "Red Bin Lock",         ["red bin"]),
@@ -319,10 +318,17 @@ def _views_sql(conn, lines, live=None, since=None):
         "faults": (
             "SELECT f.line_id, l.line_name::text AS line_name, z.zone_name::text AS zone_name, "
             "f.machine_name, f.fault_name, f.started_at, f.ended_at, "
-            "ROUND(COALESCE(f.duration_s,0))::int AS duration_s, f.record_date, f.shift_name "
+            # 2026-12-10: date basis = started_at::date, exactly like the Fault History page
+            # (routers/faults.py filters on h.started_at, not record_date).  record_date (the
+            # production-shift date) drifts ~2% from the page across shift/midnight boundaries.
+            "ROUND(COALESCE(f.duration_s,0))::int AS duration_s, f.started_at::date AS record_date, f.shift_name "
             "FROM mes_fault_history f JOIN mes_lines l ON l.id = f.line_id "
             "LEFT JOIN mes_zones z ON z.id = l.zone_id "
-            f"WHERE f.line_id = ANY({id_arr})"),
+            # 2026-12-07: same rule as the Fault History page (routers/faults.py) — a fault counts only
+            # when it stayed on >= 5 s, and not in the gap between shifts
+            "WHERE COALESCE(f.duration_s, EXTRACT(EPOCH FROM (now() - f.started_at))) >= 5 "
+            "AND left(upper(COALESCE(f.shift_name, '')), 3) <> 'GAP' "
+            f"AND f.line_id = ANY({id_arr})"),
         "py_bypass": (
             "SELECT line_id, line_name, zone_name, py_no, py_name, status, shift_name, "
             "detected_at, detected_at::date AS record_date, decided_by, decided_at, closed_at "
@@ -332,9 +338,11 @@ def _views_sql(conn, lines, live=None, since=None):
             "FROM mes_vcov_line_snap WHERE ts = (SELECT max(ts) FROM mes_vcov_line_snap) "
             f"AND line_id = ANY({id_arr})"),
         "comments": (
-            "SELECT c.line_id, l.line_name::text AS line_name, c.machine_name, c.part_code, "
+            "SELECT c.line_id, l.line_name::text AS line_name, z.zone_name::text AS zone_name, "
+            "c.machine_name, c.part_code, "
             "c.comment, c.author, c.leader_name, c.record_date, c.shift_name, c.created_at "
             "FROM mes_cycle_comments c JOIN mes_lines l ON l.id = c.line_id "
+            "LEFT JOIN mes_zones z ON z.id = l.zone_id "
             f"WHERE c.line_id = ANY({id_arr})"),
     }
     prefix = "WITH " + ",\n".join(f"{k} AS NOT MATERIALIZED ({v})" for k, v in views.items())
@@ -364,7 +372,7 @@ py_bypass(line_id, line_name, zone_name, py_no, py_name, status, shift_name, det
    -> poka-yoke (PY) bypass cases; status is WAITING (open), APPROVED, REJECTED or CLEARED
 cameras(line_id, line_name, zone_name, cameras, online, hung, offline, checked_at)
    -> camera status RIGHT NOW, one row per line (sum the columns for the plant)
-comments(line_id, line_name, machine_name, part_code, comment, author, leader_name,
+comments(line_id, line_name, zone_name, machine_name, part_code, comment, author, leader_name,
          record_date, shift_name, created_at)   -> remarks written on cycles
 
 LINE NAMES: {names}
@@ -413,8 +421,8 @@ RULES:
 - If the views cannot answer it, reply exactly: UNKNOWN
 
 EXAMPLES:
-Q: YSD-SS ka aaj ka production
-SELECT SUM(produced) AS produced FROM line_shift WHERE line_name ILIKE '%YSD-SS%' AND record_date = '{d0}'
+Q: YSD_SS ka aaj ka production
+SELECT SUM(produced) AS produced FROM line_shift WHERE line_name ILIKE '%YSD_SS%' AND record_date = '{d0}'
 Q: kal shift A me har line ka NG
 SELECT line_name, SUM(ng) AS ng FROM line_shift WHERE record_date = '{d1}' AND shift_name = 'A' GROUP BY line_name ORDER BY ng DESC LIMIT 10
 Q: is hafte sabse zyada breakdown kis line par
@@ -422,7 +430,7 @@ SELECT line_name, SUM(breakdown_s) AS breakdown_s FROM line_shift WHERE record_d
 Q: aaj sab lines ka OEE
 SELECT line_name, ROUND(AVG(oee),1) AS oee FROM line_shift WHERE record_date = '{d0}' GROUP BY line_name ORDER BY oee DESC LIMIT 10
 Q: Recliner zone ka is mahine ka production
-SELECT SUM(produced) AS produced FROM line_shift WHERE zone_name ILIKE '%Recliner%' AND record_date >= '{mo}'
+SELECT SUM(produced) AS produced FROM line_shift WHERE zone_name ILIKE '%RECLINER%' AND record_date >= '{mo}'
 Q: aaj kitne fault aaye
 SELECT COUNT(*) AS faults FROM faults WHERE record_date = '{d0}'
 Q: kal kaunsa fault sabse zyada aaya
@@ -431,36 +439,36 @@ Q: abhi kitne camera hung hain
 SELECT SUM(hung) AS hung, SUM(cameras) AS cameras FROM cameras
 Q: open bypass kitne hain
 SELECT COUNT(*) AS bypasses FROM py_bypass WHERE status = 'WAITING'
-Q: YCA-SS shift A vs shift B production aaj
-SELECT shift_name, SUM(produced) AS produced, SUM(ng) AS ng FROM line_shift WHERE line_name ILIKE '%YCA-SS%' AND record_date = '{d0}' GROUP BY shift_name ORDER BY shift_name
-Q: YJC-SS ka current model
-SELECT model, status FROM line_now WHERE line_name ILIKE '%YJC-SS%'
+Q: YCA_SS shift A vs shift B production aaj
+SELECT shift_name, SUM(produced) AS produced, SUM(ng) AS ng FROM line_shift WHERE line_name ILIKE '%YCA_SS%' AND record_date = '{d0}' GROUP BY shift_name ORDER BY shift_name
+Q: YJC_SS ka current model
+SELECT model, status FROM line_now WHERE line_name ILIKE '%YJC_SS%'
 Q: kaun si line abhi band hai
 SELECT line_name, status, updated_at FROM line_now WHERE status <> 'RUNNING' ORDER BY line_name
 Q: kal kitne bypass aaye  [date filter: record_date = '{d1}']
 SELECT COUNT(*) AS bypasses FROM py_bypass WHERE record_date = '{d1}'
 Q: kal sabse zyada bypass kis line par  [date filter: record_date = '{d1}']
 SELECT line_name, COUNT(*) AS bypasses FROM py_bypass WHERE record_date = '{d1}' GROUP BY line_name ORDER BY bypasses DESC LIMIT 10
-Q: YCA-SS pe kitne open bypass hain  [line: line_name = 'YCA-SS']
-SELECT COUNT(*) AS bypasses FROM py_bypass WHERE line_name = 'YCA-SS' AND status = 'WAITING'
+Q: YCA_SS pe kitne open bypass hain  [line: line_name = 'YCA_SS']
+SELECT COUNT(*) AS bypasses FROM py_bypass WHERE line_name = 'YCA_SS' AND status = 'WAITING'
 Q: is hafte sabse zyada fault kis machine pe  [date filter: record_date >= '{wk}'; group by machine_name]
 SELECT machine_name, COUNT(*) AS faults FROM faults WHERE record_date >= '{wk}' GROUP BY machine_name ORDER BY faults DESC LIMIT 10
-Q: YMC-SS pe kal kitne comments likhe  [line: line_name = 'YMC-SS'; date filter: record_date = '{d1}'; answer with COUNT(*) AS comments]
-SELECT COUNT(*) AS comments FROM comments WHERE line_name = 'YMC-SS' AND record_date = '{d1}'
-Q: seat slider zone ka is hafte ka production  [zone: zone_name = 'SEAT SLIDER'; date filter: record_date >= '{wk}']
-SELECT SUM(produced) AS produced FROM line_shift WHERE zone_name = 'SEAT SLIDER' AND record_date >= '{wk}'
+Q: YMC_SS pe kal kitne comments likhe  [line: line_name = 'YMC_SS'; date filter: record_date = '{d1}'; answer with COUNT(*) AS comments]
+SELECT COUNT(*) AS comments FROM comments WHERE line_name = 'YMC_SS' AND record_date = '{d1}'
+Q: seat slider zone ka is hafte ka production  [zone: zone_name = 'SEAT_SLIDER'; date filter: record_date >= '{wk}']
+SELECT SUM(produced) AS produced FROM line_shift WHERE zone_name = 'SEAT_SLIDER' AND record_date >= '{wk}'
 Q: is mahine plant me kitne NG  [date filter: record_date >= '{mo}']
 SELECT SUM(ng) AS ng FROM line_shift WHERE record_date >= '{mo}'
-Q: YJC-SS abhi chal rahi hai kya  [line: line_name = 'YJC-SS'; use view line_now]
-SELECT status, model, updated_at FROM line_now WHERE line_name = 'YJC-SS'
+Q: YJC_SS abhi chal rahi hai kya  [line: line_name = 'YJC_SS'; use view line_now]
+SELECT status, model, updated_at FROM line_now WHERE line_name = 'YJC_SS'
 Q: kal number 1 line kaunsi rahi production me  [date filter: record_date = '{d1}'; rank lines: GROUP BY line_name ORDER BY the value DESC]
 SELECT line_name, SUM(produced) AS produced FROM line_shift WHERE record_date = '{d1}' GROUP BY line_name ORDER BY produced DESC LIMIT 10
 Q: kis kis line pe production ruka hua hai  [use view line_now: status <> 'RUNNING']
 SELECT line_name, status, updated_at FROM line_now WHERE status <> 'RUNNING' ORDER BY line_name
-Q: YRA-SS ka kal A-B shift comparison  [line: line_name = 'YRA-SS'; date filter: record_date = '{d1}'; shift filter: both shifts — GROUP BY shift_name]
-SELECT shift_name, SUM(produced) AS produced, SUM(ng) AS ng FROM line_shift WHERE line_name = 'YRA-SS' AND record_date = '{d1}' GROUP BY shift_name ORDER BY shift_name
-Q: YFG-SS ka kal DT kitna  [line: line_name = 'YFG-SS'; date filter: record_date = '{d1}'; measure: SUM(total_loss_s)]
-SELECT SUM(total_loss_s) AS total_loss_s FROM line_shift WHERE line_name = 'YFG-SS' AND record_date = '{d1}'
+Q: YRA_SS ka kal A-B shift comparison  [line: line_name = 'YRA_SS'; date filter: record_date = '{d1}'; shift filter: both shifts — GROUP BY shift_name]
+SELECT shift_name, SUM(produced) AS produced, SUM(ng) AS ng FROM line_shift WHERE line_name = 'YRA_SS' AND record_date = '{d1}' GROUP BY shift_name ORDER BY shift_name
+Q: YFG_SS ka kal DT kitna  [line: line_name = 'YFG_SS'; date filter: record_date = '{d1}'; measure: SUM(total_loss_s)]
+SELECT SUM(total_loss_s) AS total_loss_s FROM line_shift WHERE line_name = 'YFG_SS' AND record_date = '{d1}'
 Q: fault history page kholo
 NAVIGATE: fault-history
 """
@@ -702,6 +710,17 @@ _HI_NUM_RX = re.compile(r"\b(" + "|".join(sorted(_HI_NUM, key=len, reverse=True)
 _SPELL = [(re.compile(r"\b(shft|shif|sft|shfit|shitf)\b", re.I), "shift"),
           (re.compile(r"\b(mnth|mth|mnt|monh)\b", re.I), "month"),
           (re.compile(r"\b(prdn|prodn|prdctn|prdction|prodction|prduction)\b", re.I), "production"),
+          # 2026-12-10: common typos/short forms the floor types, so they reach the instant path
+          (re.compile(r"\b(bypas|bypss|baypass|bipass|byepass|bypasss)\b", re.I), "bypass"),
+          (re.compile(r"\b(camra|camara|kamera|camaera|cemera|caemra)\b", re.I), "camera"),
+          (re.compile(r"\b(coment|coments|commnt|commnts|comnt|comnts)\b", re.I), "comment"),
+          (re.compile(r"\b(efficency|efficiancy|efficeincy|efficncy|eficiency|efficienc)\b", re.I), "efficiency"),
+          (re.compile(r"\b(runing|runnin|rnning|ruuning|runnning)\b", re.I), "running"),
+          (re.compile(r"\blos\b", re.I), "loss"),
+          (re.compile(r"\bchl\b", re.I), "chal"),
+          (re.compile(r"\brhi\b", re.I), "rahi"),
+          (re.compile(r"\brha\b", re.I), "raha"),
+          (re.compile(r"\brhe\b", re.I), "rahe"),
           (re.compile(r"(\w)['’]s\b"), r"\1")]                  # "loop pipe-line 2's" -> "loop pipe-line 2"
 
 
@@ -781,6 +800,24 @@ def _line_patterns(name):
         pats += [["lps"] + [t for t in nt if t.isdigit()], ["lps"], ["location", "pin"]]
     if name.upper() == "2UA RECLINER":
         pats.append(["2ua"])
+    # 16-Nov-2026 — maintenance-master names, and how the floor says them:
+    # SA_4W_YRA "yra 4way", YRA_RC "yra recliner", TWO_UA_REC "2ua recliner",
+    # TWO_UA_GEAR_LIFT "gear lifter", SA_PWM "nut welding", SA_LPS "lps".
+    up = name.upper()
+    m = re.fullmatch(r"SA_([46])W_(\w+)", up)
+    if m:
+        w, ln = m.group(1), m.group(2).lower()
+        pats += [[ln, "sa", f"{w}way"], [ln, f"{w}way"], [ln, "sa", f"{w}w"], [ln, f"{w}w"]]
+    m = re.fullmatch(r"(\w+?)_RC", up)
+    if m and up != "TWO_UA_RC":
+        ln = m.group(1).lower()
+        pats += [[ln, "recliner"], [ln, "rec"]]
+    if up == "TWO_UA_REC":
+        pats += [["2ua", "recliner"], ["2ua", "rec"], ["2ua"]]
+    if up == "TWO_UA_GEAR_LIFT":
+        pats += [["gear", "lifter"], ["gear", "lift"]]
+    if up == "SA_PWM":
+        pats += [["nut", "welding"], ["pwm"]]
     return [p for p in pats if p]
 
 
@@ -836,11 +873,19 @@ _ZONE_PATS = [
 def _find_zones(msg, zone_names):
     toks = _canon_tokens(msg)
     n = len(toks)
-    zl = {z.lower(): z for z in zone_names}
+    # 16-Nov-2026: zones carry the maintenance names (SEAT_SLIDER, TWO_UA …):
+    # match without separators; the old "ywd/2ua" words now mean TWO_UA.
+    _zk = lambda z: re.sub(r"[^a-z0-9]", "", (z or "").lower())   # noqa: E731
+    zl = {_zk(z): z for z in zone_names}
+    if "ywd2ua" not in zl and "twoua" in zl:
+        zl["ywd2ua"] = zl["twoua"]
+    # 25-Nov-2026: the maintenance master merged them into zone YWD
+    if "ywd2ua" not in zl and "ywd" in zl:
+        zl["ywd2ua"] = zl["ywd"]
     for pat, key in _ZONE_PATS:
         k = len(pat)
-        if key in zl and any(tuple(toks[i:i + k]) == pat for i in range(n - k + 1)):
-            return [zl[key]]
+        if _zk(key) in zl and any(tuple(toks[i:i + k]) == pat for i in range(n - k + 1)):
+            return [zl[_zk(key)]]
     joined = " " + " ".join(toks) + " "
     return [z for z in zone_names if " " + " ".join(_canon_tokens(z)) + " " in joined]
 
@@ -1005,7 +1050,8 @@ def _measures(t):
     add("setup", r"\bsetup\b")
     add("speed", r"\bspeed\s*loss\b")
     add("loss", r"\b(dt|downtime|down\s*time|loss|losses|lost|lose|stoppage)\b|kitni\s+der|kitna\s+(time|der)\s+(band|ruk)"
-                r"|\b(band|ruki|ruka|stop)\s+(rahi|raha|rhi|rha)\b|\bhow\s+long\b.*\b(stop|down|band)")
+                r"|\b(band|ruki|ruka|stop)\s+(rahi|raha|rhi|rha)\b|\bhow\s+long\b.*\b(stop|down|band)"
+                r"|\b(waste\w*|wastage|barbaad|barbad)\b|\btime\s+(waste|kharab)\b")
     add("ng", r"\b(ng|nok|reject\w*|rej|rejction|rejecton|rejection\w*|defect\w*|scrap)\b")
     add("ok", r"\bok\s*(count|qty|quantity|parts?|pcs|pieces?|cnt|production|maal|nos|output)\b|\bgood\s*(parts?|count|qty|pcs|pieces?|quantity|output|nos|maal)\b"
               r"|\bkitne\s+ok\b|\bok\s+(kitne|kitna)\b")
@@ -1068,7 +1114,7 @@ def _parse(msg, d0, shift_now, line_names=(), zone_names=()):
     bad = bool(p["measures"]) and p["measures"][0] in ("ng", "loss", "breakdown", "setup", "speed")
     desc = re.search(r"\b(number\s*(1|one|ek)|no\.?\s*1|top|sabse\s*(zyada|jyada|jada|zada|jyda|zyda|adhik|upar|uppar|aage|aagey|lamba|lambi|lambe)|zyada|jyada|zada|jyda|most|highest|max\w*|best|"
                      r"peak|maximum|lead\w*|topp\w*|longest|biggest|largest|heaviest)\b", tr) or (re.search(r"\b(worst|kharab|bekar)\b", tr) and bad)
-    asc = re.search(r"\b(sabse\s*kam|lowest|least|minimum|kam\s*se\s*kam|bottom\w*|neeche|ghatiya|poor|poorest|poorly|weakest|low|sabse\s+(peeche|piche|pichhe|peechhe|neeche)|min\s+(oee|output|production|prod)|last(?!\s+(week|wk|month|mahine|mahina|hafte|hafta|shift|year|saal|day|din|\d)))\b", tr) \
+    asc = re.search(r"\b(sabse\s*kam|lowest|least|minimum|kam\s*se\s*kam|bottom\w*|neeche|ghatiya|poor|poorest|poorly|weakest|low|sabse\s+(peeche|piche|pichhe|peechhe|neeche)|min\s+(oee|output|production|prod|eff\w*)|last(?!\s+(week|wk|month|mahine|mahina|hafte|hafta|shift|year|saal|day|din|\d)))\b", tr) \
         or (re.search(r"\b(worst|kharab|bekar)\b", tr) and not bad)
     line_q = re.search(r"\b(kis|kaunsi|konsi|kounsi|kaun\s*si|which|what)\s+line|\bline\s+(kaun|kaunsi|konsi)\b|\bline\s+(kaunsi|konsi|kounsi|kaun\s*si|ne)\b"
                        r"|\b(best|top|worst|bottom\w*|lowest|least|highest|min|max|number\s*1|no\.?\s*1)\s+(\w+\s+){0,2}lines?\b"
@@ -1166,12 +1212,11 @@ def _plan_sql(msg, p, d0):
         conds = [c for c in conds if c]
         return (" WHERE " + " AND ".join(conds)) if conds else ""
     if subj == "cameras":
-        if p["zone"]:
-            return None
+        # zone scope is handled too (the cameras view carries zone_name) — 2026-12-10
         return (f"SELECT COALESCE(SUM(hung),0) AS hung, COALESCE(SUM(cameras),0) AS cameras FROM cameras"
                 + where(scope))
     if subj == "bypass":
-        if p["zone"] or p["rank"]:
+        if p["rank"]:
             return None
         if p["open"]:
             return "SELECT COUNT(*) AS bypasses FROM py_bypass" + where(scope + ["status = 'WAITING'"])
@@ -1179,12 +1224,12 @@ def _plan_sql(msg, p, d0):
             return None
         return "SELECT COUNT(*) AS bypasses FROM py_bypass" + where(scope + [date_c])
     if subj == "comments":
-        if p["zone"] or re.search(r"\b(dikhao|show|list|kya\s+likha|padh\w*|latest|recent|read)\b", msg.lower()):
+        if re.search(r"\b(dikhao|show|list|kya\s+likha|padh\w*|latest|recent|read)\b", msg.lower()):
             return None
         return "SELECT COUNT(*) AS comments FROM comments" + where(scope + [date_c])
     if subj == "faults":
-        if p["zone"]:
-            return None
+        # 2026-12-10: zone-wide fault counts ("loop pipe me aaj kitne fault") are code-routed —
+        # the faults view carries zone_name, so scope already holds zone_name = '<ZONE>'.
         sh = [f"shift_name = '{p['shift']}'"] if p["shift"] in ("A", "B") else []
         if p["shift"] == "both":
             return None
@@ -1330,14 +1375,36 @@ def answer(message, user, history=None, context=None):
         if key and " ".join(bare) in set(PAGES[key][2]) | {PAGES[key][1].lower(), key.replace("-", " ")}:
             return _nav_reply(key)
 
+    # 2026-12-10 — a little warmth (operator: "warmly bhi bta sakta h… real assistant jaisa").
+    # Greetings / thanks / "who are you" get a friendly reply instead of the data path.
+    # Guarded: only a SHORT message with no data/subject word, so a real question never lands here.
+    low = msg.lower()
+    if msg and not _SUBJECT_WORDS.search(low) and not _DATA_WORDS.search(low) and len(_norm_tokens(msg)) <= 5:
+        if re.search(r"^\W*(hi+|hello+|hey+|heyy|yo+|namaste|namaskar|salaa?m|ram\s*ram|"
+                     r"good\s*(morning|afternoon|evening|day)|gm|gud\s*(mrng|mrning))\b", low):
+            return {"reply": "Hello! 👋 I'm your MES assistant. Ask me anything about production, OEE, "
+                             "NG, losses, faults, PY bypass, cameras or comments — for one line or the "
+                             "whole plant. What would you like to see?", "provider": "local"}
+        if re.search(r"\b(thanks?|thank\s*(you|u)|thx|thnx|tysm|shukriya|shukria|dhanyavad|"
+                     r"great|nice|perfect|awesome|badhiya|accha\s*kaam|good\s*(job|work)|well\s*done)\b", low):
+            return {"reply": "You're welcome! 🙂 Glad I could help — just ask whenever you need another "
+                             "number from the plant.", "provider": "local"}
+        if re.search(r"\b(who\s*(are|r)\s*(you|u)|what\s*(can|do)\s*you\s*do|tum\s*kaun|aap\s*kaun|"
+                     r"kya\s*kar\s*sakte|kaise\s*ho|how\s*are\s*you|help|madad)\b", low):
+            return {"reply": "I'm your MES assistant 🙂 I read the plant's live data and answer in "
+                             "seconds — production, OK/NG, OEE, availability, losses, faults, PY bypass, "
+                             "cameras and comments, per line or plant-wide, and I can open any page for "
+                             "you. Try \"YNC-SS OEE today\" or \"loop pipe faults today\".", "provider": "local"}
+
     prod_day, shift = _prod_day_and_shift()
     with get_conn() as conn:
         cur = dict_cursor(conn)
         lines = _scoped_lines(cur, user)
         conn.rollback()
         if not lines:
-            return {"reply": "No lines are assigned to you, so there is no data I can show.",
-                    "provider": "local"}
+            return {"reply": "It looks like no lines are assigned to your login yet, so I don't have "
+                             "any data to show just now 🙂 Ask your admin to add your lines and I'll be "
+                             "ready to help.", "provider": "local"}
         live_f = _LIVE_POOL.submit(_live_rows, lines)      # runs while the model thinks
         system = _SYSTEM.format(
             schema=_schema_text(lines, prod_day, shift),
@@ -1408,11 +1475,13 @@ def answer(message, user, history=None, context=None):
             key = text.split(":", 1)[-1].strip().strip(".").lower()
             if key in PAGES:
                 return _nav_reply(key)
-            return {"reply": "I could not tell which page to open.", "provider": "local"}
+            return {"reply": "I wasn't sure which page you meant 🙂 Tell me the page name "
+                             "(e.g. \"fault history\", \"video coverage\") and I'll open it.", "provider": "local"}
         if text.upper().startswith("UNKNOWN") or not text:
-            return {"reply": "I can't answer that from the plant data I can read. I can do "
-                             "production, NG, OEE, losses, faults, PY bypass, cameras and "
-                             "comments, per line or for the plant.", "provider": "local"}
+            return {"reply": "That one's a little outside what I can read from the plant data 🙂 "
+                             "But I'm quick with production, NG, OEE, losses, faults, PY bypass, "
+                             "cameras and comments — per line, per zone or for the whole plant. "
+                             "Ask me any of those!", "provider": "local"}
 
         if re.search(r"group\s+by\s+shift_name", text, re.I):
             text = re.sub(r"\s+LIMIT\s+1\s*$", "", text, flags=re.I)
@@ -1444,8 +1513,9 @@ def answer(message, user, history=None, context=None):
         print(f"[AI-LOCAL] {took:.1f}s user={user.get('username')} q={msg[:60]!r} "
               f"{'ERR ' + err if err else str(len(rows)) + ' rows'}", flush=True)
         if err:
-            return {"reply": "I couldn't get that from the data. Try naming the line and "
-                             "the day, e.g. \"YNC-SS production today\".",
+            return {"reply": "Hmm, I couldn't quite pin that one down 🙂 Tell me the line (or zone) "
+                             "and the day and I'll pull it straight up — e.g. \"YNC-SS production today\", "
+                             "\"loop pipe faults today\" or \"recliner OEE kal\".",
                     "provider": "local", "sql": text, "error": err}
         reply = _header(text) + "\n" + _format_rows(rows)
         extra = _by_shift(conn, prefix, allowed, text, rows)
