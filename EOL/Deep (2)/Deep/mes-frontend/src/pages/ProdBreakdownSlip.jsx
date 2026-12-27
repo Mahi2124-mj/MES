@@ -3,11 +3,17 @@
 //   first (PENDING_PRODUCTION). Production fills its half in the EXACT Toyota
 //   Boshoku "BREAK DOWN SLIP" (TBDI/MAINT/F/001) format — same as 9965 — and
 //   submits → PENDING_MAINTENANCE. Backed by /api/prod-breakdown-slips/*.
-import { useEffect, useState, useCallback, useRef, useMemo } from "react";
+import { Fragment, useEffect, useState, useCallback, useRef, useMemo } from "react";
 import { api } from "../api/client";
 import { useAuth } from "../context/AuthContext";
 import PageTopbar from "../components/PageTopbar";
 import SlipVideo from "../components/SlipVideo";
+import RetroCheckList from "../components/RetroCheckList";
+import ZoneLineChips from "../components/ZoneLineChips";
+import { useZoneLine } from "../utils/zoneLine";
+import DateInput from "../components/DateInput";
+
+const slipZone = (r) => r.zone, slipLine = (r) => r.line;
 
 const ageTxt = (d, t) => {
   if (!d) return "";
@@ -21,7 +27,7 @@ const ageTxt = (d, t) => {
 };
 
 // production-editable fields on an AUTO slip (rest come from ANDON, locked)
-const EDITABLE = new Set(["machine_no", "line_leader_name", "machine_operator_name", "model_no",
+const EDITABLE = new Set(["machine_no", "line_leader_name", "machine_operator_name", "model_no", "tool_no",
                           // frequency: read-only since 2026-10-08 (operator)
                           "category", "problem_reported_by_production",
                           "bd_attended_by"]);
@@ -56,8 +62,23 @@ export default function ProdBreakdownSlip() {
   const autoOp = useRef("");
   const [saving, setSaving] = useState(false);
   const [toast, setToast] = useState(null);
+  // 2026-11-19 — "Retro check" tab: the back side of every closed slip
+  // (production fills, Quality signs).  A Quality-only login sees just that tab.
+  // ?tab=retro opens the Retro check tab (Supervisor wall → Pending Tasks)
+  const [tab, setTab] = useState(() => {
+    try { return new URLSearchParams(window.location.search).get("tab") === "retro" ? "retro" : "slips"; }
+    catch { return "slips"; }
+  });
+  // ?slip=<src>:<id> (Supervisor wall → Pending Tasks → Open): that slip opens by itself
+  const urlSlip = useMemo(() => {
+    try { return new URLSearchParams(window.location.search).get("slip") || ""; } catch { return ""; }
+  }, []);
+  const urlSlipDone = useRef(false);
+  const [rtInfo, setRtInfo] = useState(null);       // { counts, can_fill, can_sign }
+  const qualityOnly = !!(rtInfo && rtInfo.can_sign && !rtInfo.can_fill);
+  useEffect(() => { if (qualityOnly) setTab("retro"); }, [qualityOnly]);
 
-  const flash = (msg, kind = "ok") => { setToast({ msg, kind }); setTimeout(() => setToast(null), 3500); };
+  const flash =(msg, kind = "ok") => { setToast({ msg, kind }); setTimeout(() => setToast(null), 3500); };
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -71,36 +92,16 @@ export default function ProdBreakdownSlip() {
   // 2026-10-08 — ZONE / LINE buttons like Shift Compile, each with how many
   // slips are pending there.  Built from the pending list itself, so a button
   // appears only where something is pending; "" = all.
-  const [zoneSel, setZoneSel] = useState("");
-  const [lineSel, setLineSel] = useState("");
-  const zoneGroups = useMemo(() => {
-    const zs = new Map();
-    for (const r of rows) {
-      const z = r.zone || "—", l = r.line || "—";
-      if (!zs.has(z)) zs.set(z, { name: z, count: 0, lines: new Map() });
-      const g = zs.get(z);
-      g.count += 1;
-      g.lines.set(l, (g.lines.get(l) || 0) + 1);
-    }
-    return [...zs.values()].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name))
-      .map(g => ({ ...g, lines: [...g.lines.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])) }));
-  }, [rows]);
-  // a refresh can empty the selected zone / line → fall back to all
-  useEffect(() => {
-    const g = zoneGroups.find(z => z.name === zoneSel);
-    if (zoneSel && !g) { setZoneSel(""); setLineSel(""); }
-    else if (lineSel && !(g ? g.lines : zoneGroups.flatMap(z => z.lines)).some(([l]) => l === lineSel)) setLineSel("");
-  }, [zoneGroups, zoneSel, lineSel]);
-  const lineChoices = zoneSel
-    ? (zoneGroups.find(z => z.name === zoneSel)?.lines || [])
-    : zoneGroups.flatMap(z => z.lines).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
-  const shown = rows.filter(r => (!zoneSel || (r.zone || "—") === zoneSel)
-                              && (!lineSel || (r.line || "—") === lineSel));
+  // 2026-11-26: the chips are the shared ZoneLineChips (also on the Retro check tab and Awaiting Approval)
+  const zf = useZoneLine(rows, slipZone, slipLine);
+  const shown = rows.filter(zf.match);
 
   // Operator(s) Shift Allocation put on this machine for the slip's shift.
-  const lookupOperator = useCallback(async (s, machineName) => {
-    if (!s || !String(machineName || "").trim()) return [];
-    const q = new URLSearchParams({ line: s.line || "", machine_name: machineName });
+  const lookupOperator = useCallback(async (s, machineName, machineNo) => {
+    if (!s || !String(machineName || machineNo || "").trim()) return [];
+    const q = new URLSearchParams({ line: s.line || "", machine_name: machineName || "" });
+    // 16-Nov-2026: the machine no. finds the Shift Allocation column exactly
+    if (machineNo) q.set("machine_no", String(machineNo));
     const d0 = s.slip_date || s.bd_start_date;
     if (d0) q.set("date", String(d0).slice(0, 10));
     if (s.shift) q.set("shift", s.shift);
@@ -135,7 +136,7 @@ export default function ProdBreakdownSlip() {
       .catch(() => {});
     // ANDON usually sends the machine already → fill its operator straight away
     if (t.machine_name && !String(t.machine_operator_name || "").trim()) {
-      lookupOperator(t, t.machine_name).then(applyOperator);
+      lookupOperator(t, t.machine_name, t.machine_no).then(applyOperator);
     }
     // machine master for this (zone, line) → MACHINE NO. dropdown
     setMachines([]);
@@ -174,6 +175,16 @@ export default function ProdBreakdownSlip() {
       setSignature(leaderSign(opts, name) || d.leader?.signature_image || null);
     } catch { /* allocation missing is normal — leave the fields editable */ }
   };
+  useEffect(() => {
+    if (urlSlipDone.current || !urlSlip || tab !== "slips" || loading) return;
+    const m = /^([A-Za-z_-]+):(\d+)$/.exec(urlSlip);
+    if (!m) { urlSlipDone.current = true; return; }
+    urlSlipDone.current = true;
+    const r = rows.find(x => x.src === m[1] && String(x.id) === m[2]);
+    if (r) zf.pick(r.zone, r.line);
+    open(r || { id: Number(m[2]), src: m[1] });
+  }, [urlSlip, tab, loading, rows]);           // eslint-disable-line react-hooks/exhaustive-deps
+
 
   // Picking (or typing) a leader stamps that leader's signature from Employee
   // Master straight away; a typed name that is no leader gets no signature.
@@ -196,7 +207,7 @@ export default function ProdBreakdownSlip() {
     setSlip(s => ({ ...s, machine_no: mno, machine_name: hit ? hit.machine_name : s.machine_name,
                     ...(L && !String(s.line_leader_name || "").trim() ? { line_leader_name: L.name } : {}) }));
     if (L && !String(slip?.line_leader_name || "").trim()) setSignature(L.sign);
-    if (hit?.machine_name && slip) lookupOperator(slip, hit.machine_name).then(applyOperator);
+    if (hit?.machine_name && slip) lookupOperator(slip, hit.machine_name, hit.machine_no).then(applyOperator);
   };
 
   const submit = async () => {
@@ -211,6 +222,7 @@ export default function ProdBreakdownSlip() {
           line_leader_name: slip.line_leader_name,
           machine_operator_name: slip.machine_operator_name,
           model_no: slip.model_no,
+          tool_no: slip.tool_no || "",          // optional (9965 format, 22-12)
           category: slip.category,
           frequency: Number(slip.frequency) || 1,
           problem_reported_by_production: slip.problem_reported_by_production,
@@ -245,6 +257,24 @@ export default function ProdBreakdownSlip() {
     <div style={{ padding: "18px 22px 60px", color: "#0f172a" }}>
       <PageTopbar leading="Production" accent="Breakdown Slip" />
 
+      <div style={{ display: "flex", gap: 8, margin: "14px 0 4px", flexWrap: "wrap" }}>
+        {!qualityOnly && (
+          <button onClick={() => setTab("slips")} style={tabBtn(tab === "slips")}>
+            Breakdown slips <span style={badge(tab === "slips")}>{rows.length}</span>
+          </button>
+        )}
+        <button onClick={() => setTab("retro")} style={tabBtn(tab === "retro")}>
+          Retro check <span style={badge(tab === "retro")}>
+            {rtInfo ? (qualityOnly ? rtInfo.counts.quality : rtInfo.counts.production) : "…"}
+          </span>
+        </button>
+      </div>
+
+      <div style={{ display: tab === "retro" ? "block" : "none" }}>
+        <RetroCheckList token={token} active={tab === "retro"} onInfo={setRtInfo} openKey={tab === "retro" ? urlSlip : ""} />
+      </div>
+
+      {tab === "slips" && (<>
       <div style={{ display: "flex", alignItems: "center", gap: 10, margin: "14px 0 10px" }}>
         <span style={{ fontWeight: 800, fontSize: 15 }}>Pending — production to fill</span>
         <span style={{ background: rows.length ? "#fee2e2" : "#dcfce7", color: rows.length ? "#b91c1c" : "#15803d",
@@ -253,33 +283,7 @@ export default function ProdBreakdownSlip() {
       </div>
 
       {/* ZONE / LINE buttons (like Shift Compile) — pending count on each */}
-      {rows.length > 0 && (<>
-        <div style={{ fontSize: 12, fontWeight: 700, color: "#64748b", margin: "6px 0 6px" }}>ZONE</div>
-        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 12 }}>
-          <button onClick={() => { setZoneSel(""); setLineSel(""); }} style={pill(!zoneSel)}>
-            All <span style={badge(!zoneSel)}>{rows.length}</span>
-          </button>
-          {zoneGroups.map(z => (
-            <button key={z.name} onClick={() => { setZoneSel(z.name); setLineSel(""); }}
-              style={pill(zoneSel === z.name)}>
-              {z.name.replace(/_/g, " ")} <span style={badge(zoneSel === z.name)}>{z.count}</span>
-            </button>
-          ))}
-        </div>
-        <div style={{ fontSize: 12, fontWeight: 700, color: "#64748b", margin: "6px 0 6px" }}>LINE</div>
-        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 14 }}>
-          <button onClick={() => setLineSel("")} style={pill(!lineSel)}>
-            All lines <span style={badge(!lineSel)}>
-              {zoneSel ? (zoneGroups.find(z => z.name === zoneSel)?.count || 0) : rows.length}
-            </span>
-          </button>
-          {lineChoices.map(([l, n]) => (
-            <button key={l} onClick={() => setLineSel(l)} style={pill(lineSel === l)}>
-              {l.replace(/_/g, "-")} <span style={badge(lineSel === l)}>{n}</span>
-            </button>
-          ))}
-        </div>
-      </>)}
+      <ZoneLineChips f={zf} />
 
       <div style={{ border: "1px solid #e5e7eb", borderRadius: 14, background: "#fff", overflow: "hidden", maxWidth: 900 }}>
         {loading && <div style={{ padding: 16, color: "#94a3b8" }}>Loading…</div>}
@@ -310,6 +314,7 @@ export default function ProdBreakdownSlip() {
           </div>
         ))}
       </div>
+      </>)}
 
       {/* ── SLIP MODAL — exact Toyota Boshoku BREAK DOWN SLIP format ── */}
       {/* 2026-11-03 — closes only with × or Cancel: a stray tap outside the slip
@@ -368,6 +373,11 @@ export default function ProdBreakdownSlip() {
                   readOnly={!ed("machine_operator_name")} onChange={set("machine_operator_name")} />
                 <Cell label="MACHINE NAME" wrap value={slip.machine_name} readOnly />
                 <Cell label="MODEL NO." value={slip.model_no} readOnly={!ed("model_no")} onChange={set("model_no")} />
+                {/* 2026-12-24 — 9965 slip format (22-12): optional, an empty value never blocks Submit */}
+                <Cell label="TOOL / JIG / FIXTURE NO. / POP RIVET GUN NO." k="tool_no" value={slip.tool_no}
+                  readOnly={!ed("tool_no")} onChange={set("tool_no")} />
+                <div className="bds-cell bds-cell-blank" />
+                <div className="bds-cell bds-cell-blank" />
               </div>
 
               {/* The leader's signature, stamped as soon as a leader is picked.
@@ -402,7 +412,10 @@ export default function ProdBreakdownSlip() {
                   carries "( ADJUSTMENT )". */}
               {[{ code: "A", desc: "MACHINE OR LINE HAS STOPPED AND PRODUCTION LOSS DIRECTLY" },
                 { code: "B", desc: "MACHINE RUNNING WITH PRODUCTION LOSS ( PRODUCTION EFFECTED )" },
-                { code: "C", desc: "ADJUSTMENT" }].map(c => (
+                { code: "C", desc: "ADJUSTMENT" },
+                // 2026-11-18 — D added on the 9965 slip: kept on record only,
+                // not a breakdown (9965 leaves it out of KPI / CAPA).
+                { code: "D", desc: "NEW MACHINE TRIAL" }].map(c => (
                 <div key={c.code} className="bds-cat-row">
                   <div className="bds-cat-cell-code">{c.code} CATEGORY B/D :-</div>
                   <div className="bds-cat-cell-desc">{c.desc}</div>
@@ -414,15 +427,15 @@ export default function ProdBreakdownSlip() {
                 </div>
               ))}
 
-              {/* time + date grid 3×3 */}
-              <div className="bds-grid bds-grid-3">
+              {/* time + date grid: 2 rows of 4, same as the 9965 slip (22-12-2026).
+                  FREQUENCY is not shown but still saved. */}
+              <div className="bds-grid bds-grid-3 bds-grid-time">
                 <Cell label="B/D START TIME" type="time" value={slip.bd_start_time} readOnly />
                 <Cell label="B/D RECEIVED TIME" type="time" value={slip.bd_received_time} readOnly />
                 <Cell label="RESPONSE TIME ( MIN )" type="number" value={slip.response_time_minutes} readOnly />
+                <Cell label="B/D START DATE" type="date" value={slip.bd_start_date} readOnly />
                 <Cell label="B/D OK TIME" type="time" value={slip.bd_ok_time} readOnly />
                 <Cell label="M/C DOWN TIME ( MIN )" type="number" value={slip.mc_down_time_minutes} readOnly />
-                <Cell label="FREQUENCY" type="number" value={Number(slip.frequency) || 1} readOnly />
-                <Cell label="B/D START DATE" type="date" value={slip.bd_start_date} readOnly />
                 <Cell label="B/D END DATE" type="date" value={slip.bd_end_date} readOnly />
                 <div />
               </div>
@@ -479,10 +492,10 @@ export default function ProdBreakdownSlip() {
 }
 
 // ── BdsCell / BdsRow — copied from the 9965 ClosureFormModal ──────────────
-function Cell({ label, value, type = "text", readOnly, onChange, wrap, options }) {
+function Cell({ label, value, type = "text", readOnly, onChange, wrap, options, k }) {
   const up = (v) => (type === "text" && typeof v === "string" ? v.toUpperCase() : v);
   return (
-    <div className="bds-cell">
+    <div className="bds-cell" data-k={k}>
       <div className="bds-cell-label">{label} :-</div>
       <div className="bds-cell-input">
         {options?.length ? (
@@ -496,9 +509,16 @@ function Cell({ label, value, type = "text", readOnly, onChange, wrap, options }
           </select>
         ) : wrap ? (
           <div style={{ padding: "6px 10px", fontSize: 12, fontWeight: 600, color: "#0f172a", lineHeight: 1.35,
-            whiteSpace: "normal", overflowWrap: "break-word", display: "flex", alignItems: "center", minHeight: 34 }}>
-            {value ?? ""}
+            whiteSpace: "normal", overflowWrap: "anywhere", display: "flex", alignItems: "center", minHeight: 34,
+            minWidth: 0 }}>
+            {/* 2026-11-17 — a line break may come after each "_", so a long
+                machine name wraps at its words, never stretching the sheet */}
+            <span>{String(value ?? "").split("_").map((p, i, a) =>
+              i < a.length - 1 ? <Fragment key={i}>{p}_<wbr /></Fragment> : <Fragment key={i}>{p}</Fragment>)}</span>
           </div>
+        ) : type === "date" ? (
+          <DateInput value={value ?? ""} disabled={readOnly} style={{ width: "100%" }}
+            onChange={(e) => onChange?.(e.target.value)} />
         ) : (
           <input type={type} value={value ?? ""} disabled={readOnly}
             onChange={(e) => onChange?.(up(e.target.value))} />
@@ -586,14 +606,15 @@ function AttendPicker({ value, people, shift, readOnly, onChange }) {
 
 // ZONE / LINE pills — same look as Shift Compile; the count badge is red while
 // anything is pending there.
-const pill = (on) => ({ background: on ? "#2563eb" : "#fff", color: on ? "#fff" : "#334155",
-  border: `1px solid ${on ? "#2563eb" : "#cbd5e1"}`, borderRadius: 999, padding: "7px 16px",
-  fontSize: 14, fontWeight: 600, cursor: "pointer", display: "inline-flex", alignItems: "center", gap: 8 });
 const badge = (on) => ({ background: on ? "#fff" : "#fee2e2", color: on ? "#1d4ed8" : "#b91c1c",
   borderRadius: 999, padding: "0 8px", fontSize: 12, fontWeight: 800, lineHeight: "20px", minWidth: 20,
   textAlign: "center" });
+// 2026-11-19 — page tabs: Breakdown slips | Retro check
+const tabBtn = (on) => ({ background: on ? "#0f172a" : "#fff", color: on ? "#fff" : "#334155",
+  border: `1.5px solid ${on ? "#0f172a" : "#cbd5e1"}`, borderRadius: 10, padding: "9px 18px",
+  fontSize: 14.5, fontWeight: 800, cursor: "pointer", display: "inline-flex", alignItems: "center", gap: 8 });
 
-const btnPrimary = { background: "#2563eb", color: "#fff", border: "1px solid #2563eb", borderRadius: 8,
+const btnPrimary ={ background: "#2563eb", color: "#fff", border: "1px solid #2563eb", borderRadius: 8,
   padding: "10px 20px", fontSize: 14, fontWeight: 700, cursor: "pointer" };
 const btnGhost = { background: "#fff", color: "#2563eb", border: "1px solid #bfdbfe", borderRadius: 8,
   padding: "8px 14px", fontSize: 13, cursor: "pointer", fontWeight: 600 };
@@ -615,10 +636,23 @@ const BDS_CSS = `
   @media print { .bds-video-btn, .bds-slip-id { display:none !important; } }
   .bds-body { padding:0; max-height:74vh; overflow-y:auto; background:#fff; font-family:'Barlow',sans-serif; color:#0f172a; font-size:11px; }
   .bds-grid { display:grid; border-top:1.5px solid #0f172a; border-left:1.5px solid #0f172a; }
-  .bds-grid-3 { grid-template-columns: 1fr 1fr 1fr; }
+  /* 2026-11-17 (operator: "machine no select karte hi sheet ka alignment kharab")
+     minmax(0,1fr): three EQUAL columns whatever the text.  Plain 1fr could not
+     shrink below its longest word, so LOWER_RAIL_GREASING_AND_QR_PRINTING
+     widened the middle column and pushed DATE / LEADER / MODEL off the panel. */
+  .bds-grid-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .bds-cell[data-k="tool_no"] .bds-cell-label { width:150px; min-width:150px; max-width:150px; flex:0 0 150px; white-space:normal; line-height:1.25; }
   .bds-cell { display:flex; align-items:stretch; border-right:1.5px solid #0f172a; border-bottom:1.5px solid #0f172a; min-height:36px; }
   .bds-cell-label { background:#f1f5f9; padding:6px 8px; font-size:10px; font-weight:800; color:#0f172a; letter-spacing:.02em; min-width:140px; display:flex; align-items:center; border-right:1px solid #cbd5e1; }
-  .bds-cell-input { flex:1; padding:0; }
+  .bds-cell-input { flex:1; padding:0; min-width:0; }
+  /* narrow screens (the 9:16 wall panel): labels wrap onto 2 lines in a 100 px
+     column ("MACHINE OPERATOR / NAME :-") so every input box gets more width */
+  @media (max-width: 900px) {
+    .bds-grid-3 .bds-cell-label { min-width:0; flex:0 0 100px; width:100px; white-space:normal; line-height:1.25; }
+  }
+  .bds-grid-time { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .bds-grid-time .bds-cell-label { min-width:0; flex:0 0 118px; width:118px; }
+  @media (max-width: 900px) { .bds-grid-time .bds-cell-label { flex:0 0 92px; width:92px; white-space:normal; line-height:1.25; } }
   .bds-cell-input input { width:100%; height:100%; min-height:34px; border:none; outline:none; background:transparent; padding:6px 10px; font-size:12px; font-weight:600; color:#0f172a; font-family:inherit; box-sizing:border-box; }
   .bds-cell-input input:disabled { color:#0f172a; opacity:1; }
   .bds-cat-head { display:grid; grid-template-columns: 1fr 110px; background:#f1f5f9; border-left:1.5px solid #0f172a; border-right:1.5px solid #0f172a; padding:6px 10px; font-weight:800; font-size:11px; color:#0f172a; align-items:center; }

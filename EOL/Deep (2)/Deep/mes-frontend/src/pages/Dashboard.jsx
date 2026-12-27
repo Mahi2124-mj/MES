@@ -5,7 +5,8 @@ import AIAssistant   from "../components/AIAssistant";
 import OperatorBadge from "../components/OperatorBadge";
 import ManpowerAlertBanner from "../components/ManpowerAlertBanner";
 import { LanRefreshSlot } from "../components/LanRefresh";
-import { ClosureFormModal } from "./MaintenanceDashboard";
+import { ClosureFormModal } from "../components/ClosureFormModal";
+import DateInput from "../components/DateInput";
 
 // 2026-10-07 — live andon call colour by its status (same palette as the
 // MANAGEMENT timeline): Maintenance red, Toolroom pink, Quality orange,
@@ -53,6 +54,31 @@ function Btn({ children, onClick, variant = "ghost" }) {
 }
 
 // ─── Detail Modal ─────────────────────────────────────────────────────────────
+// 24-12-2026 (operator: "jo management dashboard par wo hi yahan show ho ... jis par bhi ideal cycle time 14.1 hai and
+// aage jis bhi line par 14.1 update ho"): on a line whose ideal CT is 14.1 s the Plan here = the Management dashboard's
+// (ControlBoardView tPlan): the collector's stored plan of every hour started so far (hour_*_plan, the OT slot left
+// out); no plan this shift or no slots = shift_plan_completed, as there.  Other lines keep their own plan.
+const PLAN_AS_MGMT_CT = 14.1;
+function isMgmtPlanLine(detail) {
+  const ct = Number(detail?.plc_config?.ideal_cycle_time);
+  return Number.isFinite(ct) && Math.abs(ct - PLAN_AS_MGMT_CT) < 0.005;
+}
+function mgmtPlan(rt, detail, shift, now) {
+  const spc = rt?.shift_plan_completed || 0;
+  const cfg = (detail?.shifts || []).find(s => s.shift_name === shift);
+  const slots = (detail?.hourly_slots || []).filter(s => s.shift_name === shift && !/_ot$/i.test(s.db_column_prefix || ""));
+  if (!(spc > 0) || !slots.length) return spc;
+  const toMin = t => { const [h, m] = String(t || "00:00").split(":").map(Number); return (h || 0) * 60 + (m || 0); };
+  const sStart = toMin(cfg?.start_time || "08:30");
+  const d = now || new Date();
+  const nowMin = d.getHours() * 60 + d.getMinutes() + d.getSeconds() / 60;
+  const elapsed = nowMin >= sStart ? nowMin - sStart : nowMin + 1440 - sStart;
+  return slots.reduce((a, s) => {
+    const m = toMin(s.start_time), rel = m >= sStart ? m - sStart : m + 1440 - sStart;
+    return a + (elapsed < rel ? 0 : (rt[`${s.db_column_prefix}_plan`] ?? 0));
+  }, 0);
+}
+
 function DetailModal({ line, rt, lineDetail, onClose }) {
   const LOSS_CATS = [
     { key: "breakdown",   label: "Breakdown",   color: "#ef4444" },
@@ -62,12 +88,14 @@ function DetailModal({ line, rt, lineDetail, onClose }) {
     { key: "change_over", label: "Change Over", color: "#06b6d4" },
     { key: "speed",       label: "Speed Loss",  color: "#3b82f6" },
     { key: "others",      label: "Others",      color: "#8b5cf6" },
+    { key: "power",       label: "Power cut",   color: "#ec4899" },   // 2026-12-03: plant power cut
   ];
 
   if (!rt || !line) return null;
 
   const actual   = (rt.ok_count || 0) + (rt.ng_count || 0);
-  const plan     = rt.shift_plan_completed || 0;
+  const plan     = isMgmtPlanLine(lineDetail) ? mgmtPlan(rt, lineDetail, rt.shift_name, new Date())   // 24-12: 14.1 s lines
+                                              : (rt.shift_plan_completed || 0);
   const planPct  = plan ? Math.min(100, (actual / plan) * 100) : 0;
   const oee      = rt.overall_oee   || 0;
   const avail    = rt.availability  || 0;
@@ -88,14 +116,17 @@ function DetailModal({ line, rt, lineDetail, onClose }) {
 
   const slots = (lineDetail?.hourly_slots || [])
     .filter(s => s.shift_name === shift)
-    .sort((a, b) => a.start_time.localeCompare(b.start_time))
+    // 2026-12-05: shift order (slot_order), not clock order — B starts 18:30, 00:05 comes after 23:05
+    .sort((a, b) => (a.slot_order ?? 999) - (b.slot_order ?? 999) || a.start_time.localeCompare(b.start_time))
     .map(s => {
       const p = s.db_column_prefix;
       return {
         label:    s.slot_label,
         plan:     rt[`${p}_plan`]     || 0,
         actual:   rt[`${p}_actual`]   || 0,
-        variance: rt[`${p}_variance`] || 0,
+        // 22-12-2026 (operator): Variance = Actual - Plan.  The stored _variance can lag (Sub-Assembly /
+        // Loop Pipe: the collector writes it from its own, shorter hour count).
+        variance: (rt[`${p}_actual`] || 0) - (rt[`${p}_plan`] || 0),
         eff: (rt[`${p}_plan`] || 0)
           ? ((rt[`${p}_actual`] || 0) / rt[`${p}_plan`] * 100).toFixed(1)
           : "0",
@@ -137,7 +168,7 @@ function DetailModal({ line, rt, lineDetail, onClose }) {
           <div>
             <div style={{ fontSize: 18, fontWeight: 700, color: "#fff" }}>📊 {line.line_name}</div>
             <div style={{ fontSize: 11, color: "rgba(255,255,255,0.65)", marginTop: 2 }}>
-              {line.line_code} · Shift {shift} · {rt.record_date || "—"}
+              Shift {shift} · {rt.record_date || "—"}
             </div>
           </div>
           <button onClick={onClose} style={{
@@ -239,6 +270,25 @@ function DetailModal({ line, rt, lineDetail, onClose }) {
                     </tr>
                   ))}
                 </tbody>
+                {(() => {
+                  // 22-12-2026 (operator): total of every hour at the bottom
+                  const tp = slots.reduce((a, s) => a + s.plan, 0);
+                  const ta = slots.reduce((a, s) => a + s.actual, 0);
+                  const tv = ta - tp;
+                  const te = tp ? (ta / tp * 100).toFixed(1) : "0";
+                  const td = { padding: "11px 12px", fontFamily: "monospace", fontWeight: 800 };
+                  return (
+                    <tfoot>
+                      <tr data-slot-total style={{ borderTop: "2px solid #e2e8f0", background: "#f8fafc" }}>
+                        <td style={{ ...td, fontFamily: "inherit", color: "#0f172a" }}>TOTAL</td>
+                        <td style={{ ...td, color: "#0f172a" }}>{tp}</td>
+                        <td style={{ ...td, color: "#0f172a" }}>{ta}</td>
+                        <td style={{ ...td, color: tv < 0 ? "#dc2626" : tv > 0 ? "#16a34a" : "#64748b" }}>{tv > 0 ? "+" : ""}{tv}</td>
+                        <td style={{ ...td, fontFamily: "inherit", color: parseFloat(te) >= 90 ? "#16a34a" : parseFloat(te) >= 70 ? "#d97706" : "#dc2626" }}>{te}%</td>
+                      </tr>
+                    </tfoot>
+                  );
+                })()}
               </table>
             )
           }
@@ -285,6 +335,7 @@ function ZoneOeeDetailModal({ zone, lines, getRt, onClose }) {
     { key: "change_over", label: "Change Over", color: "#06b6d4", why: "model change-over" },
     { key: "speed",       label: "Speed Loss",  color: "#3b82f6", why: "slow cycles / minor stops" },
     { key: "others",      label: "Others",      color: "#8b5cf6", why: "other losses" },
+    { key: "power",       label: "Power cut",   color: "#ec4899", why: "plant power cut + restart" },   // 2026-12-03
   ];
   // Re-read the ref snapshot every 5 s so the drill-down stays live while open.
   const [, setTick] = useState(0);
@@ -704,6 +755,7 @@ function LineCard({ line, globalStatus, token, user, onRtUpdate, onNpdUpdate }) 
 
   // Clock-based plan — updates every second, no jump on API poll
   const plan = (isNPD || isOfflineShift) ? 0 : (() => {
+    if (rt && isMgmtPlanLine(detail)) return mgmtPlan(rt, detail, shift, now);   // 24-12: = Management dashboard
     if (!rt || !shiftCfgD || !rt.record_date || !idealCT || idealCT <= 0)
       return rt?.shift_plan_completed || 0;
     const shiftTotal     = rt.shift_plan || 0;
@@ -758,6 +810,7 @@ function LineCard({ line, globalStatus, token, user, onRtUpdate, onNpdUpdate }) 
     { key: "change_over", label: "Change Over", color: "#06b6d4" },
     { key: "speed",       label: "Speed Loss",  color: "#3b82f6" },
     { key: "others",      label: "Others",      color: "#8b5cf6" },
+    { key: "power",       label: "Power cut",   color: "#ec4899" },   // 2026-12-03: plant power cut
   ];
   const allLosses = CARD_LOSSES.map(c => ({ ...c, sec: rt?.[`loss_${c.key}_seconds`] || 0 }));
   const totalLoss = allLosses.reduce((n, c) => n + c.sec, 0);
@@ -814,7 +867,7 @@ function LineCard({ line, globalStatus, token, user, onRtUpdate, onNpdUpdate }) 
             <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
               <span style={{ fontSize: 10, color: "#b45309", fontWeight: 600 }}>Target: 0 · {e.created_by || "—"}</span>
               {canToggleNPD && (
-                <button onClick={() => unmarkNpdEntry(e.id)} disabled={npdLoading}
+                <button data-delete onClick={() => unmarkNpdEntry(e.id)} disabled={npdLoading}
                   style={{ padding: "2px 8px", borderRadius: 5, border: "1px solid rgba(217,119,6,.4)", background: "rgba(217,119,6,.15)", color: "#b45309", fontSize: 10, fontWeight: 700, cursor: "pointer" }}>
                   ✕</button>
               )}
@@ -859,7 +912,8 @@ function LineCard({ line, globalStatus, token, user, onRtUpdate, onNpdUpdate }) 
               {line.line_name}
             </div>
             <div style={{ fontSize: 11, color: "#94a3b8", marginTop: 2, display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-              <span>{line.line_code} · Shift {shift}</span>
+              {/* 16-Nov-2026 — operator: only the shift here, no line code (YJC-L2 …) */}
+              <span>Shift {shift}</span>
               {/* Operator badge widget — chip showing current signed-in
                   operator or a "Scan badge to sign in" CTA.  USB scanner
                   on the floor PC fires Enter, the chip handles login. */}
@@ -998,7 +1052,7 @@ function LineCard({ line, globalStatus, token, user, onRtUpdate, onNpdUpdate }) 
               {npdStep === 1 && (
                 <div>
                   <div style={{ fontWeight: 700, color: "#92400e", marginBottom: 8 }}>Select date for {line.line_name}</div>
-                  <input type="date" value={npdFormDate} onChange={e => setNpdFormDate(e.target.value)}
+                  <DateInput value={npdFormDate} onChange={e => setNpdFormDate(e.target.value)}
                     style={{ width: "100%", padding: "8px 10px", border: "1.5px solid rgba(217,119,6,.4)", borderRadius: 7, fontSize: 12, outline: "none", marginBottom: 10, boxSizing: "border-box", background: "#fff" }}
                   />
                   <div style={{ display: "flex", gap: 8 }}>
@@ -1697,8 +1751,16 @@ export default function Dashboard() {
   const LINE_ORDER = ["YWD-SS", "YWD RECLINER", "GEAR LIFTER", "2UA RECLINER", "NUT LIFTING",
                       "YRA-SS", "YJC-SS", "YSD-SS", "YHB-SS", "YCA-SS", "YNC-SS", "YFG-SS", "Y17-SS", "YMC-SS",
                       "YRA RECLINER", "YSD RECLINER", "YHB RECLINER", "YNC RECLINER", "YMC RECLINER"];
+  // 16-Nov-2026: lines carry the maintenance-master names (YRA_SS, YRA_RC,
+  // TWO_UA_GEAR_LIFT …) — same order, matched without separators.
+  const _lk = (s) => String(s || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+  const LINE_ORDER_NEW = ["YWD_SS", "YWD_RC", "TWO_UA_GEAR_LIFT", "TWO_UA_REC", "NUT LIFTING",
+                          "YRA_SS", "YJC_SS", "YSD_SS", "YHB_SS", "YCA_SS", "YNC_SS", "YFG_SS", "Y17_SS", "YMC_SS",
+                          "YRA_RC", "YSD_RC", "YHB_RC", "YNC_RC", "YMC_RC"];
   const lineRank = (l) => {
-    const i = LINE_ORDER.indexOf(String(l.line_name || "").trim().toUpperCase());
+    const k = _lk(l.line_name);
+    let i = LINE_ORDER_NEW.map(_lk).indexOf(k);
+    if (i < 0) i = LINE_ORDER.map(_lk).indexOf(k);
     return i < 0 ? 999 : i;
   };
   const inZone = (zid) => searched
@@ -1853,7 +1915,12 @@ export default function Dashboard() {
                                color:"#94a3b8", lineHeight:1 }}>×</button>)}
           </div>
 
-          {/* Multi-select zone dropdown */}
+          {/* Multi-select zone dropdown.  25-Dec-2026 (operator): a one-zone login (ss / rc / lp / sa / ywd) gets its
+              zone shown fixed — nothing to pick (All = that zone) */}
+          {zones.length === 1 ? (
+            <div className="zone-drop-btn" data-zone-fixed="" title="Your login's zone"
+                 style={{ cursor:"default", pointerEvents:"none" }}>{zones[0].zone_name || zones[0].name}</div>
+          ) : (
           <div ref={dropRef} style={{ position:"relative" }}>
             <button
               className={`zone-drop-btn${dropOpen?" open":""}${selZones.length>0?" has-sel":""}`}
@@ -1889,6 +1956,7 @@ export default function Dashboard() {
               </div>
             )}
           </div>
+          )}
           {/* LAN app: Refresh in line with search + zone (nothing on the website) */}
           <LanRefreshSlot />
           </div>

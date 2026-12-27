@@ -14,7 +14,8 @@ const C = { ink: "#0f172a", sub: "#64748b", faint: "#94a3b8", line: "#e5e7eb", c
             ok: "#15803d", okBg: "#dcfce7", warn: "#b45309", warnBg: "#fef3c7", bad: "#b91c1c", badBg: "#fee2e2",
             blue: "#1d4ed8", blueBg: "#dbeafe" };
 const LOSS_COLOR = { breakdown: "#ef4444", quality: "#f97316", material: "#eab308", setup: "#3b82f6",
-                     change_over: "#06b6d4", speed: "#22c55e", others: "#a855f7", not_run: "#64748b" };
+                     change_over: "#06b6d4", speed: "#22c55e", others: "#a855f7", not_run: "#64748b",
+                     power: "#ec4899" };   // 2026-12-03: plant power cut
 
 const fmt = (v) => (v == null ? "—" : Number(v).toLocaleString("en-IN"));
 const pct = (v) => (v == null ? "—" : `${Number(v).toFixed(1)}%`);
@@ -270,7 +271,7 @@ export default function PlantOverview() {
         {data && (
           <>
             {/* tiles */}
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(340px, 1fr))", gap: 12, marginBottom: 14 }}>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(340px, 100%), 1fr))", gap: 12, marginBottom: 14 }}>
               <Tile label="Production (OK)" lwdName={lwdName}
                 today={<><Big>{fmt(tt.ok)}</Big><Small>of {fmt(tt.plan)} plan · {pct(tt.pct)} · NG {fmt(tt.ng)}</Small></>}
                 lwd={<><Big>{fmt(lt.ok)}</Big><Small>of {fmt(lt.plan)} plan · {pct(lt.pct)}</Small><Delta now={lt.ok} before={P?.ok} /></>} />
@@ -302,7 +303,7 @@ export default function PlantOverview() {
             </div>
 
             {/* needs attention + losses */}
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(420px, 1fr))", gap: 12, marginBottom: 14 }}>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(420px, 100%), 1fr))", gap: 12, marginBottom: 14 }}>
               <Section title="Needs attention now" tone={attentionCount ? "bad" : undefined}
                 right={<span style={{ fontSize: 12, color: attentionCount ? C.bad : C.ok, fontWeight: 800 }}>{attentionCount ? `${attentionCount} items` : "Nothing open"}</span>}>
                 {py && py.mail_configured === false && (
@@ -353,7 +354,7 @@ export default function PlantOverview() {
 
             {/* last working day details */}
             {L && (
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(340px, 1fr))", gap: 12, marginTop: 14 }}>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(340px, 100%), 1fr))", gap: 12, marginTop: 14 }}>
                 <Section title={`${dayLabel(L.date)} · by shift`}>
                   <table style={{ borderCollapse: "collapse", width: "100%", fontSize: 13, fontVariantNumeric: "tabular-nums" }}>
                     <thead><tr>{["Shift", "Plan", "OK", "NG", "% of plan", "OEE"].map(h =>

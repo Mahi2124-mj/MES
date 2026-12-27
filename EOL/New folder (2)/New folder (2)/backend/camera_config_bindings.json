@@ -44,9 +44,9 @@
       "m_bit_address": "",
       "target_time": 15,
       "extract_per_cycle": false,
-      "machine_name": "Lower Rail Grease & Bar Coding M/c",
-      "zone_name": "SEAT SLIDER",
-      "line_name": "YCA-SS"
+      "machine_name": "YCA_SS_03 (LOWER_RAIL_GREASING_AND_QR_PRINTING)",
+      "zone_name": "SEAT_SLIDER",
+      "line_name": "YCA_SS"
     },
     {
       "id": "bind_mes_65",
@@ -60,9 +60,9 @@
       "m_bit_address": "",
       "target_time": 15,
       "extract_per_cycle": false,
-      "machine_name": "Lower Rail Greasing & Bar Coding M/c",
-      "zone_name": "SEAT SLIDER",
-      "line_name": "YFG-SS"
+      "machine_name": "YFG_SS_03 (LOWER_RAIL_GREASING_AND_QR_PRINTING)",
+      "zone_name": "SEAT_SLIDER",
+      "line_name": "YFG_SS"
     },
     {
       "id": "bind_mes_38",
@@ -76,9 +76,9 @@
       "m_bit_address": "",
       "target_time": 15,
       "extract_per_cycle": false,
-      "machine_name": "Lower Rail Grease & Bar Coding M/c",
-      "zone_name": "SEAT SLIDER",
-      "line_name": "YSD-SS"
+      "machine_name": "YSD_SS_03 (LOWER_RAIL_GREASING_AND_QR_PRINTING)",
+      "zone_name": "SEAT_SLIDER",
+      "line_name": "YSD_SS"
     },
     {
       "id": "bind_mes_54",
@@ -92,9 +92,9 @@
       "m_bit_address": "",
       "target_time": 15,
       "extract_per_cycle": false,
-      "machine_name": "Lower Rail Grease & Bar Coding M/c",
-      "zone_name": "SEAT SLIDER",
-      "line_name": "YJC-SS"
+      "machine_name": "YJC_SS_03 (LOWER_RAIL_GREASING_AND_QR_PRINTING)",
+      "zone_name": "SEAT_SLIDER",
+      "line_name": "YJC_SS"
     },
     {
       "id": "bind_mes_29",
@@ -108,9 +108,9 @@
       "m_bit_address": "",
       "target_time": 15,
       "extract_per_cycle": false,
-      "machine_name": "Upper Rail Greasing m/c",
-      "zone_name": "SEAT SLIDER",
-      "line_name": "YHB-SS"
+      "machine_name": "YHB_SS_01 (UPPER_RAIL_GREASING)",
+      "zone_name": "SEAT_SLIDER",
+      "line_name": "YHB_SS"
     },
     {
       "id": "bind_mes_31",
@@ -124,9 +124,9 @@
       "m_bit_address": "",
       "target_time": 15,
       "extract_per_cycle": false,
-      "machine_name": "Lower Rail Grease & Bar Coding M/c",
-      "zone_name": "SEAT SLIDER",
-      "line_name": "YHB-SS"
+      "machine_name": "YHB_SS_03 (LOWER_RAIL_GREASING_AND_QR_PRINTING)",
+      "zone_name": "SEAT_SLIDER",
+      "line_name": "YHB_SS"
     },
     {
       "id": "bind_mes_72",
@@ -140,9 +140,9 @@
       "m_bit_address": "",
       "target_time": 15,
       "extract_per_cycle": false,
-      "machine_name": "Lower Rail Grease & Bar Coding M/c",
-      "zone_name": "SEAT SLIDER",
-      "line_name": "Y17-SS"
+      "machine_name": "Y17_SS_03 (LOWER_RAIL_GREASING_AND_QR_PRINTING)",
+      "zone_name": "SEAT_SLIDER",
+      "line_name": "Y17_SS"
     },
     {
       "id": "bind_mes_99",
@@ -156,9 +156,9 @@
       "m_bit_address": "",
       "target_time": 15,
       "extract_per_cycle": false,
-      "machine_name": "Lower Rail Grease & Bar Coding M/c",
-      "zone_name": "SEAT SLIDER",
-      "line_name": "YMC-SS"
+      "machine_name": "YMC_SS_03 (LOWER_RAIL_GREASING_AND_QR_PRINTING)",
+      "zone_name": "SEAT_SLIDER",
+      "line_name": "YMC_SS"
     },
     {
       "id": "bind_mes_27",
@@ -172,9 +172,9 @@
       "m_bit_address": "",
       "target_time": 14,
       "extract_per_cycle": true,
-      "machine_name": "YWD SS",
-      "zone_name": "YWD/2UA",
-      "line_name": "YWD-SS"
+      "machine_name": "YWD_SS_MS_0109 (STICKER_PRINT_AND_PASTING)",
+      "zone_name": "YWD",
+      "line_name": "YWD_SS"
     },
     {
       "id": "bind_mes_28",
@@ -188,9 +188,9 @@
       "m_bit_address": "",
       "target_time": 20,
       "extract_per_cycle": true,
-      "machine_name": "YWD RC",
-      "zone_name": "YWD/2UA",
-      "line_name": "YWD RECLINER"
+      "machine_name": "YWD_RC_MS_0110 (STICKER_PASTING)",
+      "zone_name": "YWD",
+      "line_name": "YWD_RC"
     },
     {
       "id": "bind_mes_80",
@@ -204,9 +204,9 @@
       "m_bit_address": "",
       "target_time": 15,
       "extract_per_cycle": false,
-      "machine_name": "Upr Rail x Lock Mecha Assy M/c",
-      "zone_name": "SEAT SLIDER",
-      "line_name": "YRA-SS"
+      "machine_name": "YRA_SS_08 (LOCK_MECHANISM)",
+      "zone_name": "SEAT_SLIDER",
+      "line_name": "YRA_SS"
     },
     {
       "id": "bind_mes_82",
@@ -220,9 +220,9 @@
       "m_bit_address": "",
       "target_time": 15,
       "extract_per_cycle": false,
-      "machine_name": "Guide S/Ab Insert #2 M/c",
-      "zone_name": "SEAT SLIDER",
-      "line_name": "YRA-SS"
+      "machine_name": "YRA_SS_10 (BALL_GUIDE_INSERT)",
+      "zone_name": "SEAT_SLIDER",
+      "line_name": "YRA_SS"
     },
     {
       "id": "bind_mes_84",
@@ -236,9 +236,9 @@
       "m_bit_address": "",
       "target_time": 15,
       "extract_per_cycle": false,
-      "machine_name": "Stopper Bending Rr & TAB Bending Rr M/c",
-      "zone_name": "SEAT SLIDER",
-      "line_name": "YRA-SS"
+      "machine_name": "YRA_SS_12 (RR_STOPPER_AND_TAB_BENDING)",
+      "zone_name": "SEAT_SLIDER",
+      "line_name": "YRA_SS"
     },
     {
       "id": "bind_mes_85",
@@ -252,9 +252,9 @@
       "m_bit_address": "",
       "target_time": 15,
       "extract_per_cycle": false,
-      "machine_name": "Stopper Bending Fr & TAB Bending Fr M/c",
-      "zone_name": "SEAT SLIDER",
-      "line_name": "YRA-SS"
+      "machine_name": "YRA_SS_14 (FR_STOPPER_AND_TAB_BENDING)",
+      "zone_name": "SEAT_SLIDER",
+      "line_name": "YRA_SS"
     },
     {
       "id": "bind_mes_78",
@@ -268,9 +268,9 @@
       "m_bit_address": "",
       "target_time": 15,
       "extract_per_cycle": true,
-      "machine_name": "Final Inspection M/c",
-      "zone_name": "SEAT SLIDER",
-      "line_name": "YRA-SS"
+      "machine_name": "YRA_SS_19 (FINAL_INSPECTION)",
+      "zone_name": "SEAT_SLIDER",
+      "line_name": "YRA_SS"
     },
     {
       "id": "bind_mes_17",
@@ -284,9 +284,9 @@
       "m_bit_address": "",
       "target_time": 15,
       "extract_per_cycle": false,
-      "machine_name": "LOWER RAIL GREASING",
-      "zone_name": "SEAT SLIDER",
-      "line_name": "YNC-SS"
+      "machine_name": "YNC_SS_03 (LOWER_RAIL_GREASING_AND_QR_PRINTING)",
+      "zone_name": "SEAT_SLIDER",
+      "line_name": "YNC_SS"
     },
     {
       "id": "bind_mes_70",
@@ -300,9 +300,9 @@
       "m_bit_address": "",
       "target_time": 15,
       "extract_per_cycle": false,
-      "machine_name": "Upper Rail Greasing M/c",
-      "zone_name": "SEAT SLIDER",
-      "line_name": "Y17-SS"
+      "machine_name": "Y17_SS_01 (UPPER_RAIL_GREASING)",
+      "zone_name": "SEAT_SLIDER",
+      "line_name": "Y17_SS"
     },
     {
       "id": "bind_mes_71",
@@ -316,9 +316,9 @@
       "m_bit_address": "",
       "target_time": 15,
       "extract_per_cycle": false,
-      "machine_name": "Lock Bar Insert M/c",
-      "zone_name": "SEAT SLIDER",
-      "line_name": "Y17-SS"
+      "machine_name": "Y17_SS_02 (LOCK_MECHANISM)",
+      "zone_name": "SEAT_SLIDER",
+      "line_name": "Y17_SS"
     },
     {
       "id": "bind_mes_73",
@@ -332,9 +332,9 @@
       "m_bit_address": "",
       "target_time": 30,
       "extract_per_cycle": false,
-      "machine_name": "Rail Assy M/c #01",
-      "zone_name": "SEAT SLIDER",
-      "line_name": "Y17-SS"
+      "machine_name": "Y17_SS_04 (BALL_GUIDE_INSERT)",
+      "zone_name": "SEAT_SLIDER",
+      "line_name": "Y17_SS"
     },
     {
       "id": "bind_mes_74",
@@ -348,9 +348,9 @@
       "m_bit_address": "",
       "target_time": 30,
       "extract_per_cycle": false,
-      "machine_name": "Rail Assy M/c #02",
-      "zone_name": "SEAT SLIDER",
-      "line_name": "Y17-SS"
+      "machine_name": "Y17_SS_05 (BALL_GUIDE_INSERT)",
+      "zone_name": "SEAT_SLIDER",
+      "line_name": "Y17_SS"
     },
     {
       "id": "bind_mes_75",
@@ -364,9 +364,9 @@
       "m_bit_address": "",
       "target_time": 15,
       "extract_per_cycle": false,
-      "machine_name": "Semi-Automatic & Bending M/c",
-      "zone_name": "SEAT SLIDER",
-      "line_name": "Y17-SS"
+      "machine_name": "Y17_SS_06 (SEMI_AUTO)",
+      "zone_name": "SEAT_SLIDER",
+      "line_name": "Y17_SS"
     },
     {
       "id": "bind_mes_69",
@@ -380,9 +380,9 @@
       "m_bit_address": "",
       "target_time": 15,
       "extract_per_cycle": true,
-      "machine_name": "Final Inspection M/c",
-      "zone_name": "SEAT SLIDER",
-      "line_name": "Y17-SS"
+      "machine_name": "Y17_SS_08 (FINAL_INSPECTION)",
+      "zone_name": "SEAT_SLIDER",
+      "line_name": "Y17_SS"
     },
     {
       "id": "bind_mes_49",
@@ -396,9 +396,9 @@
       "m_bit_address": "",
       "target_time": 15,
       "extract_per_cycle": false,
-      "machine_name": "Upper Rail Grease Machine",
-      "zone_name": "SEAT SLIDER",
-      "line_name": "YCA-SS"
+      "machine_name": "YCA_SS_01 (UPPER_RAIL_GREASING)",
+      "zone_name": "SEAT_SLIDER",
+      "line_name": "YCA_SS"
     },
     {
       "id": "bind_mes_44",
@@ -412,9 +412,9 @@
       "m_bit_address": "",
       "target_time": 15,
       "extract_per_cycle": false,
-      "machine_name": "Lock Bar Insert M/c",
-      "zone_name": "SEAT SLIDER",
-      "line_name": "YCA-SS"
+      "machine_name": "YCA_SS_02 (LOCK_MECHANISM)",
+      "zone_name": "SEAT_SLIDER",
+      "line_name": "YCA_SS"
     },
     {
       "id": "bind_mes_46",
@@ -428,9 +428,9 @@
       "m_bit_address": "",
       "target_time": 30,
       "extract_per_cycle": false,
-      "machine_name": "Rail Assy M/c # 01",
-      "zone_name": "SEAT SLIDER",
-      "line_name": "YCA-SS"
+      "machine_name": "YCA_SS_04 (BALL_GUIDE_INSERT)",
+      "zone_name": "SEAT_SLIDER",
+      "line_name": "YCA_SS"
     },
     {
       "id": "bind_mes_47",
@@ -444,9 +444,9 @@
       "m_bit_address": "",
       "target_time": 30,
       "extract_per_cycle": false,
-      "machine_name": "Rail Assy M/c # 02",
-      "zone_name": "SEAT SLIDER",
-      "line_name": "YCA-SS"
+      "machine_name": "YCA_SS_05 (BALL_GUIDE_INSERT)",
+      "zone_name": "SEAT_SLIDER",
+      "line_name": "YCA_SS"
     },
     {
       "id": "bind_mes_50",
@@ -460,9 +460,9 @@
       "m_bit_address": "",
       "target_time": 15,
       "extract_per_cycle": false,
-      "machine_name": "Semi Automatic & Bending M/c",
-      "zone_name": "SEAT SLIDER",
-      "line_name": "YCA-SS"
+      "machine_name": "YCA_SS_06 (SEMI_AUTO)",
+      "zone_name": "SEAT_SLIDER",
+      "line_name": "YCA_SS"
     },
     {
       "id": "bind_mes_48",
@@ -476,9 +476,9 @@
       "m_bit_address": "",
       "target_time": 15,
       "extract_per_cycle": true,
-      "machine_name": "Final Inspection M/c",
-      "zone_name": "SEAT SLIDER",
-      "line_name": "YCA-SS"
+      "machine_name": "YCA_SS_08 (FINAL_INSPECTION)",
+      "zone_name": "SEAT_SLIDER",
+      "line_name": "YCA_SS"
     },
     {
       "id": "bind_mes_63",
@@ -492,9 +492,9 @@
       "m_bit_address": "",
       "target_time": 15,
       "extract_per_cycle": false,
-      "machine_name": "Upper Rail Greasing M/c",
-      "zone_name": "SEAT SLIDER",
-      "line_name": "YFG-SS"
+      "machine_name": "YFG_SS_01 (UPPER_RAIL_GREASING)",
+      "zone_name": "SEAT_SLIDER",
+      "line_name": "YFG_SS"
     },
     {
       "id": "bind_mes_64",
@@ -508,9 +508,9 @@
       "m_bit_address": "",
       "target_time": 15,
       "extract_per_cycle": false,
-      "machine_name": "Lock Bar Insert M/c",
-      "zone_name": "SEAT SLIDER",
-      "line_name": "YFG-SS"
+      "machine_name": "YFG_SS_02 (LOCK_MECHANISM)",
+      "zone_name": "SEAT_SLIDER",
+      "line_name": "YFG_SS"
     },
     {
       "id": "bind_mes_66",
@@ -524,9 +524,9 @@
       "m_bit_address": "",
       "target_time": 30,
       "extract_per_cycle": false,
-      "machine_name": "Rail Assy M/c #01",
-      "zone_name": "SEAT SLIDER",
-      "line_name": "YFG-SS"
+      "machine_name": "YFG_SS_04 (BALL_GUIDE_INSERT)",
+      "zone_name": "SEAT_SLIDER",
+      "line_name": "YFG_SS"
     },
     {
       "id": "bind_mes_67",
@@ -540,9 +540,9 @@
       "m_bit_address": "",
       "target_time": 30,
       "extract_per_cycle": false,
-      "machine_name": "Rail Assy M/c #02",
-      "zone_name": "SEAT SLIDER",
-      "line_name": "YFG-SS"
+      "machine_name": "YFG_SS_05 (BALL_GUIDE_INSERT)",
+      "zone_name": "SEAT_SLIDER",
+      "line_name": "YFG_SS"
     },
     {
       "id": "bind_mes_68",
@@ -556,9 +556,9 @@
       "m_bit_address": "",
       "target_time": 15,
       "extract_per_cycle": false,
-      "machine_name": "Semi-Automatic & Bending M/c",
-      "zone_name": "SEAT SLIDER",
-      "line_name": "YFG-SS"
+      "machine_name": "YFG_SS_06 (SEMI_AUTO)",
+      "zone_name": "SEAT_SLIDER",
+      "line_name": "YFG_SS"
     },
     {
       "id": "bind_mes_62",
@@ -572,9 +572,9 @@
       "m_bit_address": "",
       "target_time": 15,
       "extract_per_cycle": true,
-      "machine_name": "Final Inspection M/c",
-      "zone_name": "SEAT SLIDER",
-      "line_name": "YFG-SS"
+      "machine_name": "YFG_SS_08 (FINAL_INSPECTION)",
+      "zone_name": "SEAT_SLIDER",
+      "line_name": "YFG_SS"
     },
     {
       "id": "bind_mes_30",
@@ -588,9 +588,9 @@
       "m_bit_address": "",
       "target_time": 15,
       "extract_per_cycle": false,
-      "machine_name": "Lock Bar Insert M/c",
-      "zone_name": "SEAT SLIDER",
-      "line_name": "YHB-SS"
+      "machine_name": "YHB_SS_02 (LOCK_MECHANISM)",
+      "zone_name": "SEAT_SLIDER",
+      "line_name": "YHB_SS"
     },
     {
       "id": "bind_mes_32",
@@ -604,9 +604,9 @@
       "m_bit_address": "",
       "target_time": 30,
       "extract_per_cycle": false,
-      "machine_name": "Rail Assy M/c # 01",
-      "zone_name": "SEAT SLIDER",
-      "line_name": "YHB-SS"
+      "machine_name": "YHB_SS_04 (BALL_GUIDE_INSERT)",
+      "zone_name": "SEAT_SLIDER",
+      "line_name": "YHB_SS"
     },
     {
       "id": "bind_mes_33",
@@ -620,9 +620,9 @@
       "m_bit_address": "",
       "target_time": 30,
       "extract_per_cycle": false,
-      "machine_name": "Rail Assy M/c # 02",
-      "zone_name": "SEAT SLIDER",
-      "line_name": "YHB-SS"
+      "machine_name": "YHB_SS_05 (BALL_GUIDE_INSERT)",
+      "zone_name": "SEAT_SLIDER",
+      "line_name": "YHB_SS"
     },
     {
       "id": "bind_mes_34",
@@ -636,9 +636,9 @@
       "m_bit_address": "",
       "target_time": 15,
       "extract_per_cycle": false,
-      "machine_name": "Semi Automatic & Bending M/c",
-      "zone_name": "SEAT SLIDER",
-      "line_name": "YHB-SS"
+      "machine_name": "YHB_SS_06 (SEMI_AUTO)",
+      "zone_name": "SEAT_SLIDER",
+      "line_name": "YHB_SS"
     },
     {
       "id": "bind_mes_35",
@@ -652,9 +652,9 @@
       "m_bit_address": "",
       "target_time": 15,
       "extract_per_cycle": true,
-      "machine_name": "Final Inspection M/c",
-      "zone_name": "SEAT SLIDER",
-      "line_name": "YHB-SS"
+      "machine_name": "YHB_SS_08 (FINAL_INSPECTION)",
+      "zone_name": "SEAT_SLIDER",
+      "line_name": "YHB_SS"
     },
     {
       "id": "bind_mes_57",
@@ -668,9 +668,9 @@
       "m_bit_address": "",
       "target_time": 15,
       "extract_per_cycle": false,
-      "machine_name": "Upper Rail Greasing m/c",
-      "zone_name": "SEAT SLIDER",
-      "line_name": "YJC-SS"
+      "machine_name": "YJC_SS_01 (UPPER_RAIL_GREASING)",
+      "zone_name": "SEAT_SLIDER",
+      "line_name": "YJC_SS"
     },
     {
       "id": "bind_mes_53",
@@ -684,9 +684,9 @@
       "m_bit_address": "",
       "target_time": 15,
       "extract_per_cycle": false,
-      "machine_name": "Lock Bar Insert M/c",
-      "zone_name": "SEAT SLIDER",
-      "line_name": "YJC-SS"
+      "machine_name": "YJC_SS_02 (LOCK_MECHANISM)",
+      "zone_name": "SEAT_SLIDER",
+      "line_name": "YJC_SS"
     },
     {
       "id": "bind_mes_55",
@@ -700,9 +700,9 @@
       "m_bit_address": "",
       "target_time": 30,
       "extract_per_cycle": false,
-      "machine_name": "Rail Assy M/c # 01",
-      "zone_name": "SEAT SLIDER",
-      "line_name": "YJC-SS"
+      "machine_name": "YJC_SS_04 (BALL_GUIDE_INSERT)",
+      "zone_name": "SEAT_SLIDER",
+      "line_name": "YJC_SS"
     },
     {
       "id": "bind_mes_56",
@@ -716,9 +716,9 @@
       "m_bit_address": "",
       "target_time": 30,
       "extract_per_cycle": false,
-      "machine_name": "Rail Assy M/c # 02",
-      "zone_name": "SEAT SLIDER",
-      "line_name": "YJC-SS"
+      "machine_name": "YJC_SS_05 (BALL_GUIDE_INSERT)",
+      "zone_name": "SEAT_SLIDER",
+      "line_name": "YJC_SS"
     },
     {
       "id": "bind_mes_58",
@@ -732,9 +732,9 @@
       "m_bit_address": "",
       "target_time": 15,
       "extract_per_cycle": false,
-      "machine_name": "Semi Automatic & Bending M/c",
-      "zone_name": "SEAT SLIDER",
-      "line_name": "YJC-SS"
+      "machine_name": "YJC_SS_06 (SEMI_AUTO)",
+      "zone_name": "SEAT_SLIDER",
+      "line_name": "YJC_SS"
     },
     {
       "id": "bind_mes_59",
@@ -748,9 +748,9 @@
       "m_bit_address": "",
       "target_time": 15,
       "extract_per_cycle": true,
-      "machine_name": "Final Inspection M/c",
-      "zone_name": "SEAT SLIDER",
-      "line_name": "YJC-SS"
+      "machine_name": "YJC_SS_08 (FINAL_INSPECTION)",
+      "zone_name": "SEAT_SLIDER",
+      "line_name": "YJC_SS"
     },
     {
       "id": "bind_mes_77",
@@ -764,9 +764,9 @@
       "m_bit_address": "",
       "target_time": 15,
       "extract_per_cycle": false,
-      "machine_name": "Upper Rail Greasing M/c",
-      "zone_name": "SEAT SLIDER",
-      "line_name": "YMC-SS"
+      "machine_name": "YMC_SS_01 (UPPER_RAIL_GREASING)",
+      "zone_name": "SEAT_SLIDER",
+      "line_name": "YMC_SS"
     },
     {
       "id": "bind_mes_87",
@@ -780,9 +780,9 @@
       "m_bit_address": "",
       "target_time": 15,
       "extract_per_cycle": false,
-      "machine_name": "Lock Bar Insert M/c",
-      "zone_name": "SEAT SLIDER",
-      "line_name": "YMC-SS"
+      "machine_name": "YMC_SS_02 (LOCK_MECHANISM)",
+      "zone_name": "SEAT_SLIDER",
+      "line_name": "YMC_SS"
     },
     {
       "id": "bind_mes_89",
@@ -796,9 +796,9 @@
       "m_bit_address": "",
       "target_time": 30,
       "extract_per_cycle": false,
-      "machine_name": "Rail Assy M/c #01",
-      "zone_name": "SEAT SLIDER",
-      "line_name": "YMC-SS"
+      "machine_name": "YMC_SS_04 (BALL_GUIDE_INSERT)",
+      "zone_name": "SEAT_SLIDER",
+      "line_name": "YMC_SS"
     },
     {
       "id": "bind_mes_90",
@@ -812,9 +812,9 @@
       "m_bit_address": "",
       "target_time": 30,
       "extract_per_cycle": false,
-      "machine_name": "Rail Assy M/c #02",
-      "zone_name": "SEAT SLIDER",
-      "line_name": "YMC-SS"
+      "machine_name": "YMC_SS_05 (BALL_GUIDE_INSERT)",
+      "zone_name": "SEAT_SLIDER",
+      "line_name": "YMC_SS"
     },
     {
       "id": "bind_mes_91",
@@ -828,9 +828,9 @@
       "m_bit_address": "",
       "target_time": 15,
       "extract_per_cycle": false,
-      "machine_name": "Semi-Automatic & Bending",
-      "zone_name": "SEAT SLIDER",
-      "line_name": "YMC-SS"
+      "machine_name": "YMC_SS_06 (SEMI_AUTO)",
+      "zone_name": "SEAT_SLIDER",
+      "line_name": "YMC_SS"
     },
     {
       "id": "bind_mes_76",
@@ -844,9 +844,9 @@
       "m_bit_address": "",
       "target_time": 15,
       "extract_per_cycle": true,
-      "machine_name": "Final Inspection M/c",
-      "zone_name": "SEAT SLIDER",
-      "line_name": "YMC-SS"
+      "machine_name": "YMC_SS_08 (FINAL_INSPECTION)",
+      "zone_name": "SEAT_SLIDER",
+      "line_name": "YMC_SS"
     },
     {
       "id": "bind_mes_8",
@@ -860,9 +860,9 @@
       "m_bit_address": "M100",
       "target_time": 15,
       "extract_per_cycle": false,
-      "machine_name": "Upper Rail Greasing Machine",
-      "zone_name": "SEAT SLIDER",
-      "line_name": "YNC-SS"
+      "machine_name": "YNC_SS_01 (UPPER_RAIL_GREASING)",
+      "zone_name": "SEAT_SLIDER",
+      "line_name": "YNC_SS"
     },
     {
       "id": "bind_mes_16",
@@ -876,9 +876,9 @@
       "m_bit_address": "",
       "target_time": 15,
       "extract_per_cycle": false,
-      "machine_name": "Lock Bar insert Machine",
-      "zone_name": "SEAT SLIDER",
-      "line_name": "YNC-SS"
+      "machine_name": "YNC_SS_02 (LOCK_MECHANISM)",
+      "zone_name": "SEAT_SLIDER",
+      "line_name": "YNC_SS"
     },
     {
       "id": "bind_mes_13",
@@ -892,9 +892,9 @@
       "m_bit_address": "",
       "target_time": 30,
       "extract_per_cycle": false,
-      "machine_name": "Ball Guide Insert Machine",
-      "zone_name": "SEAT SLIDER",
-      "line_name": "YNC-SS"
+      "machine_name": "YNC_SS_04 (BALL_GUIDE_INSERT)",
+      "zone_name": "SEAT_SLIDER",
+      "line_name": "YNC_SS"
     },
     {
       "id": "bind_mes_14",
@@ -908,9 +908,9 @@
       "m_bit_address": "",
       "target_time": 30,
       "extract_per_cycle": false,
-      "machine_name": "Ball Guide Insert Machine",
-      "zone_name": "SEAT SLIDER",
-      "line_name": "YNC-SS"
+      "machine_name": "YNC_SS_05 (BALL_GUIDE_INSERT)",
+      "zone_name": "SEAT_SLIDER",
+      "line_name": "YNC_SS"
     },
     {
       "id": "bind_mes_12",
@@ -924,9 +924,9 @@
       "m_bit_address": "M157",
       "target_time": 15,
       "extract_per_cycle": false,
-      "machine_name": "Semi-Auto",
-      "zone_name": "SEAT SLIDER",
-      "line_name": "YNC-SS"
+      "machine_name": "YNC_SS_06 (SEMI_AUTO)",
+      "zone_name": "SEAT_SLIDER",
+      "line_name": "YNC_SS"
     },
     {
       "id": "bind_mes_2",
@@ -940,9 +940,9 @@
       "m_bit_address": "",
       "target_time": 15,
       "extract_per_cycle": true,
-      "machine_name": "Final Inspection",
-      "zone_name": "SEAT SLIDER",
-      "line_name": "YNC-SS"
+      "machine_name": "YNC_SS_08 (FINAL_INSPECTION)",
+      "zone_name": "SEAT_SLIDER",
+      "line_name": "YNC_SS"
     },
     {
       "id": "bind_mes_79",
@@ -956,9 +956,9 @@
       "m_bit_address": "",
       "target_time": 15,
       "extract_per_cycle": false,
-      "machine_name": "Upper Rail Greasing",
-      "zone_name": "SEAT SLIDER",
-      "line_name": "YRA-SS"
+      "machine_name": "YRA_SS_06 (UPPER_RAIL_GREASING)",
+      "zone_name": "SEAT_SLIDER",
+      "line_name": "YRA_SS"
     },
     {
       "id": "bind_mes_81",
@@ -972,9 +972,9 @@
       "m_bit_address": "",
       "target_time": 15,
       "extract_per_cycle": false,
-      "machine_name": "Guide S/Ab Insert #1 M/c",
-      "zone_name": "SEAT SLIDER",
-      "line_name": "YRA-SS"
+      "machine_name": "YRA_SS_09 (BALL_GUIDE_INSERT)",
+      "zone_name": "SEAT_SLIDER",
+      "line_name": "YRA_SS"
     },
     {
       "id": "bind_mes_83",
@@ -988,9 +988,9 @@
       "m_bit_address": "",
       "target_time": 15,
       "extract_per_cycle": false,
-      "machine_name": "Lwr Rail Greasing",
-      "zone_name": "SEAT SLIDER",
-      "line_name": "YRA-SS"
+      "machine_name": "YRA_SS_11 (LOWER_RAIL_GREASING_AND_QR_PRINTING)",
+      "zone_name": "SEAT_SLIDER",
+      "line_name": "YRA_SS"
     },
     {
       "id": "bind_mes_86",
@@ -1004,9 +1004,9 @@
       "m_bit_address": "",
       "target_time": 15,
       "extract_per_cycle": false,
-      "machine_name": "Slide Force Inspection M/c",
-      "zone_name": "SEAT SLIDER",
-      "line_name": "YRA-SS"
+      "machine_name": "YRA_SS_15 (SLIDE_FORCE_INSPECTION)",
+      "zone_name": "SEAT_SLIDER",
+      "line_name": "YRA_SS"
     },
     {
       "id": "bind_mes_36",
@@ -1020,9 +1020,9 @@
       "m_bit_address": "",
       "target_time": 15,
       "extract_per_cycle": false,
-      "machine_name": "Upper Rail Greasing m/c",
-      "zone_name": "SEAT SLIDER",
-      "line_name": "YSD-SS"
+      "machine_name": "YSD_SS_01 (UPPER_RAIL_GREASING)",
+      "zone_name": "SEAT_SLIDER",
+      "line_name": "YSD_SS"
     },
     {
       "id": "bind_mes_37",
@@ -1036,9 +1036,9 @@
       "m_bit_address": "",
       "target_time": 15,
       "extract_per_cycle": false,
-      "machine_name": "Lock Bar Insert M/c",
-      "zone_name": "SEAT SLIDER",
-      "line_name": "YSD-SS"
+      "machine_name": "YSD_SS_02 (LOCK_MECHANISM)",
+      "zone_name": "SEAT_SLIDER",
+      "line_name": "YSD_SS"
     },
     {
       "id": "bind_mes_39",
@@ -1052,9 +1052,9 @@
       "m_bit_address": "",
       "target_time": 30,
       "extract_per_cycle": false,
-      "machine_name": "Rail Assy M/c # 01",
-      "zone_name": "SEAT SLIDER",
-      "line_name": "YSD-SS"
+      "machine_name": "YSD_SS_04 (BALL_GUIDE_INSERT)",
+      "zone_name": "SEAT_SLIDER",
+      "line_name": "YSD_SS"
     },
     {
       "id": "bind_mes_40",
@@ -1068,9 +1068,9 @@
       "m_bit_address": "",
       "target_time": 30,
       "extract_per_cycle": false,
-      "machine_name": "Rail Assy M/c # 02",
-      "zone_name": "SEAT SLIDER",
-      "line_name": "YSD-SS"
+      "machine_name": "YSD_SS_05 (BALL_GUIDE_INSERT)",
+      "zone_name": "SEAT_SLIDER",
+      "line_name": "YSD_SS"
     },
     {
       "id": "bind_mes_41",
@@ -1084,9 +1084,9 @@
       "m_bit_address": "",
       "target_time": 15,
       "extract_per_cycle": false,
-      "machine_name": "Semi Automatic & Bending M/c",
-      "zone_name": "SEAT SLIDER",
-      "line_name": "YSD-SS"
+      "machine_name": "YSD_SS_06 (SEMI_AUTO)",
+      "zone_name": "SEAT_SLIDER",
+      "line_name": "YSD_SS"
     },
     {
       "id": "bind_mes_42",
@@ -1100,9 +1100,9 @@
       "m_bit_address": "",
       "target_time": 15,
       "extract_per_cycle": true,
-      "machine_name": "Final Inspection M/c",
-      "zone_name": "SEAT SLIDER",
-      "line_name": "YSD-SS"
+      "machine_name": "YSD_SS_08 (FINAL_INSPECTION)",
+      "zone_name": "SEAT_SLIDER",
+      "line_name": "YSD_SS"
     },
     {
       "id": "bind_mes_24",
@@ -1116,9 +1116,9 @@
       "m_bit_address": "M157",
       "target_time": 10,
       "extract_per_cycle": true,
-      "machine_name": "Gear Lifter",
-      "zone_name": "YWD/2UA",
-      "line_name": "GEAR LIFTER"
+      "machine_name": "SA_GLBP_01 (GEAR_LIFTER_BUSH_PRESSING)",
+      "zone_name": "YWD",
+      "line_name": "TWO_UA_GEAR_LIFT"
     },
     {
       "id": "bind_mes_100",
@@ -1132,9 +1132,9 @@
       "m_bit_address": "",
       "target_time": 19,
       "extract_per_cycle": true,
-      "machine_name": "Slit Cut Machine",
-      "zone_name": "Loop Pipe",
-      "line_name": "Loop Pipe-Line 2"
+      "machine_name": "L2_LP_05 (PIPE_SLIT_CUT)",
+      "zone_name": "LOOP_PIPE",
+      "line_name": "LOOP_PIPE_2"
     },
     {
       "id": "bind_mes_103",
@@ -1148,9 +1148,9 @@
       "m_bit_address": "",
       "target_time": 16,
       "extract_per_cycle": false,
-      "machine_name": "YLM Bending Machine-02",
-      "zone_name": "Loop Pipe",
-      "line_name": "Loop Pipe-Line 2"
+      "machine_name": "L2_LP_03 (PIPE_BENDING)",
+      "zone_name": "LOOP_PIPE",
+      "line_name": "LOOP_PIPE_2"
     },
     {
       "id": "bind_mes_104",
@@ -1164,9 +1164,9 @@
       "m_bit_address": "",
       "target_time": 4,
       "extract_per_cycle": false,
-      "machine_name": "Squaring Machine",
-      "zone_name": "Loop Pipe",
-      "line_name": "Loop Pipe-Line 2"
+      "machine_name": "L2_LP_04 (PIPE_SQUARING)",
+      "zone_name": "LOOP_PIPE",
+      "line_name": "LOOP_PIPE_2"
     },
     {
       "id": "bind_mes_102",
@@ -1180,9 +1180,9 @@
       "m_bit_address": "",
       "target_time": 16,
       "extract_per_cycle": false,
-      "machine_name": "YLM Bending Machine-01",
-      "zone_name": "Loop Pipe",
-      "line_name": "Loop Pipe-Line 2"
+      "machine_name": "L2_LP_02 (PIPE_BENDING)",
+      "zone_name": "LOOP_PIPE",
+      "line_name": "LOOP_PIPE_2"
     },
     {
       "id": "bind_mes_93",
@@ -1196,9 +1196,9 @@
       "m_bit_address": "",
       "target_time": 16,
       "extract_per_cycle": false,
-      "machine_name": "Projection Welding of Washer with Lwr Arm UprBKT\uff58Nut PJW M/C",
-      "zone_name": "Recliner",
-      "line_name": "YMC Recliner"
+      "machine_name": "YMC_RC_PWM_38 (PROJECTION_WELDING)",
+      "zone_name": "RECLINER",
+      "line_name": "YMC_RC"
     },
     {
       "id": "bind_mes_94",
@@ -1212,9 +1212,9 @@
       "m_bit_address": "",
       "target_time": 16,
       "extract_per_cycle": false,
-      "machine_name": "MAG Welding of Arm x Recliner Station 1",
-      "zone_name": "Recliner",
-      "line_name": "YMC Recliner"
+      "machine_name": "YMC_RC_01 (ROUND_REC_MAG_WELDING) ST#1",
+      "zone_name": "RECLINER",
+      "line_name": "YMC_RC"
     },
     {
       "id": "bind_mes_105",
@@ -1228,9 +1228,9 @@
       "m_bit_address": "",
       "target_time": 15,
       "extract_per_cycle": false,
-      "machine_name": "MAG Welding of Arm x Recliner Station 2",
-      "zone_name": "Recliner",
-      "line_name": "YMC Recliner"
+      "machine_name": "YMC_RC_01 (ROUND_REC_MAG_WELDING) ST#2",
+      "zone_name": "RECLINER",
+      "line_name": "YMC_RC"
     },
     {
       "id": "bind_mes_95",
@@ -1244,9 +1244,9 @@
       "m_bit_address": "",
       "target_time": 16,
       "extract_per_cycle": false,
-      "machine_name": "MAG Welding of  Lwr Hook with Lwr Arrm",
-      "zone_name": "Recliner",
-      "line_name": "YMC Recliner"
+      "machine_name": "YMC_RC_02 (HOOK_SPRING_MAG_WELDING)",
+      "zone_name": "RECLINER",
+      "line_name": "YMC_RC"
     },
     {
       "id": "bind_mes_96",
@@ -1260,9 +1260,9 @@
       "m_bit_address": "",
       "target_time": 16,
       "extract_per_cycle": false,
-      "machine_name": "Press in REC with PIN Hinge & Date Code Stamping",
-      "zone_name": "Recliner",
-      "line_name": "YMC Recliner"
+      "machine_name": "YMC_RC_03 (HINGE_PIN_PUSH_NUT_INSERT)",
+      "zone_name": "RECLINER",
+      "line_name": "YMC_RC"
     },
     {
       "id": "bind_mes_97",
@@ -1276,9 +1276,9 @@
       "m_bit_address": "",
       "target_time": 16,
       "extract_per_cycle": false,
-      "machine_name": "Mag Welding Relese x Hinge Pin",
-      "zone_name": "Recliner",
-      "line_name": "YMC Recliner"
+      "machine_name": "YMC_RC_04 (RELEASE_ARM_MAG_WELDING)",
+      "zone_name": "RECLINER",
+      "line_name": "YMC_RC"
     },
     {
       "id": "bind_mes_98",
@@ -1292,9 +1292,9 @@
       "m_bit_address": "",
       "target_time": 16,
       "extract_per_cycle": false,
-      "machine_name": "SP Insert Fixture with Machine",
-      "zone_name": "Recliner",
-      "line_name": "YMC Recliner"
+      "machine_name": "YMC_RC_05 (TORSION_SPRING_FITMENT)",
+      "zone_name": "RECLINER",
+      "line_name": "YMC_RC"
     },
     {
       "id": "bind_mes_92",
@@ -1308,9 +1308,9 @@
       "m_bit_address": "",
       "target_time": 16,
       "extract_per_cycle": true,
-      "machine_name": "Final Inspection",
-      "zone_name": "Recliner",
-      "line_name": "YMC Recliner"
+      "machine_name": "YMC_RC_06 (FINAL_INSPECTION)",
+      "zone_name": "RECLINER",
+      "line_name": "YMC_RC"
     },
     {
       "id": "bind_mes_109",
@@ -1324,9 +1324,9 @@
       "m_bit_address": "",
       "target_time": 16,
       "extract_per_cycle": false,
-      "machine_name": "Projection Welding of Washer with Lwr Arm UprBKT\uff58Nut PJW M/C",
-      "zone_name": "Recliner",
-      "line_name": "YHB Recliner"
+      "machine_name": "YHB_RC_PWM_25 (PROJECTION_WELDING)",
+      "zone_name": "RECLINER",
+      "line_name": "YHB_RC"
     },
     {
       "id": "bind_mes_110",
@@ -1340,9 +1340,9 @@
       "m_bit_address": "",
       "target_time": 16,
       "extract_per_cycle": false,
-      "machine_name": "MAG Welding of Arm x Recliner ST #1",
-      "zone_name": "Recliner",
-      "line_name": "YHB Recliner"
+      "machine_name": "YHB_RC_01 (ROUND_REC_MAG_WELDING) ST#1",
+      "zone_name": "RECLINER",
+      "line_name": "YHB_RC"
     },
     {
       "id": "bind_mes_111",
@@ -1356,9 +1356,9 @@
       "m_bit_address": "",
       "target_time": 16,
       "extract_per_cycle": false,
-      "machine_name": "MAG Welding of Arm x Recliner ST #2",
-      "zone_name": "Recliner",
-      "line_name": "YHB Recliner"
+      "machine_name": "YHB_RC_01 (ROUND_REC_MAG_WELDING) ST#2",
+      "zone_name": "RECLINER",
+      "line_name": "YHB_RC"
     },
     {
       "id": "bind_mes_112",
@@ -1372,9 +1372,9 @@
       "m_bit_address": "",
       "target_time": 16,
       "extract_per_cycle": false,
-      "machine_name": "MAG Welding of  Lwr Hook with Lwr Arrm",
-      "zone_name": "Recliner",
-      "line_name": "YHB Recliner"
+      "machine_name": "YHB_RC_02 (HOOK_SPRING_MAG_WELDING)",
+      "zone_name": "RECLINER",
+      "line_name": "YHB_RC"
     },
     {
       "id": "bind_mes_113",
@@ -1388,9 +1388,9 @@
       "m_bit_address": "",
       "target_time": 16,
       "extract_per_cycle": false,
-      "machine_name": "Press in REC with PIN Hinge & Date Code Stamping",
-      "zone_name": "Recliner",
-      "line_name": "YHB Recliner"
+      "machine_name": "YHB_RC_03 (HINGE_PIN_PUSH_NUT_INSERT)",
+      "zone_name": "RECLINER",
+      "line_name": "YHB_RC"
     },
     {
       "id": "bind_mes_114",
@@ -1404,9 +1404,9 @@
       "m_bit_address": "",
       "target_time": 16,
       "extract_per_cycle": false,
-      "machine_name": "Mag Welding Relese x Hinge Pin",
-      "zone_name": "Recliner",
-      "line_name": "YHB Recliner"
+      "machine_name": "YHB_RC_04 (RELEASE_ARM_MAG_WELDING)",
+      "zone_name": "RECLINER",
+      "line_name": "YHB_RC"
     },
     {
       "id": "bind_mes_115",
@@ -1420,9 +1420,9 @@
       "m_bit_address": "",
       "target_time": 16,
       "extract_per_cycle": false,
-      "machine_name": "SP Insert Fixture with Machine",
-      "zone_name": "Recliner",
-      "line_name": "YHB Recliner"
+      "machine_name": "YHB_RC_05 (TORSION_SPRING_FITMENT)",
+      "zone_name": "RECLINER",
+      "line_name": "YHB_RC"
     },
     {
       "id": "bind_mes_108",
@@ -1436,9 +1436,9 @@
       "m_bit_address": "",
       "target_time": 16,
       "extract_per_cycle": true,
-      "machine_name": "Final Inspection Machine",
-      "zone_name": "Recliner",
-      "line_name": "YHB Recliner"
+      "machine_name": "YHB_RC_06 (FINAL_INSPECTION)",
+      "zone_name": "RECLINER",
+      "line_name": "YHB_RC"
     },
     {
       "id": "bind_mes_117",
@@ -1452,9 +1452,9 @@
       "m_bit_address": "",
       "target_time": 16,
       "extract_per_cycle": false,
-      "machine_name": "Projection Welding of Washer with Lwr Arm UprBKT\uff58Nut PJW M/C",
-      "zone_name": "Recliner",
-      "line_name": "YRA Recliner"
+      "machine_name": "YRA_RC_PWM_19 (PROJECTION_WELDING)",
+      "zone_name": "RECLINER",
+      "line_name": "YRA_RC"
     },
     {
       "id": "bind_mes_118",
@@ -1468,9 +1468,9 @@
       "m_bit_address": "",
       "target_time": 16,
       "extract_per_cycle": false,
-      "machine_name": "MAG Welding of Arm x Recliner ST #1`",
-      "zone_name": "Recliner",
-      "line_name": "YRA Recliner"
+      "machine_name": "YRA_RC_01 (ROUND_REC_MAG_WELDING) ST#1",
+      "zone_name": "RECLINER",
+      "line_name": "YRA_RC"
     },
     {
       "id": "bind_mes_119",
@@ -1484,9 +1484,9 @@
       "m_bit_address": "",
       "target_time": 16,
       "extract_per_cycle": false,
-      "machine_name": "MAG Welding of Arm x Recliner ST #2",
-      "zone_name": "Recliner",
-      "line_name": "YRA Recliner"
+      "machine_name": "YRA_RC_01 (ROUND_REC_MAG_WELDING) ST#2",
+      "zone_name": "RECLINER",
+      "line_name": "YRA_RC"
     },
     {
       "id": "bind_mes_120",
@@ -1500,9 +1500,9 @@
       "m_bit_address": "",
       "target_time": 16,
       "extract_per_cycle": false,
-      "machine_name": "MAG Welding of  Lwr Hook with Lwr Arrm",
-      "zone_name": "Recliner",
-      "line_name": "YRA Recliner"
+      "machine_name": "YRA_RC_02 (HOOK_SPRING_MAG_WELDING)",
+      "zone_name": "RECLINER",
+      "line_name": "YRA_RC"
     },
     {
       "id": "bind_mes_121",
@@ -1516,9 +1516,9 @@
       "m_bit_address": "",
       "target_time": 16,
       "extract_per_cycle": false,
-      "machine_name": "Press in REC with PIN Hinge & Date Code Stamping",
-      "zone_name": "Recliner",
-      "line_name": "YRA Recliner"
+      "machine_name": "YRA_RC_03 (HINGE_PIN_PUSH_NUT_INSERT)",
+      "zone_name": "RECLINER",
+      "line_name": "YRA_RC"
     },
     {
       "id": "bind_mes_122",
@@ -1532,9 +1532,9 @@
       "m_bit_address": "",
       "target_time": 16,
       "extract_per_cycle": false,
-      "machine_name": "Mag Welding Relese x Hinge Pin",
-      "zone_name": "Recliner",
-      "line_name": "YRA Recliner"
+      "machine_name": "YRA_RC_04 (RELEASE_ARM_MAG_WELDING)",
+      "zone_name": "RECLINER",
+      "line_name": "YRA_RC"
     },
     {
       "id": "bind_mes_123",
@@ -1548,9 +1548,9 @@
       "m_bit_address": "",
       "target_time": 16,
       "extract_per_cycle": false,
-      "machine_name": "SP Insert Fixture with Machine",
-      "zone_name": "Recliner",
-      "line_name": "YRA Recliner"
+      "machine_name": "YRA_RC_05 (TORSION_SPRING_FITMENT)",
+      "zone_name": "RECLINER",
+      "line_name": "YRA_RC"
     },
     {
       "id": "bind_mes_116",
@@ -1564,9 +1564,9 @@
       "m_bit_address": "",
       "target_time": 15,
       "extract_per_cycle": true,
-      "machine_name": "Final Inspection Machine",
-      "zone_name": "Recliner",
-      "line_name": "YRA Recliner"
+      "machine_name": "YRA_RC_06 (FINAL_INSPECTION)",
+      "zone_name": "RECLINER",
+      "line_name": "YRA_RC"
     },
     {
       "id": "bind_mes_125",
@@ -1596,9 +1596,9 @@
       "m_bit_address": "",
       "target_time": 16,
       "extract_per_cycle": false,
-      "machine_name": "Projection Welding of Washer with Lwr Arm UprBKT\uff58Nut PJW",
-      "zone_name": "Recliner",
-      "line_name": "YNC Recliner"
+      "machine_name": "YNC_RC_PWM_30 (PROJECTION_WELDING)",
+      "zone_name": "RECLINER",
+      "line_name": "YNC_RC"
     },
     {
       "id": "bind_mes_130",
@@ -1612,9 +1612,9 @@
       "m_bit_address": "",
       "target_time": 16,
       "extract_per_cycle": false,
-      "machine_name": "MAG Welding of  Lwr Hook with Lwr Arrm",
-      "zone_name": "Recliner",
-      "line_name": "YNC Recliner"
+      "machine_name": "YNC_RC_02 (HOOK_SPRING_MAG_WELDING)",
+      "zone_name": "RECLINER",
+      "line_name": "YNC_RC"
     },
     {
       "id": "bind_mes_128",
@@ -1628,9 +1628,9 @@
       "m_bit_address": "",
       "target_time": 16,
       "extract_per_cycle": false,
-      "machine_name": "MAG Welding of Arm x Recliner ST #1",
-      "zone_name": "Recliner",
-      "line_name": "YNC Recliner"
+      "machine_name": "YNC_RC_01 (ROUND_REC_MAG_WELDING) ST#1",
+      "zone_name": "RECLINER",
+      "line_name": "YNC_RC"
     },
     {
       "id": "bind_mes_129",
@@ -1644,9 +1644,9 @@
       "m_bit_address": "",
       "target_time": 16,
       "extract_per_cycle": false,
-      "machine_name": "MAG Welding of Arm x Recliner ST #2",
-      "zone_name": "Recliner",
-      "line_name": "YNC Recliner"
+      "machine_name": "YNC_RC_01 (ROUND_REC_MAG_WELDING) ST#2",
+      "zone_name": "RECLINER",
+      "line_name": "YNC_RC"
     },
     {
       "id": "bind_mes_131",
@@ -1660,9 +1660,9 @@
       "m_bit_address": "",
       "target_time": 16,
       "extract_per_cycle": false,
-      "machine_name": "Press in REC with PIN Hinge & Date Code Stamping",
-      "zone_name": "Recliner",
-      "line_name": "YNC Recliner"
+      "machine_name": "YNC_RC_03 (HINGE_PIN_PUSH_NUT_INSERT)",
+      "zone_name": "RECLINER",
+      "line_name": "YNC_RC"
     },
     {
       "id": "bind_mes_132",
@@ -1676,9 +1676,9 @@
       "m_bit_address": "",
       "target_time": 16,
       "extract_per_cycle": false,
-      "machine_name": "Mag Welding Relese x Hinge Pin",
-      "zone_name": "Recliner",
-      "line_name": "YNC Recliner"
+      "machine_name": "YNC_RC_04 (RELEASE_ARM_MAG_WELDING)",
+      "zone_name": "RECLINER",
+      "line_name": "YNC_RC"
     },
     {
       "id": "bind_mes_133",
@@ -1692,9 +1692,9 @@
       "m_bit_address": "",
       "target_time": 16,
       "extract_per_cycle": false,
-      "machine_name": "SP Insert Fixture with Machine",
-      "zone_name": "Recliner",
-      "line_name": "YNC Recliner"
+      "machine_name": "YNC_RC_05 (TORSION_SPRING_FITMENT)",
+      "zone_name": "RECLINER",
+      "line_name": "YNC_RC"
     },
     {
       "id": "bind_mes_126",
@@ -1708,9 +1708,9 @@
       "m_bit_address": "",
       "target_time": 16,
       "extract_per_cycle": true,
-      "machine_name": "Final Inspection Machine",
-      "zone_name": "Recliner",
-      "line_name": "YNC Recliner"
+      "machine_name": "YNC_RC_06 (FINAL_INSPECTION)",
+      "zone_name": "RECLINER",
+      "line_name": "YNC_RC"
     },
     {
       "id": "bind_mes_140",
@@ -1724,9 +1724,9 @@
       "m_bit_address": "",
       "target_time": 16,
       "extract_per_cycle": false,
-      "machine_name": "Projection Welding of Washer with Lwr Arm UprBKT\uff58Nut PJW M/C",
-      "zone_name": "Recliner",
-      "line_name": "YSD Recliner"
+      "machine_name": "YSD_RC_PWM_20 (PROJECTION_WELDING)",
+      "zone_name": "RECLINER",
+      "line_name": "YSD_RC"
     },
     {
       "id": "bind_mes_144",
@@ -1740,9 +1740,9 @@
       "m_bit_address": "",
       "target_time": 16,
       "extract_per_cycle": false,
-      "machine_name": "MAG Welding of Arm x Recliner ST#1",
-      "zone_name": "Recliner",
-      "line_name": "YSD Recliner"
+      "machine_name": "YSD_RC_01 (ROUND_REC_MAG_WELDING) ST#1",
+      "zone_name": "RECLINER",
+      "line_name": "YSD_RC"
     },
     {
       "id": "bind_mes_141",
@@ -1756,9 +1756,9 @@
       "m_bit_address": "",
       "target_time": 16,
       "extract_per_cycle": false,
-      "machine_name": "MAG Welding of Arm x Recliner ST #2",
-      "zone_name": "Recliner",
-      "line_name": "YSD Recliner"
+      "machine_name": "YSD_RC_01 (ROUND_REC_MAG_WELDING) ST#2",
+      "zone_name": "RECLINER",
+      "line_name": "YSD_RC"
     },
     {
       "id": "bind_mes_142",
@@ -1772,9 +1772,9 @@
       "m_bit_address": "",
       "target_time": 16,
       "extract_per_cycle": false,
-      "machine_name": "MAG Welding of  Lwr Hook with Lwr Arrm",
-      "zone_name": "Recliner",
-      "line_name": "YSD Recliner"
+      "machine_name": "YSD_RC_02 (HOOK_SPRING_MAG_WELDING)",
+      "zone_name": "RECLINER",
+      "line_name": "YSD_RC"
     },
     {
       "id": "bind_mes_143",
@@ -1788,9 +1788,9 @@
       "m_bit_address": "",
       "target_time": 16,
       "extract_per_cycle": false,
-      "machine_name": "Press in REC with PIN Hinge & Date Code Stamping",
-      "zone_name": "Recliner",
-      "line_name": "YSD Recliner"
+      "machine_name": "YSD_RC_03 (HINGE_PIN_PUSH_NUT_INSERT)",
+      "zone_name": "RECLINER",
+      "line_name": "YSD_RC"
     },
     {
       "id": "bind_mes_145",
@@ -1804,9 +1804,9 @@
       "m_bit_address": "",
       "target_time": 16,
       "extract_per_cycle": false,
-      "machine_name": "Mag Welding Relese x Hinge Pin",
-      "zone_name": "Recliner",
-      "line_name": "YSD Recliner"
+      "machine_name": "YSD_RC_04 (RELEASE_ARM_MAG_WELDING)",
+      "zone_name": "RECLINER",
+      "line_name": "YSD_RC"
     },
     {
       "id": "bind_mes_135",
@@ -1820,9 +1820,9 @@
       "m_bit_address": "",
       "target_time": 19,
       "extract_per_cycle": true,
-      "machine_name": "Slit Cut Machine",
-      "zone_name": "Loop Pipe",
-      "line_name": "Loop Pipe-Line 1"
+      "machine_name": "L1_LP_05 (PIPE_SLIT_CUT)",
+      "zone_name": "LOOP_PIPE",
+      "line_name": "LOOP_PIPE_1"
     },
     {
       "id": "bind_mes_146",
@@ -1836,9 +1836,9 @@
       "m_bit_address": "",
       "target_time": 16,
       "extract_per_cycle": false,
-      "machine_name": "SP Insert Fixture with Machine",
-      "zone_name": "Recliner",
-      "line_name": "YSD Recliner"
+      "machine_name": "YSD_RC_05 (TORSION_SPRING_FITMENT)",
+      "zone_name": "RECLINER",
+      "line_name": "YSD_RC"
     },
     {
       "id": "bind_mes_147",
@@ -1852,9 +1852,9 @@
       "m_bit_address": "",
       "target_time": 4,
       "extract_per_cycle": false,
-      "machine_name": "Squaring Machine",
-      "zone_name": "Loop Pipe",
-      "line_name": "Loop Pipe-Line 1"
+      "machine_name": "L1_LP_04 (PIPE_SQUARING)",
+      "zone_name": "LOOP_PIPE",
+      "line_name": "LOOP_PIPE_1"
     },
     {
       "id": "bind_mes_134",
@@ -1868,9 +1868,9 @@
       "m_bit_address": "",
       "target_time": 16,
       "extract_per_cycle": true,
-      "machine_name": "Final Inspection Machine",
-      "zone_name": "Recliner",
-      "line_name": "YSD Recliner"
+      "machine_name": "YSD_RC_06 (FINAL_INSPECTION)",
+      "zone_name": "RECLINER",
+      "line_name": "YSD_RC"
     },
     {
       "id": "bind_mes_148",
@@ -1884,9 +1884,9 @@
       "m_bit_address": "",
       "target_time": 15,
       "extract_per_cycle": false,
-      "machine_name": "Both Karakuri Middle Shelf",
-      "zone_name": "Loop Pipe",
-      "line_name": "Loop Pipe-Line 1"
+      "machine_name": "PIPE_BENDING_01 (L1_LP_02) KARAKURI",
+      "zone_name": "LOOP_PIPE",
+      "line_name": "LOOP_PIPE_1"
     },
     {
       "id": "bind_mes_139",
@@ -1900,9 +1900,9 @@
       "m_bit_address": "",
       "target_time": 16,
       "extract_per_cycle": false,
-      "machine_name": "YLM Bending Machine-02",
-      "zone_name": "Loop Pipe",
-      "line_name": "Loop Pipe-Line 1"
+      "machine_name": "L1_LP_03 (PIPE_BENDING)",
+      "zone_name": "LOOP_PIPE",
+      "line_name": "LOOP_PIPE_1"
     },
     {
       "id": "bind_mes_137",
@@ -1916,9 +1916,9 @@
       "m_bit_address": "",
       "target_time": 16,
       "extract_per_cycle": false,
-      "machine_name": "YLM Bending Machine-01",
-      "zone_name": "Loop Pipe",
-      "line_name": "Loop Pipe-Line 1"
+      "machine_name": "L1_LP_02 (PIPE_BENDING)",
+      "zone_name": "LOOP_PIPE",
+      "line_name": "LOOP_PIPE_1"
     },
     {
       "id": "bind_mes_149",
@@ -1932,9 +1932,9 @@
       "m_bit_address": "",
       "target_time": 19,
       "extract_per_cycle": true,
-      "machine_name": "Slit Cut Machine",
-      "zone_name": "Loop Pipe",
-      "line_name": "Loop Pipe-Line 3"
+      "machine_name": "L3_LP_05 (PIPE_SLIT_CUT)",
+      "zone_name": "LOOP_PIPE",
+      "line_name": "LOOP_PIPE_3"
     },
     {
       "id": "bind_mes_151",
@@ -1948,9 +1948,9 @@
       "m_bit_address": "",
       "target_time": 16,
       "extract_per_cycle": false,
-      "machine_name": "YLM Bending Machine-01",
-      "zone_name": "Loop Pipe",
-      "line_name": "Loop Pipe-Line 3"
+      "machine_name": "L3_LP_02 (PIPE_BENDING)",
+      "zone_name": "LOOP_PIPE",
+      "line_name": "LOOP_PIPE_3"
     },
     {
       "id": "bind_mes_152",
@@ -1964,9 +1964,9 @@
       "m_bit_address": "",
       "target_time": 16,
       "extract_per_cycle": false,
-      "machine_name": "YLM Bending Machine-02",
-      "zone_name": "Loop Pipe",
-      "line_name": "Loop Pipe-Line 3"
+      "machine_name": "L3_LP_03 (PIPE_BENDING)",
+      "zone_name": "LOOP_PIPE",
+      "line_name": "LOOP_PIPE_3"
     },
     {
       "id": "bind_mes_154",
@@ -1980,9 +1980,9 @@
       "m_bit_address": "",
       "target_time": 15,
       "extract_per_cycle": false,
-      "machine_name": "Both Karakuri Middle Shelf",
-      "zone_name": "Loop Pipe",
-      "line_name": "Loop Pipe-Line 3"
+      "machine_name": "PIPE_BENDING_01 (L3_LP_02) KARAKURI",
+      "zone_name": "LOOP_PIPE",
+      "line_name": "LOOP_PIPE_3"
     },
     {
       "id": "bind_mes_153",
@@ -1996,9 +1996,9 @@
       "m_bit_address": "",
       "target_time": 4,
       "extract_per_cycle": false,
-      "machine_name": "Squaring Machine",
-      "zone_name": "Loop Pipe",
-      "line_name": "Loop Pipe-Line 3"
+      "machine_name": "L3_LP_04 (PIPE_SQUARING)",
+      "zone_name": "LOOP_PIPE",
+      "line_name": "LOOP_PIPE_3"
     },
     {
       "id": "bind_mes_194",
@@ -2012,9 +2012,9 @@
       "m_bit_address": "",
       "target_time": 11,
       "extract_per_cycle": false,
-      "machine_name": "Rainforce Bolt PJW M/C",
-      "zone_name": "Sub-Assembly",
-      "line_name": "YNC-SA-4WAY"
+      "machine_name": "SA_4W_YNC_PWM_31 (RAIN_FORCE_BOLT_PROJECTING_WELDING)",
+      "zone_name": "SUB_ASSEMBLY",
+      "line_name": "SA_4W_YNC"
     },
     {
       "id": "bind_mes_196",
@@ -2028,9 +2028,9 @@
       "m_bit_address": "",
       "target_time": 11,
       "extract_per_cycle": false,
-      "machine_name": "Upr Rail \u00d7Bolt Fr PJW M/C  ( 4 Way )",
-      "zone_name": "Sub-Assembly",
-      "line_name": "YNC-SA-4WAY"
+      "machine_name": "SA_4W_YNC_PWM_33 (FR_BOLT_PROJECTION_WELDING)",
+      "zone_name": "SUB_ASSEMBLY",
+      "line_name": "SA_4W_YNC"
     },
     {
       "id": "bind_mes_157",
@@ -2044,9 +2044,9 @@
       "m_bit_address": "",
       "target_time": 12,
       "extract_per_cycle": false,
-      "machine_name": "Rainforce Bolt PJW M/C",
-      "zone_name": "Sub-Assembly",
-      "line_name": "YHB-SA-4WAY"
+      "machine_name": "SA_4W_YHB_PWM_26 (RAIN_FORCE_BOLT_PROJECTING_WELDING)",
+      "zone_name": "SUB_ASSEMBLY",
+      "line_name": "SA_4W_YHB"
     },
     {
       "id": "bind_mes_195",
@@ -2060,7 +2060,7 @@
       "m_bit_address": "",
       "target_time": 11,
       "extract_per_cycle": false,
-      "machine_name": "\"Rinforce\u00d7Bolt PJW M/C Upr BKT Rail \u00d7Bolt PJW M/C Upr Rail Rr\uff09 \"",
+      "machine_name": "\"Rinforce×Bolt PJW M/C Upr BKT Rail ×Bolt PJW M/C Upr Rail Rr） \"",
       "zone_name": "Sub-Assembly",
       "line_name": "YNC-SA-4WAY"
     },
@@ -2076,9 +2076,9 @@
       "m_bit_address": "",
       "target_time": 12,
       "extract_per_cycle": false,
-      "machine_name": "\"Rinforce\u00d7Bolt PJW M/C Upr BKT Rail \u00d7Bolt PJW M/C Upr Rail Rr\uff09 \"",
-      "zone_name": "Sub-Assembly",
-      "line_name": "YNC-SA-4WAY"
+      "machine_name": "SA_4W_YNC_PWM_32 (RR_BOLT_PROJECTION_WELDING)",
+      "zone_name": "SUB_ASSEMBLY",
+      "line_name": "SA_4W_YNC"
     },
     {
       "id": "bind_mes_197",
@@ -2092,9 +2092,9 @@
       "m_bit_address": "",
       "target_time": 11,
       "extract_per_cycle": false,
-      "machine_name": "Upr \u00d7Rinforce S/A\u00d7UprINRBKT PJW M/C ",
-      "zone_name": "Sub-Assembly",
-      "line_name": "YNC-SA-4WAY"
+      "machine_name": "SA_4W_YNC_PWM_34 (RAIN_FORCE_UPPER_PROJECTION_WELDING)",
+      "zone_name": "SUB_ASSEMBLY",
+      "line_name": "SA_4W_YNC"
     },
     {
       "id": "bind_mes_193",
@@ -2108,9 +2108,9 @@
       "m_bit_address": "",
       "target_time": 11,
       "extract_per_cycle": true,
-      "machine_name": "BOLT STRENGTH CHECKING (4WAY)",
-      "zone_name": "Sub-Assembly",
-      "line_name": "YNC-SA-4WAY"
+      "machine_name": "SA_4W_YNC_SS_01 (FINAL_INSPECTION)",
+      "zone_name": "SUB_ASSEMBLY",
+      "line_name": "SA_4W_YNC"
     },
     {
       "id": "bind_mes_158",
@@ -2124,9 +2124,9 @@
       "m_bit_address": "",
       "target_time": 12,
       "extract_per_cycle": false,
-      "machine_name": "\"Rinforce\u00d7Bolt PJW M/C Upr BKT Rail \u00d7Bolt PJW M/C Upr Rail Rr\uff09\"",
-      "zone_name": "Sub-Assembly",
-      "line_name": "YHB-SA-4WAY"
+      "machine_name": "SA_4W_YHB_PWM_27 (RR_BOLT_PROJECTION_WELDING)",
+      "zone_name": "SUB_ASSEMBLY",
+      "line_name": "SA_4W_YHB"
     },
     {
       "id": "bind_mes_159",
@@ -2140,9 +2140,9 @@
       "m_bit_address": "",
       "target_time": 12,
       "extract_per_cycle": false,
-      "machine_name": "Upr Rail \u00d7Bolt Fr PJW M/C  ( 4 Way )",
-      "zone_name": "Sub-Assembly",
-      "line_name": "YHB-SA-4WAY"
+      "machine_name": "SA_4W_YHB_PWM_28 (FR_BOLT_PROJECTION_WELDING)",
+      "zone_name": "SUB_ASSEMBLY",
+      "line_name": "SA_4W_YHB"
     },
     {
       "id": "bind_mes_160",
@@ -2156,9 +2156,9 @@
       "m_bit_address": "",
       "target_time": 12,
       "extract_per_cycle": false,
-      "machine_name": "Upr \u00d7Rinforce S/A\u00d7UprINRBKT PJW M/C",
-      "zone_name": "Sub-Assembly",
-      "line_name": "YHB-SA-4WAY"
+      "machine_name": "SA_4W_YHB_PWM_29 (RAIN_FORCE_UPPER_PROJECTION_WELDING)",
+      "zone_name": "SUB_ASSEMBLY",
+      "line_name": "SA_4W_YHB"
     },
     {
       "id": "bind_mes_156",
@@ -2172,9 +2172,9 @@
       "m_bit_address": "",
       "target_time": 12,
       "extract_per_cycle": true,
-      "machine_name": "BOLT STRENGTH CHECKING (4WAY)",
-      "zone_name": "Sub-Assembly",
-      "line_name": "YHB-SA-4WAY"
+      "machine_name": "SA_4W_YHB_SS_01 (FINAL_INSPECTION)",
+      "zone_name": "SUB_ASSEMBLY",
+      "line_name": "SA_4W_YHB"
     },
     {
       "id": "bind_mes_199",
@@ -2188,9 +2188,9 @@
       "m_bit_address": "",
       "target_time": 12,
       "extract_per_cycle": false,
-      "machine_name": "Rainforce Bolt PJW M/C",
-      "zone_name": "Sub-Assembly",
-      "line_name": "YSD-SA-4WAY"
+      "machine_name": "SA_4W_YSD_PWM_21 (RAIN_FORCE_BOLT_PROJECTING_WELDING)",
+      "zone_name": "SUB_ASSEMBLY",
+      "line_name": "SA_4W_YSD"
     },
     {
       "id": "bind_mes_200",
@@ -2204,9 +2204,9 @@
       "m_bit_address": "",
       "target_time": 12,
       "extract_per_cycle": false,
-      "machine_name": "\"Rinforce\u00d7Bolt PJW M/C Upr BKT Rail \u00d7Bolt PJW M/C Upr Rail Rr\uff09\"",
-      "zone_name": "Sub-Assembly",
-      "line_name": "YSD-SA-4WAY"
+      "machine_name": "SA_4W_YSD_PWM_22 (RR_BOLT_PROJECTION_WELDING)",
+      "zone_name": "SUB_ASSEMBLY",
+      "line_name": "SA_4W_YSD"
     },
     {
       "id": "bind_mes_201",
@@ -2220,9 +2220,9 @@
       "m_bit_address": "",
       "target_time": 12,
       "extract_per_cycle": false,
-      "machine_name": "Upr Rail \u00d7Bolt Fr PJW M/C  ( 4 Way )",
-      "zone_name": "Sub-Assembly",
-      "line_name": "YSD-SA-4WAY"
+      "machine_name": "SA_4W_YSD_PWM_23 (FR_BOLT_PROJECTION_WELDING)",
+      "zone_name": "SUB_ASSEMBLY",
+      "line_name": "SA_4W_YSD"
     },
     {
       "id": "bind_mes_202",
@@ -2236,9 +2236,9 @@
       "m_bit_address": "",
       "target_time": 12,
       "extract_per_cycle": false,
-      "machine_name": "Upr \u00d7Rinforce S/A\u00d7UprINRBKT PJW M/c",
-      "zone_name": "Sub-Assembly",
-      "line_name": "YSD-SA-4WAY"
+      "machine_name": "SA_4W_YSD_PWM_24 (RAIN_FORCE_UPPER_PROJECTION_WELDING)",
+      "zone_name": "SUB_ASSEMBLY",
+      "line_name": "SA_4W_YSD"
     },
     {
       "id": "bind_mes_198",
@@ -2252,9 +2252,9 @@
       "m_bit_address": "",
       "target_time": 12,
       "extract_per_cycle": true,
-      "machine_name": "BOLT STRENGTH CHECKING (4WAY)",
-      "zone_name": "Sub-Assembly",
-      "line_name": "YSD-SA-4WAY"
+      "machine_name": "SA_4W_YSD_SS_01 (FINAL_INSPECTION)",
+      "zone_name": "SUB_ASSEMBLY",
+      "line_name": "SA_4W_YSD"
     },
     {
       "id": "bind_mes_215",
@@ -2268,9 +2268,9 @@
       "m_bit_address": "",
       "target_time": 12,
       "extract_per_cycle": false,
-      "machine_name": "Rainforce Bolt PJW M/C (4 Way)",
-      "zone_name": "Sub-Assembly",
-      "line_name": "Y17-SA-4WAY"
+      "machine_name": "SA_4W_Y17_PWM_36 (RAIN_FORCE_BOLT_PROJECTING_WELDING)",
+      "zone_name": "SUB_ASSEMBLY",
+      "line_name": "SA_4W_Y17"
     },
     {
       "id": "bind_mes_216",
@@ -2284,9 +2284,9 @@
       "m_bit_address": "",
       "target_time": 12,
       "extract_per_cycle": false,
-      "machine_name": "\"Rinforce\u00d7Bolt PJW M/C Upr  Rail \u00d7Reinforce x Bolt PJW M/C\"",
-      "zone_name": "Sub-Assembly",
-      "line_name": "Y17-SA-4WAY"
+      "machine_name": "SA_4W_Y17_PWM_37 (RAIN_FORCE_UPPER_PROJECTION_WELDING)",
+      "zone_name": "SUB_ASSEMBLY",
+      "line_name": "SA_4W_Y17"
     },
     {
       "id": "bind_mes_214",
@@ -2300,9 +2300,9 @@
       "m_bit_address": "",
       "target_time": 12,
       "extract_per_cycle": true,
-      "machine_name": "BOLT STRENGTH CHECKING (4WAY)",
-      "zone_name": "Sub-Assembly",
-      "line_name": "Y17-SA-4WAY"
+      "machine_name": "SA_4W_Y17_SS_01 (FINAL_INSPECTION)",
+      "zone_name": "SUB_ASSEMBLY",
+      "line_name": "SA_4W_Y17"
     },
     {
       "id": "bind_mes_204",
@@ -2316,9 +2316,9 @@
       "m_bit_address": "",
       "target_time": 12,
       "extract_per_cycle": false,
-      "machine_name": "Rainforce Bolt PJW M/C (4 Way)",
-      "zone_name": "Sub-Assembly",
-      "line_name": "YRA-SA-4WAY"
+      "machine_name": "SA_4W_YRA_PWM_15 (RAIN_FORCE_BOLT_PROJECTING_WELDING)",
+      "zone_name": "SUB_ASSEMBLY",
+      "line_name": "SA_4W_YRA"
     },
     {
       "id": "bind_mes_205",
@@ -2332,9 +2332,9 @@
       "m_bit_address": "",
       "target_time": 12,
       "extract_per_cycle": false,
-      "machine_name": "\"Rinforce\u00d7Bolt PJW M/C Upr BKT Rail \u00d7Bolt PJW M/C Upr Rail Rr\uff09(4 Way)\"",
-      "zone_name": "Sub-Assembly",
-      "line_name": "YRA-SA-4WAY"
+      "machine_name": "SA_4W_YRA_PWM_16 (RR_BOLT_PROJECTION_WELDING)",
+      "zone_name": "SUB_ASSEMBLY",
+      "line_name": "SA_4W_YRA"
     },
     {
       "id": "bind_mes_206",
@@ -2348,9 +2348,9 @@
       "m_bit_address": "",
       "target_time": 12,
       "extract_per_cycle": false,
-      "machine_name": "Upr Rail \u00d7Bolt Fr PJW M/C  ( 4 Way )",
-      "zone_name": "Sub-Assembly",
-      "line_name": "YRA-SA-4WAY"
+      "machine_name": "SA_4W_YRA_PWM_17 (FR_BOLT_PROJECTION_WELDING)",
+      "zone_name": "SUB_ASSEMBLY",
+      "line_name": "SA_4W_YRA"
     },
     {
       "id": "bind_mes_207",
@@ -2364,9 +2364,9 @@
       "m_bit_address": "",
       "target_time": 12,
       "extract_per_cycle": false,
-      "machine_name": "Upr \u00d7Rinforce S/A\u00d7UprINRBKT PJW M/C (4 Way)",
-      "zone_name": "Sub-Assembly",
-      "line_name": "YRA-SA-4WAY"
+      "machine_name": "SA_4W_YRA_PWM_18 (RAIN_FORCE_UPPER_PROJECTION_WELDING)",
+      "zone_name": "SUB_ASSEMBLY",
+      "line_name": "SA_4W_YRA"
     },
     {
       "id": "bind_mes_203",
@@ -2380,9 +2380,9 @@
       "m_bit_address": "",
       "target_time": 12,
       "extract_per_cycle": true,
-      "machine_name": "BOLT STRENGTH CHECKING (4WAY)",
-      "zone_name": "Sub-Assembly",
-      "line_name": "YRA-SA-4WAY"
+      "machine_name": "SA_4W_YRA_SS_01 (FINAL_INSPECTION)",
+      "zone_name": "SUB_ASSEMBLY",
+      "line_name": "SA_4W_YRA"
     },
     {
       "id": "bind_mes_217",
@@ -2396,9 +2396,9 @@
       "m_bit_address": "",
       "target_time": 10,
       "extract_per_cycle": true,
-      "machine_name": "Upr \u00d7Rinforce S/A\u00d7UprINRBKT PJW\u3000M/C (6 Way)",
-      "zone_name": "Sub-Assembly",
-      "line_name": "NUT WELDING SA"
+      "machine_name": "SA_PWM_11 (M8_NUT_PROJECTION_WELDING)",
+      "zone_name": "SUB_ASSEMBLY",
+      "line_name": "SA_PWM_11"
     },
     {
       "id": "bind_sixsigma_4_cam1",
@@ -2412,7 +2412,7 @@
       "m_bit_address": "",
       "target_time": 15,
       "extract_per_cycle": false,
-      "machine_name": "Ball Guide-01 \u00b7 Camera 1",
+      "machine_name": "Ball Guide-01 · Camera 1",
       "zone_name": "SEAT SLIDER",
       "line_name": "YSD-SS"
     },
@@ -2428,7 +2428,7 @@
       "m_bit_address": "",
       "target_time": 15,
       "extract_per_cycle": false,
-      "machine_name": "Ball Guide-01 \u00b7 Camera 2",
+      "machine_name": "Ball Guide-01 · Camera 2",
       "zone_name": "SEAT SLIDER",
       "line_name": "YSD-SS"
     },
@@ -2444,9 +2444,9 @@
       "m_bit_address": "",
       "target_time": 3,
       "extract_per_cycle": true,
-      "machine_name": "LOCATION PIN STACKING - LPS-3",
-      "zone_name": "Sub-Assembly",
-      "line_name": "LOCATION PIN STACKING - LPS-3"
+      "machine_name": "SA_LPS_03 (STACKING_MACHINE)",
+      "zone_name": "SUB_ASSEMBLY",
+      "line_name": "SA_LPS"
     },
     {
       "id": "bind_mes_23",
@@ -2460,9 +2460,9 @@
       "m_bit_address": "",
       "target_time": 17,
       "extract_per_cycle": true,
-      "machine_name": "2UA",
-      "zone_name": "YWD/2UA",
-      "line_name": "2UA RECLINER"
+      "machine_name": "SA_2UA_RC_01 (HINGE_PIN_PUSH_NUT_)",
+      "zone_name": "YWD",
+      "line_name": "TWO_UA_REC"
     },
     {
       "id": "bind_mes_222",
@@ -2476,9 +2476,9 @@
       "m_bit_address": "",
       "target_time": 16,
       "extract_per_cycle": false,
-      "machine_name": "Mag WELD Upr Brkt With T-Nut \uff06Bolt M/C",
-      "zone_name": "Sub-Assembly",
-      "line_name": "YRA-SA-6WAY"
+      "machine_name": "SA_6W_YSD_SS_03 (UPPER_BRACKET_T_NUT_AND_BOLT_MAG_WELDING_01)",
+      "zone_name": "SUB_ASSEMBLY",
+      "line_name": "SA_6W_YRA"
     },
     {
       "id": "bind_mes_223",
@@ -2492,9 +2492,9 @@
       "m_bit_address": "",
       "target_time": 16,
       "extract_per_cycle": false,
-      "machine_name": "Mag WELD Upr Brkt With T-Nut \uff06Bolt M/C",
-      "zone_name": "Sub-Assembly",
-      "line_name": "YRA-SA-6WAY"
+      "machine_name": "SA_6W_YRA_SS_04 (UPPER_BRACKET_T_NUT_AND_BOLT_MAG_WELDING_02)",
+      "zone_name": "SUB_ASSEMBLY",
+      "line_name": "SA_6W_YRA"
     },
     {
       "id": "bind_mes_219",
@@ -2508,9 +2508,9 @@
       "m_bit_address": "",
       "target_time": 16,
       "extract_per_cycle": false,
-      "machine_name": "Upr \u00d7Rinforce S/A\u00d7UprINRBKT PJW\u3000M/C (6 Way)",
-      "zone_name": "Sub-Assembly",
-      "line_name": "YRA-SA-6WAY"
+      "machine_name": "SA_6W_YRA_PWM_14 (RAIN_FORCE_UPPER_BRACKET_PROJECTION_WELDING)",
+      "zone_name": "SUB_ASSEMBLY",
+      "line_name": "SA_6W_YRA"
     },
     {
       "id": "bind_mes_220",
@@ -2524,9 +2524,9 @@
       "m_bit_address": "",
       "target_time": 16,
       "extract_per_cycle": false,
-      "machine_name": "Upr Bkt. Staking Outer M/C",
-      "zone_name": "Sub-Assembly",
-      "line_name": "YRA-SA-6WAY"
+      "machine_name": "SA_6W_YRA_SS_01 (INNER_RISER_BRACKET_STACKING)",
+      "zone_name": "SUB_ASSEMBLY",
+      "line_name": "SA_6W_YRA"
     },
     {
       "id": "bind_mes_221",
@@ -2540,9 +2540,9 @@
       "m_bit_address": "",
       "target_time": 16,
       "extract_per_cycle": false,
-      "machine_name": "Riser Bkt. Staking Inner M/C",
-      "zone_name": "Sub-Assembly",
-      "line_name": "YRA-SA-6WAY"
+      "machine_name": "SA_6W_YRA_SS_02 (OUTER_RISER_BRACKET_STACKING)",
+      "zone_name": "SUB_ASSEMBLY",
+      "line_name": "SA_6W_YRA"
     },
     {
       "id": "bind_mes_210",
@@ -2556,9 +2556,9 @@
       "m_bit_address": "",
       "target_time": 21,
       "extract_per_cycle": false,
-      "machine_name": "Upr \u00d7Rinforce S/A\u00d7UprINRBKT PJW\u3000M/C (6 Way)",
-      "zone_name": "Sub-Assembly",
-      "line_name": "YNC-SA-6WAY"
+      "machine_name": "SA_6W_YNC_PWM_35 (RAIN_FORCE_UPPER_BRACKET_PROJECTION_WELDING)",
+      "zone_name": "SUB_ASSEMBLY",
+      "line_name": "SA_6W_YNC"
     },
     {
       "id": "bind_mes_211",
@@ -2572,9 +2572,9 @@
       "m_bit_address": "",
       "target_time": 21,
       "extract_per_cycle": false,
-      "machine_name": "Riser Bkt. Staking Inner M/C",
-      "zone_name": "Sub-Assembly",
-      "line_name": "YNC-SA-6WAY"
+      "machine_name": "SA_6W_YNC_SS_01 (INNER_RISER_BRACKET_STACKING)",
+      "zone_name": "SUB_ASSEMBLY",
+      "line_name": "SA_6W_YNC"
     },
     {
       "id": "bind_mes_212",
@@ -2588,9 +2588,9 @@
       "m_bit_address": "",
       "target_time": 21,
       "extract_per_cycle": false,
-      "machine_name": "Mag WELD Upr Brkt With T-Nut \uff06Bolt M/C",
-      "zone_name": "Sub-Assembly",
-      "line_name": "YNC-SA-6WAY"
+      "machine_name": "SA_6W_YNC_SS_02 (UPPER_BRACKET_T_NUT_AND_BOLT_MAG_WELDING_01)",
+      "zone_name": "SUB_ASSEMBLY",
+      "line_name": "SA_6W_YNC"
     },
     {
       "id": "bind_mes_209",
@@ -2604,9 +2604,9 @@
       "m_bit_address": "",
       "target_time": 21,
       "extract_per_cycle": true,
-      "machine_name": "Upr Rail Inspection M/C",
-      "zone_name": "Sub-Assembly",
-      "line_name": "YNC-SA-6WAY"
+      "machine_name": "SA_6W_YNC_SS_05 (FINAL_INSPECTION)",
+      "zone_name": "SUB_ASSEMBLY",
+      "line_name": "SA_6W_YNC"
     },
     {
       "id": "bind_mes_213",
@@ -2620,7 +2620,7 @@
       "m_bit_address": "",
       "target_time": 21,
       "extract_per_cycle": false,
-      "machine_name": "Mag WELD Upr Brkt With T-Nut \uff06Bolt M/C",
+      "machine_name": "Mag WELD Upr Brkt With T-Nut ＆Bolt M/C",
       "zone_name": "Sub-Assembly",
       "line_name": "YNC-SA-6WAY"
     },
@@ -2636,9 +2636,9 @@
       "m_bit_address": "",
       "target_time": 19,
       "extract_per_cycle": false,
-      "machine_name": "Both Karakuri Middle Shelf",
-      "zone_name": "Loop Pipe",
-      "line_name": "Loop Pipe-Line 2"
+      "machine_name": "PIPE_BENDING_01 (L2_LP_02) KARAKURI",
+      "zone_name": "LOOP_PIPE",
+      "line_name": "LOOP_PIPE_2"
     },
     {
       "id": "bind_mes_224",
@@ -2652,9 +2652,9 @@
       "m_bit_address": "",
       "target_time": 15,
       "extract_per_cycle": false,
-      "machine_name": "Advance Bending in Lower Rail M/c",
-      "zone_name": "SEAT SLIDER",
-      "line_name": "YCA-SS"
+      "machine_name": "YCA_SS_09 (ADVANCE_BENDING)",
+      "zone_name": "SEAT_SLIDER",
+      "line_name": "YCA_SS"
     },
     {
       "id": "bind_mes_225",
@@ -2668,9 +2668,9 @@
       "m_bit_address": "",
       "target_time": 15,
       "extract_per_cycle": false,
-      "machine_name": "Advance Bending in Lower Rail M/c",
-      "zone_name": "SEAT SLIDER",
-      "line_name": "YMC-SS"
+      "machine_name": "YMC_SS_09 (ADVANCE_BENDING)",
+      "zone_name": "SEAT_SLIDER",
+      "line_name": "YMC_SS"
     }
   ]
 }

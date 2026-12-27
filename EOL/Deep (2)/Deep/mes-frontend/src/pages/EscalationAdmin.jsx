@@ -163,7 +163,7 @@ export default function EscalationAdmin() {
                       <span style={{ flex: 1, fontWeight: 600, fontSize: 13.5 }}>{nameOf(aid)}</span>
                       <button onClick={() => move(z.id, i, -1)} disabled={i === 0} style={ibtn}>▲</button>
                       <button onClick={() => move(z.id, i, +1)} disabled={i === chain.length - 1} style={ibtn}>▼</button>
-                      <button onClick={() => remove(z.id, i)} style={{ ...ibtn, color: "#dc2626", borderColor: "#fecaca" }}>✕</button>
+                      <button data-delete onClick={() => remove(z.id, i)} style={{ ...ibtn, color: "#dc2626", borderColor: "#fecaca" }}>✕</button>
                     </div>
                   ))}
                 </div>

@@ -13,6 +13,8 @@
 import { useEffect, useState, useRef } from "react";
 import { api } from "../api/client";
 import { useAuth } from "../context/AuthContext";
+import { LanRefreshSlot } from "../components/LanRefresh";
+import DateInput from "../components/DateInput";
 
 const pad2     = (n) => String(n).padStart(2, "0");
 const localYmd = (d) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
@@ -174,9 +176,13 @@ export default function SaFiQualityHistory() {
 
   return (
     <div style={{ padding: "18px 22px", maxWidth: 1500, margin: "0 auto" }}>
-      <h2 className="m-navclear" style={{ fontSize: 20, fontWeight: 900, color: "#0f172a", margin: "0 0 3px" }}>
-        Semi-Auto ↔ Final Inspection — Quality History
-      </h2>
+      {/* 2026-11-22 — LAN app: Refresh here, in the header (renders nothing on the website), at the end of the title row */}
+      <div style={{ display: "flex", alignItems: "center", gap: 12, margin: "0 0 3px" }}>
+        <h2 className="m-navclear" style={{ fontSize: 20, fontWeight: 900, color: "#0f172a", margin: 0, flex: "1 1 auto", minWidth: 0 }}>
+          Semi-Auto ↔ Final Inspection — Quality History
+        </h2>
+        <LanRefreshSlot />
+      </div>
       <div style={{ fontSize: 12, color: "#64748b", marginBottom: 16 }}>
         SEAT SLIDER zone · every cycle's OK/NG kept continuously (no auto-delete) ·
         filter and download as Excel
@@ -215,12 +221,12 @@ export default function SaFiQualityHistory() {
           </div>
           <div style={dateGrp(timeWin === "date")}>
             <label style={lbl}>FROM</label>
-            <input style={inp} type="date" value={dateFrom} max={todayStr()}
+            <DateInput style={inp} value={dateFrom} max={todayStr()}
                    onChange={e => setDate("from", e.target.value)} />
           </div>
           <div style={dateGrp(timeWin === "date")}>
             <label style={lbl}>TO</label>
-            <input style={inp} type="date" value={dateTo} max={todayStr()}
+            <DateInput style={inp} value={dateTo} max={todayStr()}
                    onChange={e => setDate("to", e.target.value)} />
           </div>
           <div style={field}>
@@ -268,7 +274,7 @@ export default function SaFiQualityHistory() {
               background: "#1e3a8a", color: "#fff", fontWeight: 800, fontSize: 13,
               cursor: loading ? "not-allowed" : "pointer", opacity: loading ? .85 : 1,
             }}>{loading ? `${Math.round(progress)}%` : "Search"}</button>
-            <button onClick={downloadExcel} disabled={busyXl} title="Download filtered rows as Excel"
+            <button data-export onClick={downloadExcel} disabled={busyXl} title="Download filtered rows as Excel"
                     style={{
               padding: "9px 14px", borderRadius: 8, border: "1px solid #16a34a", height: 38,
               background: busyXl ? "#dcfce7" : "#16a34a",

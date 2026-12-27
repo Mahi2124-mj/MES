@@ -21,7 +21,9 @@ anonymously after first boot):
   /api/lines/{id}/model-counts        — per-model production count, monthly
 """
 
+import json
 import os
+import tempfile
 from datetime import date, datetime, timedelta
 from typing import Optional
 
@@ -29,7 +31,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 
 from auth import get_current_user_optional
 from database import get_conn, dict_cursor
-from routers.model_timeline import has_timeline, ideal_expr
+from routers.model_timeline import has_timeline, ideal_expr, over_sql   # over_sql: 2026-12-18 + 0.1 s tolerance
 
 
 router = APIRouter(prefix="/api/lines", tags=["wallboard"])
@@ -352,6 +354,19 @@ def resolve_line_ref(ref: str, user=Depends(get_current_user_optional)):
             LIMIT 1
         """, (norm, norm))
         row = cur.fetchone()
+        if not row:
+            # 16-Nov-2026: lines were renamed to the maintenance-master names;
+            # TVs and bookmarks still carry the old ones (YRA-Recliner,
+            # Loop-Pipe-Line-1 …) — the rename log maps an old name to its line.
+            cur.execute("SELECT to_regclass('mes_master_rename_log') AS t")
+            if (cur.fetchone() or {}).get("t"):
+                cur.execute("""
+                    SELECT l.id, l.line_name, l.line_code
+                      FROM mes_master_rename_log g JOIN mes_lines l ON l.id = g.row_id
+                     WHERE g.tbl = 'mes_lines' AND g.col = 'line_name' AND g.undone_at IS NULL
+                       AND lower(replace(replace(g.old_value,' ','-'),'_','-')) = %s
+                     ORDER BY g.id DESC LIMIT 1""", (norm,))
+                row = cur.fetchone()
     if not row:
         raise HTTPException(404, f"No line matches '{key}'")
     return {"line_id": row["id"], "line_name": row["line_name"],
@@ -671,9 +686,24 @@ def wallboard_cycles(
             except Exception as exc:
                 print(f"[WALLBOARD] running-loss (main) failed: {exc}")
 
+        # 16-Nov-2026 — the main row carries the line's main machine as named
+        # in MES ("YNC_SS_08 (FINAL_INSPECTION)", machine no. first), not the
+        # fixed word "Final Inspection" (operator: machine no. must show).
+        main_name = "Final Inspection"
+        try:
+            cur.execute("""SELECT p.machine_name FROM mes_lines l
+                             JOIN mes_plc_configs p ON p.id = COALESCE(l.dashboard_plc_id,
+                                  (SELECT id FROM mes_plc_configs WHERE line_id = l.id AND parent_plc_id IS NULL
+                                    ORDER BY id LIMIT 1))
+                            WHERE l.id = %s""", (line_id,))
+            _mn = cur.fetchone()
+            if _mn and (_mn.get("machine_name") or "").strip():
+                main_name = _mn["machine_name"].strip()
+        except Exception as exc:
+            print(f"[WALLBOARD] main machine name failed: {exc}")
         main_row = {
             "sub_id":       0,                       # 0 = main line marker
-            "machine_name": "Final Inspection",
+            "machine_name": main_name,
             "machine_seq":  0,
             "ideal_ct":     _main_ideal,
             "cycles":       main_cycles,
@@ -947,6 +977,18 @@ def wallboard_summary(
         except Exception as _ax:
             print(f"[WALLBOARD] andon status override skipped: {_ax}")
 
+        # 2026-11-30 — same rule as /realtime: the held (completed) shift reads
+        # SHIFT CLOSED once it is closed on Shift Compile.
+        try:
+            if shift_row.get("is_shift_completed"):
+                from routers.shift_compile import shift_closed_info, SHIFT_CLOSED_STATUS
+                _cl = shift_closed_info(conn, line_id, record_date, shift_name)
+                if _cl:
+                    kpi["operating_status"] = SHIFT_CLOSED_STATUS
+                    kpi["shift_closed"]     = True
+        except Exception as _scx:
+            print(f"[WALLBOARD] shift-closed status skipped: {_scx}")
+
         # ── MAIN LINE per-slot breakdown (from shift row columns) ────
         # The collector writes hour_HHMM_HHMM_plan / _actual / _ok / _ng
         # for each slot directly to the shift-row.  Read them by the
@@ -1104,6 +1146,208 @@ def ct_histogram(
 
 
 # ══════════════════════════════════════════════════════════════════
+# 4a. CT KPI tile — exact figures from the raw cycles (2026-11-23)
+# ══════════════════════════════════════════════════════════════════
+# Operator: "bilkul exact and accurate data".  The Control Board View CT
+# Distribution tile first worked from the chart's 0.1 s buckets, so e.g. a
+# 15.03 s cycle counted as within a 15 s ideal.  Now every figure comes from
+# the cycles themselves.  Same window and filter as ct-histogram above
+# (record_date >= today - days, 0 < CT < 60 s) so "cycles" equals the chart's
+# total.  Each cycle is judged against the ideal CT of the model running when
+# it was made (mes_line_model_log, as over-target-history does); cycles outside
+# the timeline, or with no model CT, use `ideal` (the CT the page shows).
+_KPI_CACHE: dict = {}
+_KPI_TTL_S = 300                # a 30-day figure: 5 min old is fine, keeps the DB quiet
+
+
+def _ct_rows_cte(cur, line_id: int, table: str) -> str:
+    """WITH-clause body ending in c(ct, i, pd, sh): the window's cycles
+    (params %(days)s, %(lid)s, %(fb)s) with the ideal CT of the model running
+    when each was made, its production date (08:30 -> 08:30, from ts) and shift."""
+    win = ("record_date >= CURRENT_DATE - %(days)s::int * INTERVAL '1 day' "
+           "AND ct_value > 0 AND ct_value < 60")
+    # 2026-11-23: some cycles before 08:30 (mostly GAP) carry the calendar date
+    # in record_date; the production day is taken from the cycle's own time
+    pd = "COALESCE((ts - INTERVAL '8 hours 30 minutes')::date, record_date)"
+    if has_timeline(cur, line_id):
+        # a cycle takes the CT of the latest model start at or before it
+        # (= ideal_expr) — done as one time-ordered pass: model starts and
+        # cycles in one stream, each start opens a group, the cycles of a
+        # group take its CT (no model CT / before the first start: `ideal`)
+        return f"""
+            ev AS (SELECT started_at AS ts, ideal_ct::float8 AS mi, NULL::float8 AS ct,
+                          NULL::date AS pd, NULL::text AS sh, 0 AS k
+                     FROM mes_line_model_log WHERE line_id = %(lid)s
+                   UNION ALL
+                   SELECT ts, NULL, ct_value::float8, {pd}, shift_name::text, 1 FROM {table} WHERE {win}),
+            g AS (SELECT ct, pd, sh, k, mi, SUM(1 - k) OVER (ORDER BY ts NULLS FIRST, k
+                                                         ROWS UNBOUNDED PRECEDING) AS grp FROM ev),
+            h AS (SELECT ct, pd, sh, k, MAX(mi) OVER (PARTITION BY grp) AS gm FROM g),
+            c AS (SELECT ct, COALESCE(gm, %(fb)s)::float8 AS i, pd, sh FROM h WHERE k = 1)"""
+    return (f"c AS (SELECT ct_value::float8 AS ct, %(fb)s::float8 AS i, {pd} AS pd, "
+            f"shift_name::text AS sh FROM {table} WHERE {win})")
+
+
+# 2026-12-18 (operator: green up to ideal + 0.1 s, red above, counts too, from 18-12): a cycle is
+# slow (over target) only above ideal + 0.1 s, by its production day pd; days before 18-12 keep the
+# exact ideal.  The loss is still measured from the ideal (CT - ideal) for those slow cycles.
+_SLOW = over_sql("ct", "i", "pd")
+_KPI_AGG = f"""COUNT(*)                                          AS n,
+              COUNT(*) FILTER (WHERE NOT {_SLOW})               AS within,
+              COUNT(*) FILTER (WHERE {_SLOW})                   AS slow,
+              AVG(ct)                                           AS mean,
+              percentile_disc(0.95) WITHIN GROUP (ORDER BY ct)  AS p95,
+              STDDEV_POP(ct)                                    AS sd,
+              SUM(i)                                            AS sum_i,
+              SUM(ct)                                           AS sum_ct,
+              COALESCE(SUM(ct - i) FILTER (WHERE {_SLOW}), 0)       AS loss_s,
+              COALESCE(SUM((ct - i) / i) FILTER (WHERE {_SLOW}), 0) AS loss_pcs,
+              COUNT(*) FILTER (WHERE ct < ROUND((i / 3)::numeric, 1)) AS short_n,
+              COUNT(*) FILTER (WHERE ct > ROUND((i * 2)::numeric, 1)) AS long_n,
+              MIN(i) AS i_min, MAX(i) AS i_max"""
+
+
+def _kpi_row(r) -> dict:
+    """The tile's figures from one _KPI_AGG row — full precision: the page
+    rounds once, for display (rounding here too gave 33.6 h for 33.65 h)."""
+    n = int(r["n"] or 0)
+    if not n:
+        return {"n": 0}
+    i_min, i_max = float(r["i_min"]), float(r["i_max"])
+    mixed = abs(i_max - i_min) > 1e-9
+    return {
+        "n": n, "within": int(r["within"]),
+        "within_pct": 100.0 * int(r["within"]) / n, "over_pct": 100.0 * int(r["slow"]) / n,
+        "mean": float(r["mean"]), "p95": float(r["p95"]), "sd": float(r["sd"] or 0),
+        "perf": int(100.0 * float(r["sum_i"]) / float(r["sum_ct"]) + 0.5) if r["sum_ct"] else None,
+        "slow": int(r["slow"]), "loss_hrs": float(r["loss_s"]) / 3600.0,
+        "loss_pcs": int(float(r["loss_pcs"]) + 0.5),
+        "short_n": int(r["short_n"]), "long_n": int(r["long_n"]),
+        "mixed": mixed, "ideal": None if mixed else i_min, "ideal_min": i_min, "ideal_max": i_max,
+        "short_cut": None if mixed else round(i_min / 3, 1),
+        "long_cut": None if mixed else round(i_min * 2, 1),
+    }
+
+
+# 2026-11-28 (operator: "CT distribution graph me jo tiles lagi hai uspe tap karne se jo pop-up
+# open hota hai details ka usme time lagta hai … fast open hona chahiye").  The pop-up waited for
+# its own 30-day query (0.5-0.9 s on the big lines) on almost every tap: the API runs 4 worker
+# processes and each kept its own 5-min copy.  Now the tile figures and the pop-up's day-wise /
+# shift-wise breakdown come from ONE query (GROUPING SETS (pd), (sh), () — about the cost of the
+# breakdown query alone), kept 5 min and shared by every worker (a small JSON file in /dev/shm),
+# and GET ct-kpi?breakdown=1 hands the breakdown over with the tile figures, so the page already
+# has the pop-up's data when the tile is tapped.  Same figures as before: the same aggregates of
+# the same cycles.  Fewer DB queries than before (one per line per 5 min, not one per worker).
+_KPI_SHARED_DIR = os.environ.get("MES_CTKPI_CACHE_DIR") or (
+    "/dev/shm/mes_ct_kpi" if os.path.isdir("/dev/shm") else os.path.join(tempfile.gettempdir(), "mes_ct_kpi"))
+
+
+def _kpi_shared(key: str, fn):
+    """fn() kept _KPI_TTL_S: in this worker, and in a file every worker of the API reads."""
+    import time as _t
+    now = _t.time()
+    hit = _KPI_CACHE.get(key)
+    if hit and now - hit[0] < _KPI_TTL_S:
+        return hit[1]
+    path = os.path.join(_KPI_SHARED_DIR, key + ".json")
+    try:
+        st = os.stat(path)
+        if 0 <= now - st.st_mtime < _KPI_TTL_S:
+            with open(path, "r", encoding="utf-8") as f:
+                out = json.load(f)
+            _KPI_CACHE[key] = (st.st_mtime, out)
+            return out
+    except (OSError, ValueError):
+        pass                                   # none yet / old / half-written: work it out
+    out = fn()
+    if len(_KPI_CACHE) > 300:
+        _KPI_CACHE.clear()
+    _KPI_CACHE[key] = (now, out)
+    try:
+        os.makedirs(_KPI_SHARED_DIR, exist_ok=True)
+        tmp = f"{path}.{os.getpid()}.tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(out, f, separators=(",", ":"))
+        os.replace(tmp, path)                  # whole file or nothing for the other workers
+        for e in os.scandir(_KPI_SHARED_DIR):  # a line's old ideal CT: gone after a day
+            if now - e.stat().st_mtime > 86400:
+                os.unlink(e.path)
+    except OSError:
+        pass                                   # the shared copy is a speed-up only
+    return out
+
+
+def _ct_kpi_full(line_id: int, days: int, ideal: Optional[float]) -> dict:
+    """{"kpi": tile figures, "by_day": [...], "by_shift": [...]} for the window, from one query."""
+    def run():
+        with get_conn() as conn:
+            line = _resolve_line(line_id, conn)
+            cur = dict_cursor(conn)
+            fb = float(ideal) if ideal else _model_ideal(cur, line_id, float(line["ideal_cycle_time"] or 15.0))
+            table = line["db_table_name"] + "_ct_log"
+            cur.execute("SELECT to_regclass(%s) AS t", (table,))
+            if not cur.fetchone()["t"]:
+                return {"kpi": {"n": 0, "days": days}, "by_day": [], "by_shift": []}
+            # GROUPING(pd, sh): 1 = one production day, 2 = one shift, 3 = the whole window
+            cur.execute(f"""WITH {_ct_rows_cte(cur, line_id, table)}
+                            SELECT pd, sh, GROUPING(pd, sh) AS g, {_KPI_AGG}
+                              FROM c GROUP BY GROUPING SETS ((pd), (sh), ())""",
+                        {"lid": line_id, "fb": fb, "days": days})
+            kpi, by_day, by_shift = {"n": 0}, [], []
+            for r in cur.fetchall():
+                k = _kpi_row(r)
+                if r["g"] == 3:
+                    kpi = k
+                elif not k.get("n"):
+                    continue
+                elif r["g"] == 1:
+                    by_day.append({"date": str(r["pd"]), **k})
+                else:
+                    by_shift.append({"shift": r["sh"] or "—", **k})
+            by_day.sort(key=lambda x: x["date"])
+            by_shift.sort(key=lambda x: (_SHIFT_ORDER.get(x["shift"], 9), x["shift"]))
+            cur.execute(f"""SELECT COUNT(*) AS n FROM {table}
+                             WHERE record_date >= CURRENT_DATE - %s::int * INTERVAL '1 day'
+                               AND ct_value >= 60""", (days,))
+            kpi["excluded_60"] = int(cur.fetchone()["n"] or 0)
+            kpi["days"] = days
+            return {"kpi": kpi, "by_day": by_day, "by_shift": by_shift}
+    return _kpi_shared(f"ctkpi_{int(line_id)}_{int(days)}_{f'{float(ideal):.3f}' if ideal else 'model'}", run)
+
+
+# 2026-11-23 (operator) — click a CT tile: the same figures per production day
+# (08:30 -> 08:30, from each cycle's time) and per shift, for management.
+_SHIFT_ORDER = {"A": 0, "B": 1, "C": 2}
+
+
+@router.get("/{line_id}/ct-kpi")
+def ct_kpi(
+    line_id: int,
+    days: int = Query(30, ge=1, le=120),
+    ideal: Optional[float] = Query(None, gt=0, lt=600,
+                                   description="ideal CT shown on the page (fallback)"),
+    breakdown: bool = Query(False, description="also the pop-up's day-wise / shift-wise figures"),
+    user=Depends(get_current_user_optional),
+):
+    full = _ct_kpi_full(line_id, days, ideal)
+    out = dict(full["kpi"])
+    if breakdown:
+        out["breakdown"] = {"days": days, "by_day": full["by_day"], "by_shift": full["by_shift"]}
+    return out
+
+
+@router.get("/{line_id}/ct-kpi/breakdown")
+def ct_kpi_breakdown(
+    line_id: int,
+    days: int = Query(30, ge=1, le=120),
+    ideal: Optional[float] = Query(None, gt=0, lt=600),
+    user=Depends(get_current_user_optional),
+):
+    full = _ct_kpi_full(line_id, days, ideal)
+    return {"days": days, "by_day": full["by_day"], "by_shift": full["by_shift"]}
+
+
+# ══════════════════════════════════════════════════════════════════
 # 4b. OVER-TARGET history — last N days, per (date, shift), one machine
 # ══════════════════════════════════════════════════════════════════
 @router.get("/{line_id}/over-target-history")
@@ -1145,7 +1389,7 @@ def over_target_history(
             _thr = ideal_expr("c.ts", line_id, ideal)
         cur.execute(f"""
             SELECT record_date::text AS d, shift_name AS s,
-                   COUNT(*) FILTER (WHERE {ctcol} > {_thr}) AS over,
+                   COUNT(*) FILTER (WHERE {over_sql(ctcol, _thr, 'record_date')}) AS over,
                    COUNT(*) AS total
             FROM {table} c
             WHERE {where}record_date >= CURRENT_DATE - %(days)s::int * INTERVAL '1 day'
@@ -1319,7 +1563,7 @@ def hourly_avg_ct(
                        COUNT(*)                                        AS n,
                        MIN(c.{ctcol})                                  AS min_ct,
                        MAX(c.{ctcol})                                  AS max_ct,
-                       COUNT(*) FILTER (WHERE c.{ctcol} > %(ideal)s)   AS over,
+                       COUNT(*) FILTER (WHERE {over_sql('c.' + ctcol, '%(ideal)s', 'c.record_date')}) AS over,
                        COUNT(*) FILTER (WHERE c.{ctcol} <= %(cap)s)    AS n_in,
                        SUM(c.{ctcol}) FILTER (WHERE c.{ctcol} <= %(cap)s) AS sum_in,
                        COUNT(*) FILTER (WHERE c.{ctcol} > %(cap)s)     AS n_out

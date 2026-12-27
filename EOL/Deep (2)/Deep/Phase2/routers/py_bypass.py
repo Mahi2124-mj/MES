@@ -42,6 +42,7 @@ from pydantic import BaseModel
 from auth import ALGORITHM, SECRET_KEY, get_current_user, require_admin
 from database import dict_cursor, get_conn
 from ddl_once import once
+import maint_master
 
 router = APIRouter(prefix="/api/py-bypass", tags=["py-bypass"])
 
@@ -732,6 +733,7 @@ def bypass_history(date_from: Optional[str] = None,
                    shift:     Optional[str] = None,
                    status:    Optional[str] = None,
                    machine:   Optional[str] = None,
+                   machine_no: Optional[str] = None,
                    q:         Optional[str] = None,
                    page:      int = Query(1, ge=1),
                    page_size: int = Query(200, ge=1, le=1000),
@@ -768,6 +770,9 @@ def bypass_history(date_from: Optional[str] = None,
         if machine:
             where.append("COALESCE(NULLIF(m.machine_name,''), m.station_code) = %s")
             args.append(machine)
+        if machine_no:          # 16-Nov-2026 — zone → line → machine_no filter
+            where.append("c.machine_no = %s")
+            args.append(machine_no)
         if q and q.strip():
             where.append("(c.py_no ILIKE %s OR c.py_name ILIKE %s OR c.line_name ILIKE %s "
                          "OR c.deviation_no ILIKE %s)")
@@ -802,6 +807,7 @@ def bypass_history(date_from: Optional[str] = None,
                    NULLIF(m.machine_name,'') AS machine_name,
                    m.station_code,
                    COALESCE(NULLIF(m.machine_name,''), m.station_code) AS machine_label,
+                   c.machine_no,
                    CASE
                      WHEN upper(COALESCE(c.status,'')) = 'WAITING'  THEN 'Waiting for approval'
                      WHEN upper(COALESCE(c.status,'')) = 'REJECTED' THEN 'Rejected — machine bit set'
@@ -873,32 +879,25 @@ def list_bits(user=Depends(require_admin)):
         #  way PY Config lists them (/api/py-config/meta/stations): the station
         #  code is parsed out of machine_no (SS_nn for a Seat-Slider line,
         #  RC_nn for a recliner) and the line is matched on its line_code
-        #  prefix.  Measured 27-Sep: 11 lines, 81 stations — the PY master's own
-        #  station_code only covers zone 1 and only ever says SS_08, which is
-        #  why it is not used here.  A line with no stations simply shows the
-        #  whole-line row.
-        cur.execute("""
-            SELECT l.id AS line_id, t.station_code,
-                   (array_agg(t.machine_name ORDER BY t.sort_order))[1] AS machine_name,
-                   min(t.sort_order) AS seq
-              FROM mes_lines l
-              JOIN LATERAL (
-                   SELECT substring(mm.machine_no from '(SS_[0-9]+|RC_[0-9]+)') AS station_code,
-                          mm.machine_name, mm.sort_order
-                     FROM mes_machine_master mm
-                    WHERE upper(mm.line) LIKE upper(split_part(l.line_code,'-',1)) || '%%'
-                      AND mm.machine_no ~ CASE WHEN l.zone_id = 1
-                                               THEN '_SS_[0-9]' ELSE '_RC_[0-9]' END
-              ) t ON TRUE
-             WHERE COALESCE(l.is_active, TRUE) AND t.station_code IS NOT NULL
-             GROUP BY l.id, t.station_code
-             ORDER BY l.id, min(t.sort_order)""")
+        #  prefix.  The PY master's own station_code only covers zone 1 and only
+        #  ever says SS_08, which is why it is not used here.  A line with no
+        #  stations simply shows the whole-line row.
+        #  16-Nov-2026: the stations come from the maintenance master
+        #  (maint_master.py); the old Excel copy mes_machine_master was dropped.
+        # 2026-11-25: feature zone (YWD_SS / YWD_RC keep Seat Slider / Recliner stations)
+        cur.execute("SELECT id, line_code, COALESCE(feature_zone_id, zone_id) AS zone_id FROM mes_lines "
+                    "WHERE COALESCE(is_active, TRUE)")
         by_line: dict = {}
-        for r in cur.fetchall():
-            label = (r["machine_name"] or "").strip() or r["station_code"]
-            by_line.setdefault(r["line_id"], []).append(
-                {"key": r["station_code"], "label": f"{r['station_code']} · {label}"
-                                                    if label != r["station_code"] else r["station_code"]})
+        try:
+            for l in cur.fetchall():
+                for st in maint_master.stations_for_line(l["line_code"], l["zone_id"]):
+                    code = st["stationCode"]
+                    label = (st["machineName"] or "").strip() or code
+                    by_line.setdefault(l["id"], []).append(
+                        {"key": code, "label": f"{code} · {label}" if label != code else code})
+        except Exception as exc:                 # maintenance_db unreachable: whole-line rows only
+            print(f"[PY-BYPASS] stations from the maintenance master failed: {exc}")
+            by_line = {}
 
         cur.execute("SELECT * FROM mes_py_bypass_bits")
         cfg = {(r["line_id"], r["machine_key"] or ""): dict(r) for r in cur.fetchall()}

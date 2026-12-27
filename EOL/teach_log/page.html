@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Robot Teach Log</title>
+<style>
+:root { --ink:#0f172a; --muted:#5b6b82; --page:#f8fafc; --card:#ffffff; --line:#e2e8f0; --k:#1d4ed8; --ok:#15803d; --warn:#b45309; --off:#94a3b8; --row:#f1f5f9; }
+@media (prefers-color-scheme: dark) { :root { --ink:#e2e8f0; --muted:#94a3b8; --page:#0b1220; --card:#111a2e; --line:#23314d; --k:#60a5fa; --ok:#4ade80; --warn:#fbbf24; --off:#475569; --row:#16213a; } }
+* { box-sizing:border-box; }
+body { margin:0; background:var(--page); color:var(--ink); font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; font-size:14px; }
+header { padding:16px; display:flex; flex-wrap:wrap; gap:10px 16px; align-items:center; justify-content:space-between; max-width:1200px; margin:0 auto; }
+h1 { margin:0; font-size:20px; }
+header p { margin:2px 0 0; color:var(--muted); font-size:13px; }
+.nav { display:flex; gap:6px; align-items:center; }
+.nav button { font:inherit; padding:6px 12px; border-radius:8px; border:1px solid var(--line); background:var(--card); color:var(--ink); cursor:pointer; }
+.nav button:hover { border-color:var(--k); }
+.nav b { min-width:96px; text-align:center; }
+main { max-width:1200px; margin:0 auto; padding:0 16px 32px; display:grid; gap:14px; }
+.card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:12px 14px; }
+.chips { display:flex; flex-wrap:wrap; gap:6px; }
+.chip { display:inline-flex; gap:6px; align-items:center; padding:3px 9px; border-radius:99px; border:1px solid var(--line); font-size:12px; white-space:nowrap; }
+.dot { width:8px; height:8px; border-radius:50%; background:var(--off); }
+.dot.on { background:var(--ok); }
+.tbl { overflow-x:auto; }
+table { width:100%; border-collapse:collapse; min-width:720px; }
+th, td { text-align:left; padding:8px 10px; border-bottom:1px solid var(--line); vertical-align:top; }
+th { font-size:12px; color:var(--muted); font-weight:600; }
+tbody tr:hover { background:var(--row); }
+.who { font-weight:600; }
+.muted { color:var(--muted); font-size:12px; }
+.st-ok { color:var(--ok); font-weight:600; }
+.st-no { color:var(--warn); font-weight:600; }
+.empty { padding:24px; text-align:center; color:var(--muted); }
+.num { font-variant-numeric:tabular-nums; }
+</style></head>
+<body>
+<header>
+  <div><h1>Robot Teach Log — Recliner</h1>
+  <p>Every teach-mode entry counted by the robot PLC, and whose biometric punch on that machine came just before it.</p></div>
+  <div class="nav"><button id="prev" aria-label="Previous day">‹</button><b id="day">—</b><button id="next" aria-label="Next day">›</button><button id="today">Today</button></div>
+</header>
+<main>
+  <section class="card"><div class="muted" style="margin-bottom:6px">PLC teach count now (green = being read)</div><div class="chips" id="chips"></div></section>
+  <section class="card tbl"><table>
+    <thead><tr><th>Time</th><th>Machine</th><th>Teach count</th><th>Teaching person</th><th>Punch</th><th>Status</th></tr></thead>
+    <tbody id="rows"><tr><td colspan="6" class="empty">Loading…</td></tr></tbody>
+  </table></section>
+  <p class="muted" id="foot"></p>
+</main>
+<script>
+(function () {
+  var day = null;                                   // production date YYYY-MM-DD (08:30 -> 08:30); null = current
+  function dmy(iso) { var p = iso.slice(0, 10).split('-'); return p[2] + '-' + p[1] + '-' + p[0]; }
+  function hms(ts) { return ts.slice(11, 19); }
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) { return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]; }); }
+  function shift(iso, n) { var d = new Date(iso + 'T12:00:00'); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10); }
+  function gap(s) { var a = Math.abs(s), t = a < 60 ? a + ' s' : Math.floor(a / 60) + ' min ' + (a % 60) + ' s'; return s < 0 ? t + ' after' : t + ' before'; }
+  function load() {
+    fetch('/api/events' + (day ? '?date=' + day : ''), { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (d) {
+      if (!day) day = d.date;
+      document.getElementById('day').textContent = dmy(d.date);
+      var teach = d.events.filter(function (e) { return e.kind === 'teach'; });
+      var resets = d.events.length - teach.length;
+      var rows = teach.map(function (e) {
+        var who = e.status === 'matched'
+          ? '<span class="who">' + esc(e.name || 'No name on device') + '</span><div class="muted">ID ' + esc(e.pin) +
+            (e.others && e.others.length ? ' · also punched: ' + e.others.map(function (o) { return esc(o.name || 'ID ' + o.pin); }).join(', ') : '') + '</div>'
+          : '<span class="muted">—</span>';
+        var punch = e.punch_at ? hms(e.punch_at) + '<div class="muted">' + gap(e.gap_s) + '</div>' : '<span class="muted">—</span>';
+        var st = e.status === 'matched' ? '<span class="st-ok">Matched</span>' : '<span class="st-no">' + esc(e.status || '') + '</span>';
+        return '<tr><td class="num">' + dmy(e.ts) + ' ' + hms(e.ts) + '</td><td><b>' + esc(e.machine) + '</b><div class="muted">' + esc(e.register) + ' · ' + esc(e.plc_ip) + '</div></td>' +
+               '<td class="num">' + e.before + ' → ' + e.after + '</td><td>' + who + '</td><td class="num">' + punch + '</td><td>' + st + '</td></tr>';
+      });
+      document.getElementById('rows').innerHTML = rows.length ? rows.join('') : '<tr><td colspan="6" class="empty">No teach-mode entry on ' + dmy(d.date) + ' (08:30 to 08:30).</td></tr>';
+      document.getElementById('foot').textContent = teach.length + ' teach entries · ' + resets + ' count resets (L110) · person = first punch on the same machine up to ' +
+        Math.round(d.match_window.after_s / 60) + ' min after the count (' + d.match_window.before_s + ' s before allowed only as clock slack).';
+    }).catch(function () { document.getElementById('rows').innerHTML = '<tr><td colspan="6" class="empty">Could not load — retrying.</td></tr>'; });
+    fetch('/api/status', { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (s) {
+      document.getElementById('chips').innerHTML = s.map(function (m) {
+        return '<span class="chip" title="' + esc(m.plc_ip + ' ' + m.register + (m.error ? ' — ' + m.error : '')) + '"><span class="dot' + (m.connected ? ' on' : '') + '"></span>' +
+               esc(m.machine) + ' <b class="num">' + (m.value == null ? '—' : m.value) + '</b></span>';
+      }).join('');
+    }).catch(function () {});
+  }
+  document.getElementById('prev').onclick = function () { day = shift(day, -1); load(); };
+  document.getElementById('next').onclick = function () { day = shift(day, 1); load(); };
+  document.getElementById('today').onclick = function () { day = null; load(); };
+  load(); setInterval(load, 20000);
+})();
+</script>
+</body></html>

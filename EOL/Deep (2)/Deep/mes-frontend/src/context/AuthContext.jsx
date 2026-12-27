@@ -75,6 +75,180 @@ async function nativeRestore() {
   } catch { return null; }
 }
 
+// 2026-12-01 — the role / department DEFAULT pages, as pure functions of (role, department slug).
+// canAccess / canWrite below use them for a user with nothing granted, and Admin → Users → Access
+// uses them to show (and pre-tick) what such a user can open today, so granting one more page
+// does not silently take away the pages the role gave ("access dete hi pehle wali permissions
+// remove ho gayi").  Keep the lists HERE only.
+export function roleDefaultCanAccess(role, deptSlug, page) {
+  const user = { role, departmentSlug: deptSlug || "" };
+  const isAdmin = role === "admin" || role === "plant_head";
+  const isDepartment = role === "department", isProduction = role === "production", isOperator = role === "operator";
+  const isSectionIncharge = role === "section_incharge", isProductionIncharge = role === "production_incharge";
+  const isQualityIncharge = role === "quality_incharge", isLeader = role === "leader", isShiftIncharge = role === "shift_incharge";
+  const isIncharge = isSectionIncharge || isProductionIncharge || isQualityIncharge;
+  void isIncharge; void isLeader; void isOperator; void isShiftIncharge;
+  if (isAdmin) return true;
+  // 2026-12-16 — Red Bin Entry (rejections saved into the Red Bin portal): the production side by default
+  // (same list as routers/redbin_entry.py DEFAULT_ROLES); anyone else via Page Permissions.
+  if (page === "redbin-entry")
+    return isProduction || isSectionIncharge || isProductionIncharge || isLeader || isShiftIncharge;
+    // Operator + Leader: same shopfloor surface — dashboard, breakdown slip, and
+    // the per-line Shift Compile review (2026-09-13: leader mirrors operator).
+    if (isOperator || isLeader)
+      return ["dashboard", "prod-breakdown-slip", "shift-compile"].includes(page);
+    // Shift Incharge: compiled roll-up across their assigned lines (same Shift
+    // Compile page, extra module) plus the standard supervisor read pages.
+    if (isShiftIncharge)
+      return ["dashboard", "historical", "process-graphs", "shift-allocation",
+              "shift-compile", "shift-calculator", "waiting-time",
+              "anything-wrong", "five-s", "pdca", "settings"].includes(page);
+
+    // Andon History (physical Andon call log from maintenance_db) — default
+    // visible to the maintenance department, the shopfloor / quality incharges
+    // and production.  Any user can still be granted/revoked it per-user.
+    if (page === "andon-history")
+      return isDepartment || isSectionIncharge || isProductionIncharge || isQualityIncharge || isProduction;
+
+    // 2026-11-11 — Line Rejection (Red Bin portal rejections, read-only):
+    // production side + quality by default; anyone else via Page Permissions.
+    if (page === "line-rejection")
+      return isProduction || isSectionIncharge || isProductionIncharge || isQualityIncharge
+          || (isDepartment && ["quality", "production"].includes((user?.departmentSlug || "").toLowerCase()));
+
+    // Production Breakdown Slip — production fills the andon auto-slip.
+    // 2026-11-19 — the Quality incharge signs the slips' retro checks there (Retro check tab).
+    if (page === "prod-breakdown-slip")
+      return isProduction || isSectionIncharge || isProductionIncharge || isOperator || isQualityIncharge;
+
+    // ── Shopfloor incharge roles (2026-08-14) ──────────────────────────
+    // Starting points chosen to mirror the team each one owns.  Nothing is
+    // locked in: Admin → Users → Permissions can set ANY page to
+    // none/read/full per user, and Assign Lines narrows any of these to a
+    // single line so an incharge who runs one line sees only that line.
+    if (isSectionIncharge) {
+      // Line supervisor.  Their own line's numbers plus the shopfloor tools
+      // they raise issues in.  No import, no config panels.
+      return ["dashboard", "historical", "load-capacity", "process-graphs",
+              "shift-allocation", "shift-compile", "shift-calculator", "waiting-time",
+              "anything-wrong", "five-s", "pdca", "settings"].includes(page);
+    }
+    if (isProductionIncharge) {
+      // Owns the production flow end to end, so everything the Production
+      // role sees plus the material pages and the production config panel.
+      return ["dashboard", "historical", "load-capacity", "import", "process-graphs",
+              "shift-allocation", "shift-compile", "plant-overview", "shift-calculator", "waiting-time",
+              "store", "dispatch",
+              "anything-wrong", "five-s", "pdca",
+              "admin-production", "department-panel", "settings"].includes(page);
+    }
+    if (isQualityIncharge) {
+      // Owns the quality flow; reads production so they can trace a defect
+      // back to the cycle that produced it.
+      return ["dashboard", "historical", "process-graphs",
+              "quality-dashboard", "quality-deviations", "comments-history",
+              "sa-fi-history", "redbin-lock", "part-status", "final-reject-bits",
+              "weld-monitor", "admin-quality",
+              "anything-wrong", "five-s", "pdca",
+              "department-panel", "settings",
+              // 2026-12-05 (operator): the Q Chart (the Control Board page shows them only that sheet)
+              "control-board"].includes(page);
+    }
+    if (isProduction) {
+      // Production user sees the same Production-side pages plus the
+      // Production config Panel — read-only.  They can READ Plants /
+      // Zones / Lines / Machines / Status / Hourly Mail but not edit;
+      // the read-only enforcement is handled inside AdminPanel itself.
+      // Audit Log is admin-only — intentionally NOT in this list.
+      return ["dashboard", "historical", "load-capacity", "import", "settings",
+              "admin-production", "department-panel",
+              "process-graphs", "shift-allocation", "shift-compile",
+              "store", "dispatch", "shift-calculator", "kanban", "anything-wrong", "five-s", "pdca"].includes(page);
+    }
+    if (isDepartment) {
+      // Per-department access lists.  Each department user gets read-only
+      // access to its own admin panel section (admin-maintenance /
+      // admin-quality) so they can READ Poka Yoke / Mail Settings /
+      // KPI Targets etc. without being able to mutate them.
+      const slug = (user?.departmentSlug || "").toLowerCase();
+      if (slug === "maintenance") {
+        // 16-Nov-2026 — Maintenance Historical / CAPA / Deviations / Log Book /
+        // Preventive Maint. pages removed from MES (operator).
+        return ["dashboard", "department-panel", "admin-maintenance",
+                "maintenance-poka-yoke", "maintenance-air-flow", "maintenance-predictive", "maintenance-robot-teach",
+                "process-graphs", "settings"].includes(page);
+      }
+      if (slug === "quality") {
+        // Quality dept user lands on QualityDashboard at /dashboard
+        // (DashboardForUser switch in App.jsx routes them there).
+        //   /quality-dashboard  → zone-tile health view (live PY status)
+        //   /quality-deviations → Deviation approvals + 4M Change Notes
+        //   /shift-allocation   → Quality has read-access so they can
+        //                          inspect allocations when an alert
+        //                          banner pops up; ack happens via the
+        //                          dashboard banner (see ManpowerAlertBanner).
+        return ["dashboard", "department-panel", "admin-quality",
+                "quality-dashboard", "quality-deviations", "weld-monitor",
+                "sa-fi-history", "redbin-lock", "part-status", "final-reject-bits",
+                "shift-allocation", "settings"].includes(page);
+      }
+      if (slug === "production") {
+        return ["dashboard", "department-panel", "admin-production",
+                "historical", "load-capacity", "import", "settings",
+                "process-graphs", "shift-allocation",
+                "store", "dispatch", "shift-calculator", "kanban", "anything-wrong", "heijunka", "five-s", "pdca"].includes(page);
+      }
+      return ["dashboard", "historical", "import", "settings", "department-panel"].includes(page);
+    }
+    return false;
+}
+
+export function roleDefaultCanWrite(role, deptSlug, page) {
+  const user = { role, departmentSlug: deptSlug || "" };
+  const isAdmin = role === "admin" || role === "plant_head";
+  const isDepartment = role === "department", isProduction = role === "production", isOperator = role === "operator";
+  const isSectionIncharge = role === "section_incharge", isProductionIncharge = role === "production_incharge";
+  const isQualityIncharge = role === "quality_incharge", isLeader = role === "leader", isShiftIncharge = role === "shift_incharge";
+  const isIncharge = isSectionIncharge || isProductionIncharge || isQualityIncharge;
+  void isIncharge; void isLeader; void isOperator; void isShiftIncharge;
+  if (isAdmin) return true;
+  // 2026-12-16 — Red Bin Entry (rejections saved into the Red Bin portal): the production side by default
+  // (same list as routers/redbin_entry.py DEFAULT_ROLES); anyone else via Page Permissions.
+  if (page === "redbin-entry")
+    return isProduction || isSectionIncharge || isProductionIncharge || isLeader || isShiftIncharge;
+    // Shift Allocation is supervisor-facing — Production users + the
+    // Production dept get write access by default so they can run the
+    // daily allocation flow without an explicit per-user override.
+    if (page === "shift-allocation") {
+      if (isProduction) return true;
+      if (isDepartment && (user?.departmentSlug || "").toLowerCase() === "production") return true;
+      if (isProductionIncharge) return true;
+    }
+    // Shift Compile — the line leader (section_incharge) signs off their shift;
+    // production roles may too.  Per-LINE gating is enforced server-side
+    // (can_close), so this only opens the page-level write capability.
+    if (page === "shift-compile") {
+      if (isSectionIncharge || isProductionIncharge || isProduction) return true;
+      if (isDepartment && (user?.departmentSlug || "").toLowerCase() === "production") return true;
+    }
+    // 2026-08-14 — incharge write defaults.  Each writes the flow it OWNS;
+    // config/admin panels stay read-only until an admin grants 'full' on that
+    // page explicitly, which matches how the production role already behaves.
+    if (isIncharge) {
+      // Shopfloor reporting is where all three are expected to act.
+      if (["anything-wrong", "five-s", "pdca"].includes(page)) return true;
+      if (isProductionIncharge)
+        return ["import", "store", "dispatch", "shift-calculator"].includes(page);
+      if (isQualityIncharge)
+        return ["quality-deviations", "comments-history", "weld-monitor",
+                "redbin-lock", "final-reject-bits"].includes(page);
+      return false;                      // section incharge: report, don't edit
+    }
+    // No explicit perm — historical default: only admins write,
+    // department / production / operator users are read-only.
+    return false;
+}
+
 export function AuthProvider({ children }) {
   const [token, setToken] = useState(() => ss.get("mes_token") || "");
   const [user, setUser] = useState(null);
@@ -111,6 +285,13 @@ export function AuthProvider({ children }) {
       scope:          (me.scope && typeof me.scope === "object")
                         ? { lines: me.scope.lines || {}, machines: me.scope.machines || {} }
                         : { lines: {}, machines: {} },
+      // 2026-12-21 — two plants (Bawal 1 / Bawal 2): the plant this session sees, the login's own plant, and
+      // for admin / plant head the plants to switch between (side menu).  See utils/plant.js.
+      plantId:        me.plant_id || 1,
+      plantName:      me.plant_name || "",
+      homePlantId:    me.home_plant_id || 1,
+      canSwitchPlant: !!me.can_switch_plant,
+      plants:         Array.isArray(me.plants) ? me.plants : [],
     });
     ss.set("user_role", me.role);
     ss.set("user_id", me.id);
@@ -310,7 +491,7 @@ export function AuthProvider({ children }) {
     return null;
   };
 
-  const canAccess = (page) => {
+  const canAccessBase = (page) => {
     // Explicit override always wins
     // 2026-10-09 — the CMS page is for the admin ID only (operator), ahead of
     // any per-user grant and not opened to plant_head.
@@ -324,15 +505,22 @@ export function AuthProvider({ children }) {
     // current user, so it's safe to expose to everyone.  The chain SETUP page
     // is admin-only (backend PUT is admin-gated too).
     if (page === "my-escalations")   return true;
-    // 2026-11-13 — Local Meeting Video: cycle clips saved for the line meeting,
-    // listed per the user's own line scope.  Open to every login (the panel
-    // runs on a shopfloor account); admin can still set it to none per user.
-    if (page === "meeting-videos")   return true;
+    // 2026-11-30 — Local Meeting Video and CIN & OJT follow the Access panel:
+    // admin + the logins granted the page only (they were open to every login,
+    // and CIN & OJT to every Control Board / Quality login).  A CIN is still
+    // filled where it opens on the Control Board and in Awaiting Approval.
     if (page === "escalation-admin") return user?.role === "admin";
     // My Team (2026-09-13): seniors see their juniors' activeness down the leg.
     // Self-filtering (juniors only), so gate to roles that actually have a team.
     if (page === "my-team")
       return isAdmin || isSectionIncharge || isProductionIncharge || isShiftIncharge;
+    // 2026-11-23 — Awaiting Approval: the Hourly Sheets of the lines linked to the
+    // login (the server filters); shift in-charges approve, the others look.
+    // 2026-11-26 — + Quality (quality in-charge / Quality department): the sheets sent to
+    // Quality (Change Information Note, Retro check) come here too.
+    if (page === "awaiting-approval")
+      return isAdmin || isSectionIncharge || isProductionIncharge || isShiftIncharge || isQualityIncharge
+          || (isDepartment && (user?.departmentSlug || "").toLowerCase() === "quality");
     // Employee Master (2026-09-13): shift incharge & above always reach it (for
     // Leader Allocation), regardless of the allowlist.  An explicit 'none' set
     // by admin (checked above) still hides it; everyone else needs a grant.
@@ -351,115 +539,20 @@ export function AuthProvider({ children }) {
     // (the old "hide these" pattern) or nothing set keeps the role defaults, so
     // no existing account is silently locked out.  Explicit read/full already
     // returned true, and explicit none already returned false, above.
+    // 2026-12-16 — module keys ("page::module", e.g. a Red Bin Entry zone) never switch on
+    // granted-list mode: giving a role-default login one zone must not hide its other pages.
     const _perms = user?.permissions || {};
-    const _hasGrants = Object.values(_perms).some(v => v === "read" || v === "full");
+    const _hasGrants = Object.entries(_perms).some(([k, v]) => !k.includes("::") && (v === "read" || v === "full"));
     if (_hasGrants) return false;      // granted-list mode ⇒ ungranted page hidden
-    // Operator + Leader: same shopfloor surface — dashboard, breakdown slip, and
-    // the per-line Shift Compile review (2026-09-13: leader mirrors operator).
-    if (isOperator || isLeader)
-      return ["dashboard", "prod-breakdown-slip", "shift-compile"].includes(page);
-    // Shift Incharge: compiled roll-up across their assigned lines (same Shift
-    // Compile page, extra module) plus the standard supervisor read pages.
-    if (isShiftIncharge)
-      return ["dashboard", "historical", "process-graphs", "shift-allocation",
-              "shift-compile", "shift-calculator", "waiting-time",
-              "anything-wrong", "five-s", "pdca", "settings"].includes(page);
-
-    // Andon History (physical Andon call log from maintenance_db) — default
-    // visible to the maintenance department, the shopfloor / quality incharges
-    // and production.  Any user can still be granted/revoked it per-user.
-    if (page === "andon-history")
-      return isDepartment || isSectionIncharge || isProductionIncharge || isQualityIncharge || isProduction;
-
-    // 2026-11-11 — Line Rejection (Red Bin portal rejections, read-only):
-    // production side + quality by default; anyone else via Page Permissions.
-    if (page === "line-rejection")
-      return isProduction || isSectionIncharge || isProductionIncharge || isQualityIncharge
-          || (isDepartment && ["quality", "production"].includes((user?.departmentSlug || "").toLowerCase()));
-
-    // Production Breakdown Slip — production fills the andon auto-slip.
-    if (page === "prod-breakdown-slip")
-      return isProduction || isSectionIncharge || isProductionIncharge || isOperator;
-
-    // ── Shopfloor incharge roles (2026-08-14) ──────────────────────────
-    // Starting points chosen to mirror the team each one owns.  Nothing is
-    // locked in: Admin → Users → Permissions can set ANY page to
-    // none/read/full per user, and Assign Lines narrows any of these to a
-    // single line so an incharge who runs one line sees only that line.
-    if (isSectionIncharge) {
-      // Line supervisor.  Their own line's numbers plus the shopfloor tools
-      // they raise issues in.  No import, no config panels.
-      return ["dashboard", "historical", "process-graphs",
-              "shift-allocation", "shift-compile", "shift-calculator", "waiting-time",
-              "anything-wrong", "five-s", "pdca", "settings"].includes(page);
-    }
-    if (isProductionIncharge) {
-      // Owns the production flow end to end, so everything the Production
-      // role sees plus the material pages and the production config panel.
-      return ["dashboard", "historical", "import", "process-graphs",
-              "shift-allocation", "shift-compile", "plant-overview", "shift-calculator", "waiting-time",
-              "store", "dispatch",
-              "anything-wrong", "five-s", "pdca",
-              "admin-production", "department-panel", "settings"].includes(page);
-    }
-    if (isQualityIncharge) {
-      // Owns the quality flow; reads production so they can trace a defect
-      // back to the cycle that produced it.
-      return ["dashboard", "historical", "process-graphs",
-              "quality-dashboard", "quality-deviations", "comments-history",
-              "sa-fi-history", "redbin-lock",
-              "weld-monitor", "admin-quality",
-              "anything-wrong", "five-s", "pdca",
-              "department-panel", "settings"].includes(page);
-    }
-    if (isProduction) {
-      // Production user sees the same Production-side pages plus the
-      // Production config Panel — read-only.  They can READ Plants /
-      // Zones / Lines / Machines / Status / Hourly Mail but not edit;
-      // the read-only enforcement is handled inside AdminPanel itself.
-      // Audit Log is admin-only — intentionally NOT in this list.
-      return ["dashboard", "historical", "import", "settings",
-              "admin-production", "department-panel",
-              "process-graphs", "shift-allocation", "shift-compile",
-              "store", "dispatch", "shift-calculator", "kanban", "anything-wrong", "five-s", "pdca"].includes(page);
-    }
-    if (isDepartment) {
-      // Per-department access lists.  Each department user gets read-only
-      // access to its own admin panel section (admin-maintenance /
-      // admin-quality) so they can READ Poka Yoke / Mail Settings /
-      // KPI Targets etc. without being able to mutate them.
-      const slug = (user?.departmentSlug || "").toLowerCase();
-      if (slug === "maintenance") {
-        return ["dashboard", "department-panel", "admin-maintenance",
-                "maintenance-historical", "maintenance-capa",
-                "maintenance-deviations", "maintenance-poka-yoke",
-                "maintenance-logbook", "maintenance-pm", "maintenance-air-flow", "maintenance-predictive",
-                "process-graphs", "settings"].includes(page);
-      }
-      if (slug === "quality") {
-        // Quality dept user lands on QualityDashboard at /dashboard
-        // (DashboardForUser switch in App.jsx routes them there).
-        //   /quality-dashboard  → zone-tile health view (live PY status)
-        //   /quality-deviations → Deviation approvals + 4M Change Notes
-        //   /shift-allocation   → Quality has read-access so they can
-        //                          inspect allocations when an alert
-        //                          banner pops up; ack happens via the
-        //                          dashboard banner (see ManpowerAlertBanner).
-        return ["dashboard", "department-panel", "admin-quality",
-                "quality-dashboard", "quality-deviations", "weld-monitor",
-                "sa-fi-history", "redbin-lock",
-                "shift-allocation", "settings"].includes(page);
-      }
-      if (slug === "production") {
-        return ["dashboard", "department-panel", "admin-production",
-                "historical", "import", "settings",
-                "process-graphs", "shift-allocation",
-                "store", "dispatch", "shift-calculator", "kanban", "anything-wrong", "heijunka", "five-s", "pdca"].includes(page);
-      }
-      return ["dashboard", "historical", "import", "settings", "department-panel"].includes(page);
-    }
-    return false;
+    return roleDefaultCanAccess(user?.role, user?.departmentSlug, page);
   };
+
+  // 2026-12-22 (operator: "OLD BREAKDOWN SLIP sabhi id pe show kar de"): Historical → Old Breakdown Slip is open
+  // to EVERY login, whatever its Access list; only an explicit "historical::oldslip = none" hides it.  A login
+  // without the Historical page gets the page with that one tab (canAccessModule below).  Landing / idle home
+  // pages use canAccessBase, so nobody is sent to Historical just for this tab.
+  const oldSlipOpen = () => !!user && (user.permissions || {})["historical::oldslip"] !== "none";
+  const canAccess = (page) => canAccessBase(page) || (page === "historical" && oldSlipOpen());
 
   // ── Module (sub-tab) access (2026-09-13) ─────────────────────────────
   // Some pages have named sub-modules (e.g. Historical's 5 tabs) that an admin
@@ -468,7 +561,8 @@ export function AuthProvider({ children }) {
   // show.  Keys are `${page}::${module}` in the same permissions map.
   const canAccessModule = (page, mod) => {
     if (isAdmin) return true;
-    if (!canAccess(page)) return false;            // must have the page first
+    if (page === "historical" && mod === "oldslip") return oldSlipOpen();   // 2026-12-22: every login
+    if (!canAccessBase(page)) return false;        // must have the page first
     const perms = user?.permissions || {};
     const k = `${page}::${mod}`;
     const ep = perms[k];
@@ -519,37 +613,7 @@ export function AuthProvider({ children }) {
     const ep = explicitPerm(page);
     if (ep === "full") return true;
     if (ep === "read" || ep === "none") return false;
-    // Shift Allocation is supervisor-facing — Production users + the
-    // Production dept get write access by default so they can run the
-    // daily allocation flow without an explicit per-user override.
-    if (page === "shift-allocation") {
-      if (isProduction) return true;
-      if (isDepartment && (user?.departmentSlug || "").toLowerCase() === "production") return true;
-      if (isProductionIncharge) return true;
-    }
-    // Shift Compile — the line leader (section_incharge) signs off their shift;
-    // production roles may too.  Per-LINE gating is enforced server-side
-    // (can_close), so this only opens the page-level write capability.
-    if (page === "shift-compile") {
-      if (isSectionIncharge || isProductionIncharge || isProduction) return true;
-      if (isDepartment && (user?.departmentSlug || "").toLowerCase() === "production") return true;
-    }
-    // 2026-08-14 — incharge write defaults.  Each writes the flow it OWNS;
-    // config/admin panels stay read-only until an admin grants 'full' on that
-    // page explicitly, which matches how the production role already behaves.
-    if (isIncharge) {
-      // Shopfloor reporting is where all three are expected to act.
-      if (["anything-wrong", "five-s", "pdca"].includes(page)) return true;
-      if (isProductionIncharge)
-        return ["import", "store", "dispatch", "shift-calculator"].includes(page);
-      if (isQualityIncharge)
-        return ["quality-deviations", "comments-history", "weld-monitor",
-                "redbin-lock"].includes(page);
-      return false;                      // section incharge: report, don't edit
-    }
-    // No explicit perm — historical default: only admins write,
-    // department / production / operator users are read-only.
-    return false;
+    return roleDefaultCanWrite(user?.role, user?.departmentSlug, page);
   };
 
   // ── Theme color (per-role) ─────────────────────────────────────────
@@ -605,7 +669,7 @@ export function AuthProvider({ children }) {
       token, user, loading, login, loginWithToken, logout,
       authHdr, isAdmin, isPlantHead, isDepartment, isProduction, isOperator,
       isSectionIncharge, isProductionIncharge, isQualityIncharge, isIncharge,
-      canAccess, canAccessModule, canWrite, API,
+      canAccess, canAccessBase, canAccessModule, canWrite, API,
       canAccessLine, canAccessMachine, canWriteLine, canWriteMachine, filterLines,
       theme, themeKey,
     }}>

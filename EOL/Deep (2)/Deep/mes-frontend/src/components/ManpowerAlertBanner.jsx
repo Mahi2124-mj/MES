@@ -18,6 +18,7 @@
 import { useState, useEffect, useCallback } from "react";
 import { useAuth } from "../context/AuthContext";
 import { api } from "../api/client";
+import { fmtDateTime } from "../utils/dateFmt";
 
 const KIND_META = {
   UNALLOCATED:     { color: "#dc2626", icon: "👥", label: "Unallocated Slots" },
@@ -100,7 +101,7 @@ export default function ManpowerAlertBanner() {
                   {meta.icon} {meta.label}
                 </span>
                 <span style={{ fontSize: 10, color: "#64748b" }}>
-                  {a.fired_at ? new Date(a.fired_at).toLocaleString() : ""}
+                  {a.fired_at ? fmtDateTime(a.fired_at, { sec: true }) : ""}
                 </span>
               </div>
               <div style={{ fontSize: 11, color: "#334155", marginBottom: 4 }}>

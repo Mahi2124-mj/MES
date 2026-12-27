@@ -99,6 +99,35 @@ _TRIAL_RESET_ALL = _TRIAL_RESET_ENV.upper() == "ALL"
 _TRIAL_RESET_LINES = (set() if _TRIAL_RESET_ALL else
                       {int(x) for x in _TRIAL_RESET_ENV.split(",") if x.strip()})
 TRIAL_MOVE_CAP = int(_os.getenv("TRIAL_MOVE_CAP", "600") or 600)
+
+# 2026-11-21 — FINALS WHOSE PLC RESETS ITS OWN COUNT IN THE MIDDLE OF A SHIFT.
+# YHB Rec (27) and YNC Rec (28): the FX5 final's D1001 drops to 0 once or twice a
+# shift on its own (20-Nov YHB A: 1119 at 15:19, then 0; B: 1008 at 23:29, then
+# 0) — not at a shift edge and not from L110, which these PLCs ignore.  The
+# strict drop guard below took every such drop for socket junk, held the peak
+# and rebuilt the socket every few seconds (PLC shown offline) until the 15-min
+# shift-boundary window, then snapped DOWN to the live value: everything made
+# before the reset was lost (20-Nov A row 432 against ~1,650 made, B 500 against
+# ~1,920).  For these lines a drop is confirmed on its own merits — the register
+# must stay low and climb at a believable part rate for REG_ACC_CONFIRM_S — and
+# then (see _reg_acc_decide):
+#   * in a real shift, no carry-over pending  -> the shift total is KEPT and the
+#     new count adds on top (offset = the count before the reset);
+#   * the shift's first reset while the previous run's count is still carried
+#     over -> the row follows the live register (any time, not only within 15
+#     min of the start; 21-Nov A held 975 because the reset came at 08:46);
+#   * in a GAP -> follows the live register.
+# The offset is saved per line so a restart cannot lose it.
+# 2026-12-09 (operator: "Ywd seat slider ka dekh ... idle kyu hai", then "Fix now"): + YWD_SS (6) and
+# TWO_UA_GEAR_LIFT (7).  Their FX5 counters reset with the PLC (power cut 11:53 today, an
+# air-pressure stop on 2-Dec): the strict guard held 519 / 1,183 and counted nothing for hours,
+# then snapped down at 16:59 (2-Dec: 1,513 made, 673 shown).
+_REG_ACCUM_LINES = {int(x) for x in
+                    (_os.getenv("REG_ACCUM_LINES", "27,28,6,7") or "").split(",") if x.strip()}
+REG_ACC_CONFIRM_S = float(_os.getenv("REG_ACC_CONFIRM_S", "30") or 30)
+REG_ACC_MIN_READS = 5
+REG_ACC_MIN_CT_S  = 5.0     # faster than one part per 5 s after a reset = junk
+REG_ACC_MAX_PER_SHIFT = 4
 TRIAL_MOVE_WINDOW_MIN = int(_os.getenv("TRIAL_MOVE_WINDOW_MIN", "30") or 30)
 
 # 2026-10-09 — MODEL-AWARE TARGET (YWD-SS first, operator-scoped).  Every model
@@ -284,9 +313,17 @@ SS_ZONE_ID            = int(_os.getenv("SS_ZONE_ID", "1") or 1)
 # hours that morning while REG-NOISE rejected the real, climbing D101 (same
 # class as Y17-SS 21-Sep, YSD/Y17-SS 10-Oct).  Only those two guards follow
 # this list; ROW-PER-PART and the ct_log-based hourly stay Sub-Assembly only.
-REG_SELFHEAL_ZONES    = {int(x) for x in _os.getenv(
-                             "REG_SELFHEAL_ZONES", f"{SA_ZONE_ID},{SS_ZONE_ID}").split(",")
-                         if x.strip().isdigit()}
+# 2026-11-27 — EVERY zone by default (was Sub-Assembly + Seat Slider only).  The
+# plant LAN port (ens2f1) was unplugged at the server desktop 08:37-09:03, fully
+# down 08:48-09:01; when it came back every PLC count was far ahead and the rate
+# clamp let the count crawl back one part per ideal CT.  On lines faster than
+# their ideal (YWD-SS 5.5 s vs 14.4, SA-PWM 6 s vs 9.7) it never caught up — 11
+# lines 4-159 parts behind, their CT graphs flat at ideal — and Loop Pipe,
+# Recliner and YWD had no climb heal at all.  REG_SELFHEAL_ZONES=<ids> narrows it.
+_REG_SELFHEAL_ENV     = (_os.getenv("REG_SELFHEAL_ZONES", "all") or "all").strip().lower()
+REG_SELFHEAL_ALL      = _REG_SELFHEAL_ENV == "all"
+REG_SELFHEAL_ZONES    = set() if REG_SELFHEAL_ALL else {
+                             int(x) for x in _REG_SELFHEAL_ENV.split(",") if x.strip().isdigit()}
 SS_PC_READ_AT         = (2.0, 4.0, 7.0, 12.0, 20.0)   # s after a pulse
 SS_PC_TAIL_S          = 5.0     # then every 5 s until the next pulse
 SS_PC_MAX_S           = 600.0
@@ -301,6 +338,16 @@ SS_PC_MAX_S           = 600.0
 REDBIN_DB_NAME        = _os.getenv("REDBIN_DB", "redbin")
 REDBIN_REFRESH_S      = 30.0
 REDBIN_RETRY_S        = 30.0    # after a failed connect, use the list until then
+# 2026-12-02 — Final reject HOLD (operator chose "option 2").  The Finals judge a
+# part 1-3 s AFTER the old fixed 5 s L230 pulse had ended, so 7 of 8 Finals
+# counted Semi-Auto-NG / Red-Bin-locked parts OK.  The bit is now held from the
+# check until the PLC's OK/NG count goes up (that part's own decision), the next
+# part's fetch edge, or FI_HOLD_MAX_S -- without blocking the poll loop.
+FI_HOLD_MIN_S         = 2.0     # a count sooner than this after the check = the previous part's
+FI_HOLD_MAX_S         = 60.0    # no count and no new part for this long -> release
+FI_FETCH_WINDOW_S     = 3.0     # time allowed for D5004 to show the part's own code
+FI_FETCH_READ_GAP_S   = 0.15    # D5004 read at most this often inside the window
+FI_BYPASS_READ_S      = 1.0     # 2026-12-10 — the Final's bypass bits are read this often
 SS_PC_DECIDE_N        = 15      # pulses observed before lot-code mode is decided
 SS_PC_LOT_RATIO       = 0.3     # new-code ratio below this = lot-code line
 
@@ -312,6 +359,126 @@ BACKEND_URL = (
 
 def _db_conn():
     return psycopg2.connect(**DB_CONFIG)
+
+
+class _AirLiveWriter:
+    """2026-11-21 — live air-flow row (mes_air_flow_live), ~1 s.
+
+    The sub-poller only drops the newest reading into a slot (no DB work in
+    the counting loop); this daemon thread upserts it once a second on its own
+    persistent connection.  It exits after 120 s with no new reading and is
+    restarted by the next put(), so a dead sub-poller leaves no thread behind.
+    Any DB error only drops that second's value."""
+    IDLE_EXIT_S = 120.0
+    PERIOD_S = 1.0
+    # 2026-11-26 — keyed by sensor_id so multiple sensors on one sub each keep their
+    # own live row (put tuple: sensor_id, sub_plc_id, line_id, machine_no, ts, …).
+    SQL = ("INSERT INTO mes_air_flow_live (sensor_id, sub_plc_id, line_id, machine_no, ts, flow_raw, flow_rate, "
+           "  consume_raw, consume_hi, consume_l, cycle_int) "
+           "VALUES (%s,%s,%s,%s,to_timestamp(%s),%s,%s,%s,%s,%s,%s) "
+           "ON CONFLICT (sensor_id) DO UPDATE SET sub_plc_id=EXCLUDED.sub_plc_id, line_id=EXCLUDED.line_id, "
+           "  machine_no=EXCLUDED.machine_no, ts=EXCLUDED.ts, flow_raw=EXCLUDED.flow_raw, "
+           "  flow_rate=EXCLUDED.flow_rate, consume_raw=EXCLUDED.consume_raw, "
+           "  consume_hi=EXCLUDED.consume_hi, consume_l=EXCLUDED.consume_l, cycle_int=EXCLUDED.cycle_int")
+
+    def __init__(self, tag=""):
+        self.tag = tag
+        self._lock = threading.Lock()
+        self._val = None          # newest tuple for SQL
+        self._val_ts = 0.0        # when it was put
+        self._thread = None
+
+    def put(self, val):
+        with self._lock:
+            self._val = val
+            self._val_ts = time.time()
+        t = self._thread
+        if t is None or not t.is_alive():
+            self._thread = threading.Thread(target=self._run, name="air-live", daemon=True)
+            self._thread.start()
+
+    def _run(self):
+        conn, last = None, None
+        try:
+            while True:
+                time.sleep(self.PERIOD_S)
+                with self._lock:
+                    val, vts = self._val, self._val_ts
+                if time.time() - vts > self.IDLE_EXIT_S:
+                    return
+                if val is None or val is last:
+                    continue
+                try:
+                    if conn is None or conn.closed:
+                        conn = _db_conn()
+                        conn.autocommit = True
+                        with conn.cursor() as c:
+                            c.execute("SET statement_timeout = '3s'")
+                    with conn.cursor() as c:
+                        c.execute(self.SQL, val)
+                    last = val
+                except Exception as e:
+                    if time.time() - getattr(self, "_err_ts", 0.0) > 60:
+                        self._err_ts = time.time()
+                        print(f"{self.tag} air live write skipped: {e}", flush=True)
+                    try:
+                        conn.close()
+                    except Exception:
+                        pass
+                    conn = None
+        finally:
+            try:
+                if conn is not None:
+                    conn.close()
+            except Exception:
+                pass
+
+
+# ════════════════════════════════════════════════════════════════════
+# AIR/GAS SENSOR CONFIG — hot reload (2026-11-27)
+# ════════════════════════════════════════════════════════════════════
+# A sensor added / edited / disabled from the admin UI (Air-Flow page) must
+# be picked up WITHOUT a collector restart.  This process-wide cache runs ONE
+# query per collector process every _AIR_CFG_TTL seconds and groups every
+# enabled sensor by sub_plc_id; each sub-poller then reconciles its own list
+# from it.  Cheap (one tiny query/minute/process, shared across all subs) and
+# best-effort — any failure keeps the running config, counting never depends
+# on it.
+_AIR_CFG_TTL = 60.0
+_AIR_CFG_CACHE = {"t": 0.0, "loaded": False, "by_sub": {}}
+
+
+def _air_cfg_all():
+    """{sub_plc_id: [(id, flow_reg, consume_reg, consume_scale, flow_scale,
+    machine_no, flow_max_valid, chart_ymax), …]} for every enabled sensor."""
+    _now = time.time()
+    if _AIR_CFG_CACHE["loaded"] and (_now - _AIR_CFG_CACHE["t"]) < _AIR_CFG_TTL:
+        return _AIR_CFG_CACHE["by_sub"]
+    _AIR_CFG_CACHE["t"] = _now          # back off for a full TTL even if this refresh fails
+    try:
+        _c = _db_conn(); _cur = _c.cursor()
+        try:
+            _cur.execute(
+                "SELECT sub_plc_id, id, flow_reg, consume_reg, consume_scale, flow_scale, "
+                "       machine_no, COALESCE(flow_max_valid, 600), chart_ymax "
+                "  FROM mes_air_flow_sensors WHERE enabled = TRUE ORDER BY sub_plc_id, id")
+            _rows = _cur.fetchall()
+        except Exception:
+            _c.rollback()              # flow_max_valid / chart_ymax not present on an old DB
+            _cur.execute(
+                "SELECT sub_plc_id, id, flow_reg, consume_reg, consume_scale, flow_scale, "
+                "       machine_no, 600, NULL FROM mes_air_flow_sensors WHERE enabled = TRUE "
+                "ORDER BY sub_plc_id, id")
+            _rows = _cur.fetchall()
+        _cur.close(); _c.close()
+        _by = {}
+        for _r in _rows:
+            _by.setdefault(_r[0], []).append(tuple(_r[1:]))
+        _AIR_CFG_CACHE["by_sub"] = _by
+        _AIR_CFG_CACHE["loaded"] = True
+    except Exception:
+        pass
+    return _AIR_CFG_CACHE["by_sub"]
 
 
 # ════════════════════════════════════════════════════════════════════
@@ -1087,6 +1254,10 @@ def _load_line_config_from_db(line_id: int) -> dict:
     return {
         "line_id":          line_id,
         "zone_id":          line.get("zone_id"),
+        # 2026-11-25 — YWD zone move: YWD_SS / YWD_RC are grouped in zone YWD but
+        # keep their Seat Slider / Recliner machine behaviour (part-code capture,
+        # seed guard).  mes_lines.feature_zone_id; NULL = the line's own zone.
+        "feature_zone_id":  line.get("feature_zone_id") or line.get("zone_id"),
         "main_plc_id":      line.get("plc_id"),
         "main_machine_name": line.get("main_machine_name"),
         "line_name":        line["line_name"],
@@ -2576,11 +2747,11 @@ class CollectorEngine:
         print(f"[ENGINE] Config loaded: {self.cfg['line_name']}")
         # Sub-Assembly count self-protection (see SA_ZONE_ID notes at the top).
         try:
-            self._sa_selfheal = int(self.cfg.get("zone_id") or 0) == SA_ZONE_ID
+            self._sa_selfheal = self._feature_zone() == SA_ZONE_ID
         except Exception:
             self._sa_selfheal = False
         try:
-            self._reg_selfheal = int(self.cfg.get("zone_id") or 0) in REG_SELFHEAL_ZONES
+            self._reg_selfheal = REG_SELFHEAL_ALL or self._feature_zone() in REG_SELFHEAL_ZONES
         except Exception:
             self._reg_selfheal = False
         if self._sa_selfheal:
@@ -2591,7 +2762,7 @@ class CollectorEngine:
                   f"are ON for this line", flush=True)
         # Seat Slider part-code capture (see SS_ZONE_ID notes at the top).
         try:
-            self._ss_pc_fix = int(self.cfg.get("zone_id") or 0) == SS_ZONE_ID
+            self._ss_pc_fix = self._feature_zone() == SS_ZONE_ID
         except Exception:
             self._ss_pc_fix = False
         self._ss_pc_lock    = threading.Lock()
@@ -3383,6 +3554,114 @@ class CollectorEngine:
               f"shift began with {carried} carried over -- rows {carried + 1}..{last} "
               f"were counted on the stale register", flush=True)
 
+    # ── reset-accumulate lines (2026-11-21, see _REG_ACCUM_LINES) ─────────
+    def _reg_accum_on(self) -> bool:
+        try:
+            return int(self.cfg.get("line_id") or 0) in _REG_ACCUM_LINES
+        except Exception:
+            return False
+
+    def _reg_acc_path(self) -> str:
+        return _os.path.join(_cache_dir(), f"reg_accum_line{self.cfg['line_id']}.json")
+
+    def _reg_acc_save(self, raw=None) -> None:
+        try:
+            st = {"off": int(getattr(self, "_reg_acc_off", 0) or 0),
+                  "raw": int(raw if raw is not None else getattr(self, "_reg_acc_raw", 0) or 0),
+                  "sid": self._shift_id, "at": time.time()}
+            with open(self._reg_acc_path(), "w", encoding="utf-8") as fh:
+                _json_wbuf.dump(st, fh)
+            self._reg_acc_saved_at = time.time()
+        except Exception as e:
+            print(f"[REG-ACCUM] could not save the offset: {e}", flush=True)
+
+    def _reg_acc_load(self, raw: int) -> int:
+        """Offset after a restart: the saved one, but only while the register
+        has not been reset since it was saved (raw >= the raw saved with it)
+        and the file is from the last 16 h; otherwise 0."""
+        try:
+            with open(self._reg_acc_path(), "r", encoding="utf-8") as fh:
+                st = _json_wbuf.load(fh)
+            off, sraw = int(st.get("off") or 0), int(st.get("raw") or 0)
+            age = time.time() - float(st.get("at") or 0)
+            if off > 0 and age <= 16 * 3600 and raw >= sraw:
+                print(f"[REG-ACCUM] restart: offset {off} restored (register {raw} "
+                      f">= {sraw} saved {age / 60:.0f} min ago) -- count continues "
+                      f"at {raw + off}", flush=True)
+                return off
+            if off > 0:
+                print(f"[REG-ACCUM] restart: saved offset {off} NOT used (register "
+                      f"{raw}, saved {sraw}, {age / 60:.0f} min old)", flush=True)
+        except FileNotFoundError:
+            pass
+        except Exception as e:
+            print(f"[REG-ACCUM] could not read the saved offset: {e}", flush=True)
+        return 0
+
+    def _reg_acc_touch(self, raw: int) -> None:
+        """Keep the saved register value current (cheap, once a minute)."""
+        self._reg_acc_raw = raw
+        if (int(getattr(self, "_reg_acc_off", 0) or 0) > 0
+                and time.time() - float(getattr(self, "_reg_acc_saved_at", 0) or 0) >= 60):
+            self._reg_acc_save(raw)
+
+    def _reg_acc_confirm(self, reg, last: int, now_val: int) -> bool:
+        """True once a drop below the shift count is a real PLC counter reset:
+        the register stays below `last`, never goes back down, has climbed at
+        least one part, at a believable rate, for REG_ACC_CONFIRM_S over at
+        least REG_ACC_MIN_READS reads.  Socket junk (random lows, a constant
+        junk value, another register's bytes) does not do that."""
+        off = int(getattr(self, "_reg_acc_off", 0) or 0)
+        raw = int(now_val) - off
+        now = time.time()
+        c = getattr(self, "_reg_acc_cand", None)
+        if c is None or c["last"] != last or raw < c["prev"]:
+            if c is None:
+                print(f"[REG-ACCUM] {reg} {last}->{now_val} below the shift count -- "
+                      f"checking whether the PLC reset its counter", flush=True)
+            self._reg_acc_cand = {"t0": now, "lo": raw, "prev": raw, "last": last, "n": 1}
+            return False
+        c["prev"] = raw
+        c["n"] += 1
+        el = now - c["t0"]
+        climbed = raw - c["lo"]
+        return (el >= REG_ACC_CONFIRM_S and c["n"] >= REG_ACC_MIN_READS
+                and climbed >= 1 and climbed <= el / REG_ACC_MIN_CT_S + 2)
+
+    def _reg_acc_decide(self, reg, last: int, raw: int) -> int:
+        """New offset for a confirmed PLC counter reset (see _REG_ACCUM_LINES)."""
+        sh = str(self._cur_shift or "")
+        carry = getattr(self, "_shift_carry", None)
+        if not sh or sh.upper().startswith(("GAP", "UNKNOWN")):
+            off = 0
+            print(f"[REG-ACCUM] {reg} PLC counter reset {last}->{raw} in {sh or 'no shift'} "
+                  f"-- count follows the PLC", flush=True)
+        elif carry and carry[0] == self._shift_id:
+            # the shift's first reset while the previous run's count is carried
+            # over: keep only what this shift added above the carry
+            off = max(0, int(last) - int(carry[1]))
+            print(f"[REG-ACCUM] {reg} start-of-shift reset {last}->{raw} (carried over "
+                  f"{carry[1]}) -- row follows the live register"
+                  + (f" + {off} made before the reset" if off else ""), flush=True)
+            self._allow_zero_after_seed(reg, last)     # clears the carry, may allow 0
+        else:
+            n = self._reg_acc_count.get(self._shift_id, 0) \
+                if isinstance(getattr(self, "_reg_acc_count", None), dict) else 0
+            if n >= REG_ACC_MAX_PER_SHIFT:
+                print(f"[REG-ACCUM] {reg} reset {last}->{raw} NOT added: already "
+                      f"{n} resets this shift (limit {REG_ACC_MAX_PER_SHIFT}) -- count "
+                      f"held, check the PLC", flush=True)
+                return int(getattr(self, "_reg_acc_off", 0) or 0)
+            self._reg_acc_count = {self._shift_id: n + 1}
+            off = int(last)
+            print(f"[REG-ACCUM] {reg} PLC reset its counter mid-shift {last}->{raw}: "
+                  f"shift total kept, count continues at {last + raw} "
+                  f"(offset {off}, reset #{n + 1} this shift)", flush=True)
+        self._reg_acc_off = off
+        self._reg_acc_cand = None
+        self._reg_acc_save(raw)
+        return off
+
     def _allow_zero_after_seed(self, reg, last=None):
         """A validated reset right after a start-of-shift seed in the SAME
         shift: the row's count came only from the carried-over seed, so the
@@ -4017,6 +4296,16 @@ class CollectorEngine:
                               flush=True)
                         self._ok_reg_base = _base = 0
                     _now_val = max(0, _raw_val - _base)
+                    # 2026-11-21 — reset-accumulate lines: the count keeps what
+                    # was made before a mid-shift PLC reset (see _REG_ACCUM_LINES)
+                    if self._reg_accum_on():
+                        if _last is None:
+                            self._reg_acc_off = self._reg_acc_load(_now_val)
+                            self._reg_acc_cand = None
+                        self._reg_acc_touch(_now_val)
+                        _now_val += int(getattr(self, "_reg_acc_off", 0) or 0)
+                        if _last is not None and _now_val >= _last:
+                            self._reg_acc_cand = None
                     data["ok_reg_value"] = _now_val
                     _apply_ok = True   # mirror this read into ok_shift/_last?
                     if _last is None and self._sa_seed_suspect(_ok_reg, _now_val):
@@ -4085,8 +4374,16 @@ class CollectorEngine:
                         if _accept >= 1:
                             data["ok_delta"] = _accept
                             data["ok_bit"]   = 1
+                            # 2026-11-27 — wipe the CLIMB HEAL probe only once the
+                            # count has caught up with the register.  While the
+                            # clamp is still crawling (one part per ideal CT, the
+                            # register further ahead) the probe must keep building:
+                            # wiping it on every crawled part meant the heal could
+                            # never fire, so a line faster than its ideal stayed
+                            # behind for the rest of the shift (27-Nov, 11 lines).
+                            if _accept >= _now_val - _last:
+                                self._sa_probe = None
                             _now_val = _mirror
-                            self._sa_probe = None
                         elif self._sa_climb_heal(_ok_reg, _last, _now_val):
                             # Sub-Assembly CLIMB HEAL: the "garbage" has been the
                             # real, steadily rising count for SA_HEAL_S — re-seed
@@ -4100,6 +4397,32 @@ class CollectorEngine:
                             self._ok_pending_high = None
                         else:
                             data["ok_bit"] = 0
+                            _apply_ok = False
+                    elif (_now_val < _last and self._reg_accum_on()
+                          and getattr(self, "_fi_reset_pulse_on_since", None) is None
+                          and self._reg_acc_confirm(_ok_reg, int(_last), int(_now_val))):
+                        # 2026-11-21 — confirmed PLC counter reset on a
+                        # reset-accumulate line (see _REG_ACCUM_LINES).
+                        _raw_now = int(_now_val) - int(getattr(self, "_reg_acc_off", 0) or 0)
+                        _off = self._reg_acc_decide(_ok_reg, int(_last), _raw_now)
+                        _now_val = _raw_now + _off
+                        data["ok_reg_value"] = _now_val
+                        data["ok_bit"] = 0
+                        self._ok_pending_high = None
+                        self._ok_drop_garbage_streak = 0
+                        self._ok_garbage_since = None
+                        self._reg_resnap_armed = False
+                        self._reg_resnap_low1  = None
+                        if _now_val < _last:
+                            # start-of-shift / GAP: the row follows the live value
+                            self._ok_shift_peak = _now_val
+                            self._reg_force_db_exact = True
+                            self._last_ok_accept_mono = time.monotonic()
+                        else:
+                            # mid-shift: hold this poll at the shift count; the
+                            # next read climbs from it through the rate clamp, so
+                            # the parts since the reset get rows + hourly as usual
+                            _now_val = _last
                             _apply_ok = False
                     elif _now_val < _last:
                         # 2026-05-30 v3 — STRICT downward guard (replaces
@@ -4133,6 +4456,11 @@ class CollectorEngine:
                                   flush=True)
                             self._arm_carry_trial_move(_ok_reg, _last, _now_val)
                             self._allow_zero_after_seed(_ok_reg, _last)
+                            if self._reg_accum_on() and int(getattr(self, "_reg_acc_off", 0) or 0):
+                                _now_val = max(0, int(_now_val) - int(self._reg_acc_off))
+                                self._reg_acc_off = 0
+                                self._reg_acc_cand = None
+                                self._reg_acc_save(_now_val)
                             data["ok_bit"] = 0
                             self._ok_pending_high = None
                             self._ok_drop_garbage_streak = 0
@@ -4140,7 +4468,8 @@ class CollectorEngine:
                             self._reg_resnap_low1  = None
                             self._reg_force_db_exact = True  # snap DB down to live
                         elif (getattr(self, "_reg_resnap_armed", False)
-                              and self._near_shift_boundary()):
+                              and self._near_shift_boundary()
+                              and not self._reg_accum_on()):
                             # 2026-07-25 — CLOCK GATE: only honour a RESET
                             # RE-SNAP within ~15 min of a real shift boundary.
                             # Mid-shift a low read is socket garbage, never a
@@ -4968,26 +5297,36 @@ class CollectorEngine:
         _shifts = self.cfg.get("shifts") or {}
         if shift_name not in _shifts:
             return bool(_shifts)        # not a shift of this line -> clear it
+        now = datetime.now()
+        # 2026-12-12 — note the arming time FIRST, also while inside the window.  It used to be noted only after the
+        # in-window return, so OT armed DURING its window (Recliner, rc 03:24 for the 03:20-06:20 B OT) was first
+        # noted at 06:20:00 = "armed after the window" -> the deadline moved to the next day's 06:20: the flag stayed
+        # on all day (dashboard "OVERTIME ACTIVE — SHIFT B" in A shift) and would have made the next night OT too.
+        armed = self._ot_armed_since(shift_name, now)
         if self._is_in_ot_window(shift_name):
             return False
         _s, ot_e = self._get_ot_window(shift_name)
         if not ot_e:
             return False
-        now = datetime.now()
-        armed = self._ot_armed_since(shift_name, now)
         end_dt = datetime.combine(armed.date(), ot_e)
         if end_dt <= armed:
             end_dt += timedelta(days=1)
         return now >= end_dt
 
     # ── model-aware target (see _MODEL_CT_LINES) ──────────────────────
+    def _feature_zone(self) -> int:
+        """The zone whose machine features this line uses (2026-11-25: YWD_SS
+        and YWD_RC sit in zone YWD but behave as Seat Slider / Recliner lines).
+        A config cached before that change has no key: the line's own zone."""
+        return int(self.cfg.get("feature_zone_id") or self.cfg.get("zone_id") or 0)
+
     def _model_ct_on(self) -> bool:
         if int(self.cfg.get("line_id") or 0) in _MODEL_CT_LINES:
             return True
         # 2026-10-10 — Sub-Assembly and Loop Pipe too (operator: "same fix as
         # YWD-SS").  On once the line's models have their own CT in Admin →
         # Models; until then the line keeps its single fixed CT as before.
-        if int(self.cfg.get("zone_id") or 0) in (SA_ZONE_ID, LP_ZONE_ID):
+        if self._feature_zone() in (SA_ZONE_ID, LP_ZONE_ID):
             return bool(self._model_ct_map())
         return False
 
@@ -5673,6 +6012,36 @@ class CollectorEngine:
         in_break, _ = self._is_break()
         return not in_break
 
+    def _shift_slot_window(self, slot_label, s, e, crosses, now, shift_name=None):
+        """2026-11-21 — real (start, end) datetimes of an hour slot of the shift
+        running now, or None for a slot of another shift (callers then keep
+        their old today-based dating for it).
+
+        Operator, Loop Pipe-2 B shift 20-Nov: "380 against 437 part show".  The
+        slots of a midnight-crossing shift (B 18:30-03:15) that start after
+        00:00 were dated on TODAY, so at 18:30 the 00:05 / 01:05 / 02:05 hours
+        looked finished: _backfill_past_slots gave each its full plan (LP-2
+        330 / 351 / 440) and _write_all_slots_to_db_once wrote it.  On a
+        model-CT line the model plan then started from those values and ADDED
+        the real accrual after midnight, so every night those three hours
+        showed about double (LP-2 681 / 702 / 885 against 351 / 351 / 447; the
+        same on LP-1, LP-3 and SA L-4).  A slot that starts before the shift's
+        own start time is on the next day."""
+        sh_name = shift_name or self._cur_shift
+        st_ts = getattr(self, "_shift_start_ts", None)
+        if (not sh_name or not st_ts
+                or slot_label not in ((self.cfg.get("hourly_plan") or {}).get(sh_name) or {})):
+            return None
+        sh = datetime.fromtimestamp(st_ts)
+        if sh > now:
+            return None
+        d0 = sh.date() + (timedelta(days=1) if s < sh.time() else timedelta(0))
+        start = datetime.combine(d0, s)
+        end = datetime.combine(d0 + timedelta(days=1) if crosses else d0, e)
+        if end <= start:
+            end += timedelta(days=1)
+        return start, end
+
     def _realtime_slot_plan(self, slot_label: str) -> int:
         static_plan = 0
         for sname, slots in self.cfg["hourly_plan"].items():
@@ -5698,9 +6067,13 @@ class CollectorEngine:
         now   = datetime.now()
         today = now.date()
 
-        slot_start = datetime.combine(today, s)
-        slot_end   = (datetime.combine(slot_start.date() + timedelta(days=1), e)
-                      if crosses else datetime.combine(slot_start.date(), e))
+        _win = self._shift_slot_window(slot_label, s, e, crosses, now)
+        if _win:
+            slot_start, slot_end = _win
+        else:
+            slot_start = datetime.combine(today, s)
+            slot_end   = (datetime.combine(slot_start.date() + timedelta(days=1), e)
+                          if crosses else datetime.combine(slot_start.date(), e))
 
         if slot_start <= now < slot_end:
             elapsed   = (now - slot_start).total_seconds()
@@ -5785,9 +6158,16 @@ class CollectorEngine:
                 if isinstance(e, str):
                     e = dt_time(*map(int, e.split(":")))
 
-                slot_end_dt = datetime.combine(now.date(), e)
-                if crosses:
-                    slot_end_dt += timedelta(days=1)
+                # 2026-11-21 — dated within the running shift (an after-midnight
+                # hour of B is NOT past at 18:30); see _shift_slot_window.
+                _win = self._shift_slot_window(slot_label, s, e, crosses, now)
+                if _win:
+                    _win_start, slot_end_dt = _win
+                else:
+                    _win_start = None
+                    slot_end_dt = datetime.combine(now.date(), e)
+                    if crosses:
+                        slot_end_dt += timedelta(days=1)
 
                 # Only fix PAST slots (already ended)
                 if now <= slot_end_dt:
@@ -5797,9 +6177,12 @@ class CollectorEngine:
 
                 # Calculate plan if still 0
                 if hd["plan"] == 0:
-                    slot_start_dt = datetime.combine(now.date(), s)
-                    if crosses and slot_start_dt > slot_end_dt:
-                        slot_start_dt -= timedelta(days=1)
+                    if _win_start is not None:
+                        slot_start_dt = _win_start
+                    else:
+                        slot_start_dt = datetime.combine(now.date(), s)
+                        if crosses and slot_start_dt > slot_end_dt:
+                            slot_start_dt -= timedelta(days=1)
                     working_sec = max(0, (slot_end_dt - slot_start_dt).total_seconds())
                     for b in self.cfg["breaks"]:
                         bs = b["start_time"]
@@ -5861,14 +6244,26 @@ class CollectorEngine:
             if isinstance(e, str):
                 e = dt_time(*map(int, e.split(":")))
 
-            slot_end_dt = datetime.combine(today, e)
-            if crosses:
-                slot_end_dt += timedelta(days=1)
+            # 2026-11-21 — dated within the running shift: at 18:30 the B
+            # hours 00:05 / 01:05 / 02:05 are still to come, not finished
+            # (see _shift_slot_window).
+            _win = self._shift_slot_window(slot_label, s, e, crosses, now,
+                                           shift_name=shift_name)
+            if _win:
+                _win_start, slot_end_dt = _win
+            else:
+                _win_start = None
+                slot_end_dt = datetime.combine(today, e)
+                if crosses:
+                    slot_end_dt += timedelta(days=1)
 
             if now > slot_end_dt and hdata.get("plan", 0) == 0:
-                slot_start_dt = datetime.combine(today, s)
-                if crosses and slot_start_dt > slot_end_dt:
-                    slot_start_dt -= timedelta(days=1)
+                if _win_start is not None:
+                    slot_start_dt = _win_start
+                else:
+                    slot_start_dt = datetime.combine(today, s)
+                    if crosses and slot_start_dt > slot_end_dt:
+                        slot_start_dt -= timedelta(days=1)
 
                 working_seconds = max(
                     0, (slot_end_dt - slot_start_dt).total_seconds())
@@ -6739,8 +7134,18 @@ class CollectorEngine:
         exactly like the count-commit path it replaces.  Blank bit = no-op, and
         the count-commit trigger stays in charge (unchanged for every line)."""
         _fb = self.cfg.get("fi_fetch_bit")
-        if not _fb or not getattr(self, "_plc_ok", False) or self._plc is None:
+        if not _fb:
             return
+        if not getattr(self, "_plc_ok", False) or self._plc is None:
+            self._fi_plc_id = None          # resync the reject bit once it is back
+            return
+        # 2026-12-04 — both reject bits' settings (re-read every REDBIN_REFRESH_S,
+        # so the Final Reject Bits page switches them without a restart)
+        self._redbin_bit_cfg()
+        # 2026-12-02 — keep / end the reject hold (see FI_HOLD_MAX_S).
+        self._fi_hold_tick()
+        # 2026-12-10 — bypass bits set by hand on the Final (read only)
+        self._fi_bypass_tick()
         try:
             _bits = self._plc.batchread_bitunits(headdevice=_fb, readsize=1)
             _cur = 1 if int(_bits[0]) else 0
@@ -6748,20 +7153,40 @@ class CollectorEngine:
             return
         _rose = (_cur == 1 and self._last_fi_fetch == 0)
         self._last_fi_fetch = _cur
-        # 2026-08-27 — the Final part-code register (D5004) LAGS the fetch bit:
-        # measured on this PLC it fills anywhere from ~55 ms to ~1.1 s after the
-        # M100 rising edge (bimodal).  A single read at the edge got "" and the
-        # SA-NG lookup was skipped every time (no part ever rejected).  So on
-        # the edge open a ~2 s window and read D5004 ONCE PER POLL until it
-        # populates — no blocking sleep, so the count/status loop keeps running;
-        # the compare fires on the first non-blank read, then the window closes.
+        _now = time.time()
+        # 2026-08-27 — the Final part-code register (D5004) LAGS the fetch bit
+        # (~55 ms to ~1.1 s after the M100 edge), so on the edge a window opens
+        # and D5004 is read until it shows a code -- no blocking sleep.
+        # 2026-12-02 — on some Finals D5004 still holds the PREVIOUS part's code
+        # at the edge; that code was checked instead of the new part's (Y17
+        # 30-Nov 17:12: a Semi-Auto-NG part passed unchecked).  A code equal to
+        # the previous part's is now only used if nothing else appears in the
+        # window (the same part presented again).  Reads are spaced
+        # FI_FETCH_READ_GAP_S apart.
         if _rose:
-            self._fi_pending_until = time.time() + 2.0
+            # A new part at Final: the previous part's hold ends here at the latest.
+            for _b in list(self.__dict__.get("_fi_holds", {})):
+                self._fi_hold_release(_b, "next part at Final")
+            self._fi_pending_until = _now + FI_FETCH_WINDOW_S
+            self._fi_stale = None
+            self._fi_last_bad = None
+            self._fi_next_read = 0.0
         if getattr(self, "_fi_pending_until", 0.0) <= 0.0:
             return
-        if time.time() > self._fi_pending_until:
-            self._fi_pending_until = 0.0        # gave up — code never populated
+        if _now > self._fi_pending_until:
+            self._fi_pending_until = 0.0        # window over
+            if getattr(self, "_fi_stale", None):
+                print(f"[FI-FETCH] part code unchanged since the previous part "
+                      f"({self._fi_stale}) -- checked again", flush=True)
+                self._fi_run_checks(self._fi_stale)
+            elif getattr(self, "_fi_last_bad", None) is not None:
+                print(f"[FI-FETCH] no readable part code in the window (last "
+                      f"read {self._fi_last_bad!r}) -- this part was not checked",
+                      flush=True)
             return
+        if _now < getattr(self, "_fi_next_read", 0.0):
+            return
+        self._fi_next_read = _now + FI_FETCH_READ_GAP_S
         pc = (self._read_part_code() or "").strip().rstrip(":") or None
         if not pc:
             return                              # still blank — retry next poll
@@ -6769,18 +7194,256 @@ class CollectorEngine:
         # window: it can never match a Semi-Auto verdict or a Red Bin lock.
         if not self._valid_part_code(pc):
             self._fi_last_bad = pc
-            if time.time() + 0.05 >= self._fi_pending_until:
-                print(f"[FI-FETCH] no readable part code in the window (last "
-                      f"read {pc!r}) -- this part was not checked", flush=True)
             return
-        self._fi_pending_until = 0.0            # got the code — close the window
+        if pc == getattr(self, "_fi_prev_code", None):
+            self._fi_stale = pc                 # maybe still the previous part's
+            return
+        self._fi_pending_until = 0.0            # got the new code — close the window
+        self._fi_run_checks(pc)
+
+    def _fi_run_checks(self, pc) -> None:
+        """Semi-Auto-NG compare + Red Bin lock check for the part now at Final."""
+        self._fi_prev_code = pc
         _shift = self._shift_label()
         if _shift.startswith("GAP"):
             _shift = "GAP"
         _rec = getattr(self, "_cur_shift_record_date", None) or date.today()
-        # Same compare-and-pulse as the count-commit path, just triggered here.
-        self._sa_ng_signal_final(pc, _shift, _rec, int(self.ok_shift))
-        self._redbin_block_final(pc, _shift, _rec, int(self.ok_shift))
+        self._sa_ng_signal_final(pc, _shift, _rec, int(self.ok_shift), keep_on=True)
+        self._redbin_block_final(pc, _shift, _rec, int(self.ok_shift), keep_on=True)
+
+    # ── Final reject hold (2026-12-02, see FI_HOLD_MAX_S) ──────────────────
+    def _fi_bit_write(self, bit, val) -> bool:
+        if not getattr(self, "_plc_ok", False) or self._plc is None:
+            return False
+        try:
+            self._plc.batchwrite_bitunits(headdevice=bit, values=[1 if val else 0])
+            return True
+        except Exception as _e:
+            print(f"[FI-HOLD] {bit} write {1 if val else 0} FAILED: {_e}", flush=True)
+            return False
+
+    def _fi_counts(self):
+        """The Final's own OK / NG counts (register mirror, updated every poll)."""
+        try:
+            return (int(self.ok_shift or 0), int(self.ng_shift or 0))
+        except Exception:
+            return (0, 0)
+
+    def _fi_hold_start(self, bit, code, why):
+        """Reject bit ON for this part, kept on until its own OK/NG count.
+        Returns (bit_written, shared); shared = already held for this part."""
+        holds = self.__dict__.setdefault("_fi_holds", {})
+        h = holds.get(bit)
+        if h and h["code"] == code and not h.get("release"):
+            h["why"].add(why)
+            return (bool(h["written"]), True)
+        if h:
+            self._fi_hold_release(bit, "another part checked")
+        ok = self._fi_bit_write(bit, 1)
+        holds[bit] = {"code": code, "since": time.time(), "cnt": self._fi_counts(),
+                      "written": ok, "why": {why}, "release": None, "retry_at": 0.0}
+        print(f"[FI-HOLD] {bit} {'ON' if ok else 'NOT written'} for part={code} "
+              f"({why}) -- held until this part's OK/NG count", flush=True)
+        self._fbe("ON", bit, code, why=why, written=ok)
+        return (ok, False)
+
+    def _fi_hold_release(self, bit, reason) -> None:
+        holds = self.__dict__.setdefault("_fi_holds", {})
+        h = holds.get(bit)
+        if not h:
+            return
+        if self._fi_bit_write(bit, 0):
+            holds.pop(bit, None)
+            print(f"[FI-HOLD] {bit} OFF after {time.time() - h['since']:.1f}s "
+                  f"({reason}) part={h['code']}", flush=True)
+            self._fbe("OFF", bit, h["code"], why=", ".join(sorted(h.get("why") or ())),
+                      reason=reason, held_s=round(time.time() - h["since"], 1), written=True)
+        else:
+            h["release"] = reason               # retried by _fi_hold_tick
+            h["retry_at"] = time.time() + 1.0
+
+    def _fi_resync(self, holds) -> bool:
+        """A new PLC connection (collector start, or after a drop).  The reject
+        bit is a latch relay: a value left by a killed process or a dropped
+        socket survives, so set it to what it should be now.  True when every
+        write went through."""
+        bits = set()
+        if self.cfg.get("fi_sa_ng_bit"):
+            bits.add(str(self.cfg["fi_sa_ng_bit"]).strip())
+        _rb = self._redbin_bit_cfg()
+        if _rb:
+            bits.add(_rb[0])
+        now, all_ok = time.time(), True
+        for bit in sorted(bits | set(holds)):
+            h = holds.get(bit)
+            if h and not h.get("release") and now - h["since"] <= FI_HOLD_MAX_S:
+                ok = self._fi_bit_write(bit, 1)
+                h["written"] = h["written"] or ok
+                if ok:
+                    print(f"[FI-HOLD] PLC connection opened -- {bit} kept ON for "
+                          f"part={h['code']}", flush=True)
+            else:
+                ok = self._fi_bit_write(bit, 0)
+                if ok:
+                    holds.pop(bit, None)
+                    print(f"[FI-HOLD] PLC connection opened -- {bit} set OFF", flush=True)
+            all_ok = all_ok and ok
+        return all_ok
+
+    def _fi_hold_tick(self) -> None:
+        holds = self.__dict__.setdefault("_fi_holds", {})
+        _pid = id(self._plc)
+        if (_pid != getattr(self, "_fi_plc_id", None)
+                and time.time() >= getattr(self, "_fi_resync_at", 0.0)):
+            self._fi_plc_id = _pid
+            try:
+                _done = self._fi_resync(holds)
+            except Exception as _e:
+                print(f"[FI-HOLD] resync failed: {_e}", flush=True)
+                _done = False
+            if not _done:                       # try again in 5 s
+                self._fi_plc_id = None
+                self._fi_resync_at = time.time() + 5.0
+        if not holds:
+            return
+        now, cnt = time.time(), self._fi_counts()
+        for bit, h in list(holds.items()):
+            if h.get("release"):
+                if now >= h.get("retry_at", 0.0):
+                    self._fi_hold_release(bit, h["release"])
+                continue
+            age, c0 = now - h["since"], h["cnt"]
+            if cnt[0] < c0[0] or cnt[1] < c0[1] or age < FI_HOLD_MIN_S:
+                h["cnt"] = cnt                  # shift reset, or the previous part's count
+                continue
+            if cnt[1] > c0[1]:
+                self._fi_hold_release(bit, "NG count")
+            elif cnt[0] > c0[0]:
+                self._fi_hold_release(bit, "OK count")
+            elif age > FI_HOLD_MAX_S:
+                self._fi_hold_release(bit, f"no count in {FI_HOLD_MAX_S:.0f}s")
+
+    def _fbe(self, action, bit, code=None, why=None, reason=None, held_s=None, written=None):
+        """2026-12-04 — one row in mes_final_bit_event for the Final Reject Bits page: a hold
+        ON / OFF (with the release reason) or the settings in use (CFG).  Never raises; a missing
+        table is tried again after 10 minutes."""
+        if time.time() < getattr(self, "_fbe_off_until", 0.0):
+            return
+        try:
+            _buffered_exec_own(
+                "INSERT INTO mes_final_bit_event "
+                "(line_id, bit, action, part_code, why, reason, held_s, written) "
+                "VALUES (%s,%s,%s,%s,%s,%s,%s,%s)",
+                (int(self.cfg["line_id"]), bit, action, code, why, reason, held_s, written))
+        except Exception as _e:
+            self._fbe_off_until = time.time() + 600.0
+            print(f"[FI-HOLD] event log not written ({action} {bit}): {_e}", flush=True)
+
+    def _lc_bit_apply(self, new) -> None:
+        """2026-12-04 — the Load Cell NG (Semi-Auto NG) bit read from mes_plc_configs.  A change
+        ends a hold on the old bit and resyncs the bits on the PLC."""
+        old = (self.cfg.get("fi_sa_ng_bit") or "").strip().upper() or None
+        first = not getattr(self, "_lc_cfg_seen", False)
+        self._lc_cfg_seen = True
+        if new == old:
+            if first:
+                self._fbe("CFG", new, why="load_cell")
+            return
+        self.cfg["fi_sa_ng_bit"] = new
+        print(f"[SA-NG->FI] load cell NG check on Final: "
+              + (f"bit {new}" if new else "OFF") + f" (was {old or 'OFF'})", flush=True)
+        _rb = getattr(self, "_rb_bit", None)
+        if old and old != (_rb[0] if _rb else None) and old in self.__dict__.get("_fi_holds", {}):
+            self._fi_hold_release(old, "check switched off")
+        self._fi_plc_id = None                  # resync: the new bit OFF unless held
+        self._fbe("CFG", new, why="load_cell")
+
+    # ── Bypass bits on the Final (2026-12-10, see FI_BYPASS_READ_S) ────────
+    _FBP_STATE_SQL = (
+        "INSERT INTO mes_final_bypass_state (line_id, kind, bit, value, since, read_at) "
+        "VALUES (%s,%s,%s,%s,%s,%s) ON CONFLICT (line_id, kind) DO UPDATE SET "
+        "bit = EXCLUDED.bit, value = EXCLUDED.value, read_at = EXCLUDED.read_at, "
+        "since = CASE WHEN mes_final_bypass_state.bit IS DISTINCT FROM EXCLUDED.bit "
+        "               OR mes_final_bypass_state.value IS DISTINCT FROM EXCLUDED.value "
+        "             THEN EXCLUDED.since ELSE mes_final_bypass_state.since END "
+        "WHERE mes_final_bypass_state.read_at IS NULL "
+        "   OR mes_final_bypass_state.read_at <= EXCLUDED.read_at")
+
+    @staticmethod
+    def _fbp_ts(t):
+        return datetime.fromtimestamp(t).astimezone()
+
+    def _fbp_write(self, kind, bit, value, t, reason=None) -> None:
+        """One bypass change: the state row + an event row (BYPASS ON / OFF / UNSET).  Never raises;
+        a missing table is tried again after 10 minutes."""
+        if time.time() < getattr(self, "_fbp_off_until", 0.0):
+            return
+        lid, ts = int(self.cfg["line_id"]), self._fbp_ts(t)
+        reason = reason or ("ON" if value else "OFF")
+        try:
+            _buffered_exec_own(
+                "WITH s AS (" + self._FBP_STATE_SQL + " RETURNING 1) "
+                "INSERT INTO mes_final_bit_event (ts, line_id, bit, action, why, reason) "
+                "VALUES (%s,%s,%s,'BYPASS',%s,%s)",
+                (lid, kind, bit, value, ts, ts, ts, lid, bit, kind, reason))
+        except Exception as _e:
+            self._fbp_off_until = time.time() + 600.0
+            print(f"[FI-BYPASS] state not written ({kind} {bit} {reason}): {_e}", flush=True)
+
+    def _fbp_apply(self, new) -> None:
+        """The bypass bits from mes_final_bypass_bit: {"load_cell": "L300", "red_bin": ...} (a check
+        without a bypass bit is left out).  A removed / moved bit closes an open bypass (UNSET)."""
+        old = getattr(self, "_fbp_cfg", None)
+        if new == old:
+            return
+        first = old is None
+        st = self.__dict__.setdefault("_fbp_state", {})
+        for kind in ("load_cell", "red_bin"):
+            ob, nb = (old or {}).get(kind), new.get(kind)
+            if ob == nb and not first:
+                continue
+            if ob != nb:
+                prev = st.pop(kind, None)
+                if prev and prev[1] == 1:
+                    self._fbp_write(kind, prev[0], None, time.time(), reason="UNSET")
+            self._fbe("CFG", nb, why=f"{kind}_bypass")
+            print(f"[FI-BYPASS] {kind} bypass bit on Final: {nb or 'none'}"
+                  + ("" if first else f" (was {ob or 'none'})"), flush=True)
+        self._fbp_cfg = new
+        self._fbp_next = 0.0                    # read at once
+
+    def _fi_bypass_tick(self) -> None:
+        """Read the bypass bits once a second; each change is recorded (_fbp_write).  A failed read
+        changes nothing (logged once per 10 minutes)."""
+        cfg = getattr(self, "_fbp_cfg", None)
+        if not cfg:
+            return
+        now = time.time()
+        if now < getattr(self, "_fbp_next", 0.0):
+            return
+        self._fbp_next = now + FI_BYPASS_READ_S
+        vals = {}
+        for bit in sorted(set(cfg.values())):
+            try:
+                vals[bit] = 1 if int(self._plc.batchread_bitunits(headdevice=bit, readsize=1)[0]) else 0
+            except Exception as _e:
+                if now >= getattr(self, "_fbp_err_quiet", 0.0):
+                    self._fbp_err_quiet = now + 600.0
+                    print(f"[FI-BYPASS] read {bit} failed: {_e}", flush=True)
+        if not vals:
+            return
+        self._fbp_ok_at = now
+        st = self.__dict__.setdefault("_fbp_state", {})
+        for kind, bit in cfg.items():
+            if bit not in vals:
+                continue
+            v, prev = vals[bit], st.get(kind)
+            if prev and prev[0] == bit and prev[1] == v:
+                continue
+            st[kind] = (bit, v, now)
+            print(f"[FI-BYPASS] {kind} bypass {bit} = {v} -> "
+                  + ("BYPASS ON at the machine" if v else "normal (bypass OFF)"), flush=True)
+            self._fbp_write(kind, bit, v, now)
 
     # ── Red Bin part lock (2026-10-07, see REDBIN_DB_NAME) ─────────────────
     def _redbin_bit_cfg(self):
@@ -6801,17 +7464,65 @@ class CollectorEngine:
                              "  FROM mes_redbin_bit_master WHERE line_id = %s",
                              (int(self.cfg["line_id"]),))
                 _r = _cur.fetchone()
+                # 2026-12-04 — the Load Cell NG bit too (lines with a fetch bit)
+                _lc = ()
+                if self.cfg.get("fi_fetch_bit") and self.cfg.get("main_plc_id"):
+                    _cur.execute("SELECT NULLIF(TRIM(fi_sa_ng_bit), '') "
+                                 "  FROM mes_plc_configs WHERE id = %s",
+                                 (int(self.cfg["main_plc_id"]),))
+                    _x = _cur.fetchone()
+                    if _x is not None:
+                        _lc = ((_x[0] or "").strip().upper() or None,)
+                # 2026-12-10 — the bypass bits (fetch-bit lines); a failure here leaves them as they were
+                _bp = None
+                if self.cfg.get("fi_fetch_bit"):
+                    try:
+                        _cur.execute("SELECT lc_bypass_bit, rb_bypass_bit "
+                                     "  FROM mes_final_bypass_bit WHERE line_id = %s",
+                                     (int(self.cfg["line_id"]),))
+                        _x = _cur.fetchone() or (None, None)
+                        _bp = {k: b.strip().upper() for k, b in zip(("load_cell", "red_bin"), _x)
+                               if b and b.strip()}
+                        _hb = list((self.__dict__.get("_fbp_state") or {}).items())
+                        _ok = getattr(self, "_fbp_ok_at", 0.0)
+                        if _hb and now - _ok < 10.0:      # still being read: refresh read_at
+                            for _k, (_b, _v, _since) in _hb:
+                                _cur.execute(self._FBP_STATE_SQL,
+                                             (int(self.cfg["line_id"]), _k, _b, _v,
+                                              self._fbp_ts(_since), self._fbp_ts(_ok)))
+                            _c.commit()
+                    except Exception as _e:
+                        try: _c.rollback()
+                        except Exception: pass
+                        if now >= getattr(self, "_fbp_cfg_quiet", 0.0):
+                            self._fbp_cfg_quiet = now + 600.0
+                            print(f"[FI-BYPASS] bypass settings not read: {_e}", flush=True)
                 _cur.close()
             finally:
                 try: _c.close()
                 except Exception: pass
             _new = ((_r[0].strip(), float(_r[1] or 2.0))
                     if (_r and _r[2] and _r[0] and _r[0].strip()) else None)
-            if _new != getattr(self, "_rb_bit", None):
+            _old = getattr(self, "_rb_bit", None)
+            _first = not getattr(self, "_rb_cfg_seen", False)
+            self._rb_cfg_seen = True
+            if _new != _old:
                 print(f"[REDBIN] lock check on Final: "
                       + (f"bit {_new[0]} hold {_new[1]:.1f}s" if _new else "OFF"),
                       flush=True)
             self._rb_bit = _new
+            # 2026-12-04 — a switched-off / moved Red Bin bit ends its hold; the page sees the change
+            if _old and (not _new or _new[0] != _old[0]):
+                _lcb = (self.cfg.get("fi_sa_ng_bit") or "").strip().upper()
+                if _old[0] != _lcb and _old[0] in self.__dict__.get("_fi_holds", {}):
+                    self._fi_hold_release(_old[0], "check switched off")
+                self._fi_plc_id = None
+            if _first or (_new or (None,))[0] != (_old or (None,))[0]:
+                self._fbe("CFG", _new[0] if _new else None, why="red_bin")
+            if _lc:
+                self._lc_bit_apply(_lc[0])
+            if _bp is not None:
+                self._fbp_apply(_bp)
         except Exception as _e:
             print(f"[REDBIN] bit master read failed: {_e}", flush=True)
         return getattr(self, "_rb_bit", None)
@@ -6874,7 +7585,8 @@ class CollectorEngine:
                 return (info is not None, info, "last-list")
             return (None, None, "down")
 
-    def _redbin_block_final(self, part_code, shift_name, rec_date, cycle_seq):
+    def _redbin_block_final(self, part_code, shift_name, rec_date, cycle_seq,
+                            keep_on=False):
         """Final: a part whose bar code is LOCKED in the Red Bin portal must not
         pass -> pulse this line's Red Bin bit and log the restriction."""
         try:
@@ -6889,7 +7601,9 @@ class CollectorEngine:
                 return
             _now = time.time()
             _prev = getattr(self, "_rb_last_block", None)
-            if _prev and _prev[0] == code and _now - _prev[1] < 10:
+            # keep_on: one call per presentation (the fetch edge) -- no dedup, a
+            # locked part presented again is held again.
+            if not keep_on and _prev and _prev[0] == code and _now - _prev[1] < 10:
                 return                      # same part, same presentation
             self._rb_last_block = (code, _now)
             bit, hold = cfg
@@ -6897,7 +7611,9 @@ class CollectorEngine:
             _shared = bool(_lp and _lp[0] == code and _lp[1] == bit
                            and _now - _lp[2] < 30)
             _written = _shared
-            if not _shared:
+            if keep_on:
+                _written, _shared = self._fi_hold_start(bit, code, "Red Bin lock")
+            elif not _shared:
                 if getattr(self, "_plc_ok", False) and self._plc is not None:
                     try:
                         self._plc.batchwrite_bitunits(headdevice=bit, values=[1])
@@ -6913,7 +7629,7 @@ class CollectorEngine:
                           f"for part={code}", flush=True)
             rb_no, rec_st, rb_zone, rb_line, by, at = (list(info) + [None] * 6)[:6]
             print(f"[REDBIN->FI] part={code} is LOCKED in Red Bin {rb_no} "
-                  f"({rec_st}) -- {'pulsed ' + bit if _written and not _shared else ('shared SA-NG pulse on ' + bit if _shared else 'NOT written')} "
+                  f"({rec_st}) -- {('held ' if keep_on else 'pulsed ') + bit if _written and not _shared else ('shared SA-NG ' + ('hold' if keep_on else 'pulse') + ' on ' + bit if _shared else 'NOT written')} "
                   f"[{src}]", flush=True)
             _buffered_exec_own(
                 "INSERT INTO mes_redbin_final_block "
@@ -6959,7 +7675,8 @@ class CollectorEngine:
             return False
         return all(ch.isalnum() or ch == "-" for ch in c)
 
-    def _sa_ng_signal_final(self, part_code, shift_name, rec_date, cycle_seq):
+    def _sa_ng_signal_final(self, part_code, shift_name, rec_date, cycle_seq,
+                            keep_on=False):
         _bit = self.cfg.get("fi_sa_ng_bit")
         if not _bit or not part_code:
             return
@@ -7005,7 +7722,15 @@ class CollectorEngine:
             # failure is logged and still recorded as bit_written=False so the
             # Quality page shows the miss rather than implying the PLC was told.
             _written = False
-            if getattr(self, "_plc_ok", False) and self._plc is not None:
+            if keep_on:
+                # 2026-12-02 — held until this part's own count (_fi_hold_tick),
+                # no blocking sleep.
+                _written, _sh = self._fi_hold_start(_bit, str(part_code).strip(),
+                                                    "Semi-Auto NG")
+                print(f"[SA-NG->FI] part={part_code} was NG at Semi-Auto -- "
+                      f"{_bit} {'held' if _written else 'NOT written'} on Final "
+                      f"until its count", flush=True)
+            elif getattr(self, "_plc_ok", False) and self._plc is not None:
                 try:
                     self._plc.batchwrite_bitunits(headdevice=_bit, values=[1])
                     time.sleep(float(self.cfg.get("fi_sa_ng_hold") or 2.0))
@@ -8870,6 +9595,7 @@ class CollectorEngine:
                 cur_run = [b]
         if cur_run:
             runs.append(cur_run)
+        run_of = {}                    # addr -> (pfx, lo, span) of its batch read
         for run in runs:
             pfx, lo = run[0][0], run[0][1]
             span = run[-1][1] - lo + 1
@@ -8883,6 +9609,7 @@ class CollectorEngine:
                 idx = num - lo
                 if 0 <= idx < len(got):
                     vals[addr] = int(got[idx])
+                    run_of[addr] = (pfx, lo, span)
         for r in rows:
             if r[2] == "register":
                 addr = str(r[3] or "").strip().upper()
@@ -8895,8 +9622,44 @@ class CollectorEngine:
         if not vals:
             return
 
-        # ── edges -> history ──────────────────────────────────────────────
+        # ── 2026-12-03: an edge must survive a fresh read ──────────────────
+        # Operator: "fault multiple time read ho raha hai — bit ki state change ho to ek baar hi count
+        # kar" (Recliner worst).  27 % of fault ONs plant-wide (YMC Recliner 46 %, Loop Pipe ~88 %)
+        # came right after a PLC socket error: a timed-out MC request is still answered and that late
+        # frame is handed to the next read (see _PLCLockProxy), so a fault bit read ON once and OFF on
+        # the next poll — a phantom occurrence.  Chosen: "drop bad reads only".  Every apparent change
+        # is re-read at once (a second batch read of its run); it is recorded only if the fresh read
+        # agrees, so real faults — short ones too — still count once per state change.  A re-read that
+        # fails keeps the old state; the next poll looks again.
         prev = st["state"]
+        vals2, cand = {}, set()
+        for r in rows:
+            addr = str(r[3] or "").strip().upper()
+            if addr in vals and prev.get(r[0]) is not None:
+                want = 1 if r[4] is None else int(r[4])
+                if (vals[addr] == want) != prev.get(r[0]):
+                    cand.add(addr)
+        if cand:
+            for key in sorted({run_of[a] for a in cand if a in run_of}):
+                pfx, lo, span = key
+                try:
+                    got = plc.batchread_bitunits(headdevice=f"{pfx}{lo}", readsize=span)
+                except Exception:
+                    continue
+                for a in cand:
+                    if run_of.get(a) == key and a[len(pfx):].isdigit():
+                        idx = int(a[len(pfx):]) - lo
+                        if 0 <= idx < len(got):
+                            vals2[a] = int(got[idx])
+            for a in cand - set(run_of):              # register-type faults
+                try:
+                    v = plc.batchread_wordunits(headdevice=a, readsize=1)
+                    if v:
+                        vals2[a] = self._u16(v[0])
+                except Exception:
+                    pass
+
+        # ── edges -> history ──────────────────────────────────────────────
         try:
             cur = _cursor()
             shift = self._shift_label()
@@ -8915,6 +9678,14 @@ class CollectorEngine:
                 want = 1 if trig is None else int(trig)
                 on = (vals[addr] == want)
                 was = prev.get(fid)
+                if was is not None and was != on and (addr not in vals2 or (vals2[addr] == want) != on):
+                    #  the fresh read does not confirm the change: a bad read (or the re-read failed)
+                    st["glitch"] = st.get("glitch", 0) + 1
+                    if st["glitch"] <= 3 or st["glitch"] % 50 == 0:
+                        print(f"[FAULT] machine {machine_id}: {fname} ({addr}) read "
+                              f"{'ON' if on else 'off'} once, not confirmed by a fresh read -- ignored "
+                              f"(#{st['glitch']})", flush=True)
+                    continue
                 prev[fid] = on
                 if was is None:
                     #  First sight after a (re)start.  If the bit is OFF but a
@@ -10320,6 +11091,125 @@ class CollectorEngine:
             time.sleep(sleep_s)
             sleep_s = 30   # steady-state cadence after first tick
 
+    # ── 2026-12-12: robot TEACH-MODE count ──────────────────────────────────────────────────────────────
+    # Operator: the Recliner MAG robot PLCs count teach-mode entries in a data register (D6003 next to OK/NG D6001/D6002,
+    # D7003 next to D7001/D7002, D6005 / D7005 on the 2-station Round Rec); each entry needs a biometric punch (wired to
+    # the PLC) and the register is reset by L110.  The register of a sub = mes_robot_teach_cfg (re-read every minute, so a
+    # change needs no restart; table missing / no row = nothing read).  Every +1..+50 is a row in mes_robot_teach_event
+    # (the MES matches the punch: routers/robot_teach.py); a drop (L110 reset) only rebaselines; the last value is kept in
+    # mes_robot_teach_state, so a rise while the collector was down is recorded at its start (kind 'start').
+    _TEACH_REG_RE = __import__("re").compile(r"^D\d{1,5}$")   # (no module-level `re` in this file)
+
+    def _teach_poll(self, sub, plc, st, tag):
+        now = time.time()
+        if now - st["cfg_at"] >= 60:
+            st["cfg_at"] = now
+            reg, mno = st["reg"], st["mno"]
+            c = None
+            try:
+                c = _db_conn(); k = c.cursor()
+                k.execute("""SELECT t.teach_register, p.machine_no FROM mes_robot_teach_cfg t
+                               JOIN mes_plc_configs p ON p.id = t.plc_id
+                              WHERE t.plc_id = %s AND t.enabled""", (sub["id"],))
+                r = k.fetchone()
+                reg = (str(r[0] or "").strip().upper() or None) if r else None
+                mno = (r[1] if r else None)
+            except Exception:
+                pass                                   # table not there / DB hiccup: keep what we had
+            finally:
+                if c is not None:
+                    try: c.close()
+                    except Exception: pass
+            if reg and not self._TEACH_REG_RE.match(reg):
+                reg = None
+            if reg != st["reg"]:
+                st["reg"], st["last"] = reg, None
+                if reg:
+                    print(f"{tag} [TEACH] reading {reg}", flush=True)
+            st["mno"] = mno
+        reg = st["reg"]
+        if not reg:
+            return
+        try:
+            v = plc.batchread_wordunits(headdevice=reg, readsize=1)
+            val = self._sub_reg_count(v[0]) if v else None
+        except Exception as e:
+            st["bad"] += 1
+            if st["bad"] in (1, 10, 100, 1000):
+                print(f"{tag} [TEACH] read {reg} failed ({st['bad']}x): {e}", flush=True)
+            return
+        if val is None:
+            return
+        st["bad"] = 0
+        last = st["last"]
+        if last is None:
+            stored = self._teach_state_get(sub["id"])
+            st["last"] = val
+            print(f"{tag} [TEACH] {reg} seed={val} (last saved {stored})", flush=True)
+            if stored is not None and stored < val <= stored + 50:
+                self._teach_event(sub, st, stored, val, "start")
+            if stored != val:
+                self._teach_state_set(sub["id"], val)
+            return
+        if val == last:
+            return
+        if val > last:
+            if val - last > 50:
+                print(f"{tag} [TEACH] {reg} jump {last}->{val} not recorded (rebaseline)", flush=True)
+            else:
+                self._teach_event(sub, st, last, val, "teach")
+                print(f"{tag} [TEACH] {reg} {last}->{val} recorded", flush=True)
+        else:
+            print(f"{tag} [TEACH] {reg} reset {last}->{val}", flush=True)
+        st["last"] = val
+        self._teach_state_set(sub["id"], val)
+
+    def _teach_state_get(self, plc_id):
+        c = None
+        try:
+            c = _db_conn(); k = c.cursor()
+            k.execute("SELECT last_value FROM mes_robot_teach_state WHERE plc_id = %s", (plc_id,))
+            r = k.fetchone()
+            return int(r[0]) if r and r[0] is not None else None
+        except Exception:
+            return None
+        finally:
+            if c is not None:
+                try: c.close()
+                except Exception: pass
+
+    def _teach_state_set(self, plc_id, val):
+        c = None
+        try:
+            c = _db_conn(); k = c.cursor()
+            k.execute("""INSERT INTO mes_robot_teach_state (plc_id, last_value, updated_at) VALUES (%s, %s, NOW())
+                         ON CONFLICT (plc_id) DO UPDATE SET last_value = EXCLUDED.last_value, updated_at = NOW()""",
+                      (plc_id, int(val)))
+            c.commit()
+        except Exception as e:
+            print(f"[TEACH] state save failed for {plc_id}: {e}", flush=True)
+        finally:
+            if c is not None:
+                try: c.close()
+                except Exception: pass
+
+    def _teach_event(self, sub, st, before, after, kind):
+        c = None
+        try:
+            c = _db_conn(); k = c.cursor()
+            k.execute("""INSERT INTO mes_robot_teach_event (plc_id, line_id, machine_no, machine_name, teach_register,
+                                                            ts, count_before, count_after, delta, kind)
+                         VALUES (%s, %s, %s, %s, %s, NOW(), %s, %s, %s, %s)""",
+                      (sub["id"], sub.get("line_id"), st.get("mno"), sub.get("machine_name"), st["reg"],
+                       int(before), int(after), int(after) - int(before), kind))
+            c.commit()
+        except Exception as e:
+            print(f"[TEACH] event insert failed for {sub.get('id')}: {e}", flush=True)
+        finally:
+            if c is not None:
+                try: c.close()
+                except Exception: pass
+
     def _run_submachine_poller(self, sub: dict, stop_event=None):
         """One thread per sub-machine. Polls its count bit on a dedicated
         MC4E connection and writes a row to mes_submachine_ct_log on every
@@ -10353,6 +11243,8 @@ class CollectorEngine:
         sub_ok_reg   = (sub.get("ok_data_register") or "").strip()
         sub_ng_reg   = (sub.get("ng_data_register") or "").strip()
         _fm_model_at = 0.0
+        # 2026-12-12 — robot TEACH-MODE count (mes_robot_teach_cfg): read on this sub's own connection (_teach_poll)
+        _teach = {"reg": None, "mno": None, "last": None, "at": 0.0, "cfg_at": 0.0, "bad": 0}
         # A register sub may legitimately have NO count_bit (register IS the
         # count source).  Only bail when there's neither a usable bit nor a
         # register to mirror.
@@ -10666,6 +11558,249 @@ class CollectorEngine:
             print(f"{tag} L110 auto shift-reset ARMED "
                   f"(bit={sub_reset_bit}, epoch base={sub_reset_epoch_done})",
                   flush=True)
+
+        # ── Air-flow capture (optional, per-sub, 2026-11-21) ────────────
+        # Some sub-machines have an analog flow sensor wired straight into the
+        # PLC: a flow-rate register (e.g. D7020) and a consumption register
+        # (e.g. D7015, shown ×scale).  When mes_air_flow_sensors has an enabled
+        # row for THIS sub we read both on this sub's OWN session and log one
+        # row per NEW cycle to mes_air_flow_log.  Entirely best-effort — a
+        # failure here NEVER touches counting (mirrors _sa_capture).  Every sub
+        # without a row no-ops, so no other line/collector is affected.
+        # 2026-11-26: MULTIPLE sensors per sub (e.g. air D7020 + gas D7090).  Each
+        # enabled row becomes one dict holding its config AND its own runtime state
+        # (integrator, last cycle, validity) AND its own live writer keyed by
+        # sensor_id.  consume_reg may be blank = no cumulative counter (consumption
+        # is then the flow integral only).  Empty list = this sub does nothing.
+        # D7015 only ticks once per 50 L, too coarse per cycle, so each sensor is
+        # sampled a few times a second and integrated (flow L/min × time) into
+        # litres; the backend applies the sensor cal_factor.
+        air_sensors        = []
+        _AIR_SAMPLE_S      = 0.5
+        _AIR_MAX_CYCLE_S   = max(90.0, _sub_ideal * 3)   # gap beyond this = break /
+                                                         # stoppage, not a cycle: its idle
+                                                         # flow is not billed to one cycle
+        import re as _re_air
+
+        def _air_sig(_flow_reg, _cons_reg, _cs, _fs, _fmax):
+            """Config fingerprint — the collector-relevant fields only.  A change
+            here means the running sensor must be rebuilt (fresh integrator)."""
+            return ((_flow_reg or "").strip().upper(), (_cons_reg or "").strip().upper(),
+                    float(_cs if _cs is not None else 50.0),
+                    float(_fs if _fs is not None else 1.0),
+                    float(_fmax if _fmax is not None else 600.0))
+
+        def _air_make_sc(_sid, _flow_reg, _cons_reg, _cs, _fs, _mno, _fmax):
+            """Build one sensor's config+runtime-state dict (or None if flow_reg is
+            unparseable).  Shared by the startup load and the hot-reload so the two
+            can never drift.  flow_reg like 'D7020'; consume_reg optional (same
+            prefix) → a cumulative counter is read in the same block, else flow only."""
+            _mf = _re_air.match(r"([A-Za-z]+)(\d+)", (_flow_reg or "").strip())
+            if not _mf:
+                return None
+            _pfx = _mf.group(1); _fn = int(_mf.group(2))
+            _mc  = _re_air.match(r"([A-Za-z]+)(\d+)", (_cons_reg or "").strip())
+            _has_cons = bool(_mc and _mc.group(1).upper() == _pfx.upper())
+            if _has_cons:
+                _cn = int(_mc.group(2)); _base = min(_fn, _cn)
+                _span = max(_fn, _cn + 1) - _base + 1; _cons_off = _cn - _base
+            else:
+                _base = _fn; _span = 1; _cons_off = None
+            return {
+                "id": _sid, "base": f"{_pfx}{_base}", "span": _span,
+                "flow_off": _fn - _base, "cons_off": _cons_off,
+                "flow_reg": f"{_pfx}{_fn}",
+                "cons_scale": float(_cs if _cs is not None else 50.0),
+                "flow_scale": float(_fs if _fs is not None else 1.0),
+                "flow_max": float(_fmax if _fmax is not None else 600.0),
+                "machine_no": _mno or name,
+                "live": _AirLiveWriter(tag),
+                "last_ts": 0.0, "last_raw": 0, "last_valid": False,
+                "cycle_int": 0.0, "cycle_start": 0.0, "synced": False, "last_seq": 0,
+                "cycle_peak": 0,   # 26-Nov: max valid raw flow this cycle (for the trend)
+                "_sig": _air_sig(_flow_reg, _cons_reg, _cs, _fs, _fmax),
+            }
+
+        try:
+            _ac = _db_conn(); _acur = _ac.cursor()
+            try:
+                _acur.execute(
+                    "SELECT id, flow_reg, consume_reg, consume_scale, flow_scale, machine_no, "
+                    "       COALESCE(flow_max_valid, 600) "
+                    "  FROM mes_air_flow_sensors "
+                    " WHERE sub_plc_id = %s AND enabled = TRUE ORDER BY id", (sub_id,))
+                _arows = _acur.fetchall()
+            except Exception:
+                _ac.rollback()   # flow_max_valid column not present yet → default 600
+                _acur.execute(
+                    "SELECT id, flow_reg, consume_reg, consume_scale, flow_scale, machine_no, 600 "
+                    "  FROM mes_air_flow_sensors "
+                    " WHERE sub_plc_id = %s AND enabled = TRUE ORDER BY id", (sub_id,))
+                _arows = _acur.fetchall()
+            _acur.close(); _ac.close()
+            for _ar in (_arows or []):
+                _sc = _air_make_sc(*_ar)
+                if _sc is None:
+                    continue
+                air_sensors.append(_sc)
+                print(f"{tag} Air-flow ENABLED [sensor {_sc['id']}]: flow={_sc['flow_reg']} "
+                      f"consume={_ar[2] or '-'}x{_sc['cons_scale']} "
+                      f"(read {_sc['base']}+{_sc['span']}, integrate {_sc['flow_reg']} "
+                      f"@{_AIR_SAMPLE_S}s, max {_sc['flow_max']:.0f})", flush=True)
+        except Exception as _ae:
+            print(f"{tag} air-flow config load skipped: {_ae}", flush=True)
+
+        _air_recon_next = [0.0]
+
+        def _air_reload():
+            """2026-11-27 — pick up sensors ADDED / EDITED / DISABLED from the admin
+            UI without a collector restart.  Throttled per sub (~30 s) and backed by
+            the process-wide _air_cfg_all cache (one query/min/process), so even a
+            sub that had no sensors starts logging a newly-added one within ~1 min.
+            Mutates air_sensors in place; runtime state of unchanged sensors is kept."""
+            _n = time.time()
+            if _n < _air_recon_next[0]:
+                return
+            _air_recon_next[0] = _n + 30.0
+            _rows = _air_cfg_all().get(sub_id, [])
+            _desired = {_r[0]: _r for _r in _rows}         # id -> full row tuple
+            _have = {_s["id"]: _s for _s in air_sensors}
+            for _rid, _r in _desired.items():
+                # row: (id, flow_reg, consume_reg, consume_scale, flow_scale, machine_no, flow_max, chart_ymax)
+                _sig = _air_sig(_r[1], _r[2], _r[3], _r[4], _r[6])
+                _exist = _have.get(_rid)
+                if _exist is not None and _exist.get("_sig") == _sig:
+                    continue                                # unchanged → leave it running
+                _sc = _air_make_sc(_rid, _r[1], _r[2], _r[3], _r[4], _r[5], _r[6])
+                if not _sc:
+                    continue
+                if _exist is not None:
+                    air_sensors[:] = [x for x in air_sensors if x["id"] != _rid]   # drop old
+                air_sensors.append(_sc)
+                print(f"{tag} Air-flow {'RE-CFG' if _exist else 'HOT-ADD'} "
+                      f"[sensor {_rid}]: flow={_r[1]} consume={_r[2] or '-'}", flush=True)
+            for _rid in list(_have):
+                if _rid not in _desired:                    # disabled or deleted
+                    air_sensors[:] = [x for x in air_sensors if x["id"] != _rid]
+                    print(f"{tag} Air-flow REMOVED [sensor {_rid}]", flush=True)
+
+        def _air_capture():
+            """2026-11-21/26 — for EACH air/gas sensor on this sub: sample its flow
+            register ~twice a second and integrate it into litres; on each NEW cycle
+            log one row (the cycle's integrated consumption + live flow + the optional
+            cumulative counter).  Reuses this sub's OWN session; best-effort per sensor
+            — a failure on one never raises into counting nor skips another."""
+            if plc is None:
+                return
+            try:
+                _air_reload()   # 27-Nov: hot-reload UI-added/edited sensors (runs even with none yet)
+            except Exception:
+                pass
+            if not air_sensors:
+                return
+            _now = time.time()
+            for _s in air_sensors:
+                try:
+                    _air_capture_one(_s, _now)
+                except Exception:
+                    pass
+
+        def _air_capture_one(_s, _now):
+            # (1) integrate the flow between samples (trapezoidal), ~every 0.5 s.
+            # ONE MC read on this sub's own session covers the flow (+ optional
+            # counter) register; the per-sensor live writer puts it ~1 s.
+            if _now - _s["last_ts"] >= _AIR_SAMPLE_S:
+                _sblk = None
+                try:
+                    _sblk = plc.batchread_wordunits(headdevice=_s["base"], readsize=_s["span"])
+                    _fv = int(_sblk[_s["flow_off"]]) & 0xFFFF
+                except Exception:
+                    _fv = None
+                if _fv is not None:
+                    # reject out-of-band reads (a flow register parks at ~8180 when
+                    # idle): don't integrate them, don't seed the next trapezoid.  The
+                    # live row keeps the raw value so the API can flag the card idle.
+                    _fv_ok = (0 <= _fv <= _s["flow_max"])
+                    if _s["last_ts"] > 0 and _fv_ok and _s["last_valid"]:
+                        _dt_min = (_now - _s["last_ts"]) / 60.0
+                        if _dt_min < 0.5:   # skip a long gap (reconnect) → no huge slab
+                            _s["cycle_int"] += ((_fv + _s["last_raw"]) / 2.0) * _dt_min
+                    _s["last_raw"]   = _fv if _fv_ok else 0
+                    _s["last_valid"] = _fv_ok
+                    _s["last_ts"]    = _now
+                    if _fv_ok and _fv > _s["cycle_peak"]:
+                        _s["cycle_peak"] = _fv     # 26-Nov: cycle's peak flow for the trend
+                    try:
+                        if _s["cons_off"] is not None:
+                            _slo = int(_sblk[_s["cons_off"]]) & 0xFFFF
+                            _shi = (int(_sblk[_s["cons_off"] + 1]) & 0xFFFF
+                                    if _s["cons_off"] + 1 < len(_sblk) else 0)
+                            _cons = ((_shi << 16) | _slo) * _s["cons_scale"]
+                        else:
+                            _slo = _shi = None; _cons = None
+                        _s["live"].put((_s["id"], sub_id, self.cfg.get("line_id"),
+                                        _s["machine_no"], _now, _fv, _fv * _s["flow_scale"],
+                                        _slo, _shi, _cons, round(_s["cycle_int"], 3)))
+                    except Exception:
+                        pass
+            seq = cycle_seq_today
+            if seq <= 0:
+                return
+            # First call after (re)start: adopt the resumed cycle number WITHOUT a
+            # duplicate row, and open a fresh integration window.
+            if not _s["synced"]:
+                _s["last_seq"]    = seq
+                _s["cycle_start"] = _now
+                _s["cycle_int"]   = 0.0
+                _s["cycle_peak"]  = 0
+                _s["synced"]      = True
+                return
+            if seq == _s["last_seq"]:
+                return
+            # (2) one row per NEW cycle
+            try:
+                _blk = plc.batchread_wordunits(headdevice=_s["base"], readsize=_s["span"])
+            except Exception as _e:
+                if poll_count % 100 == 0:
+                    print(f"{tag} air read err ({_s['flow_reg']}): {_e}", flush=True)
+                return
+            try:
+                _flow = int(_blk[_s["flow_off"]]) & 0xFFFF
+                if _s["cons_off"] is not None:
+                    _clo = int(_blk[_s["cons_off"]]) & 0xFFFF
+                    _chi = (int(_blk[_s["cons_off"] + 1]) & 0xFFFF
+                            if _s["cons_off"] + 1 < len(_blk) else 0)
+                    _cons_l = ((_chi << 16) | _clo) * _s["cons_scale"]
+                else:
+                    _clo = _chi = None; _cons_l = None
+            except Exception:
+                return
+            # log NULL flow when the cycle closes on an out-of-band read (idle/fault)
+            _flow_r = (_flow * _s["flow_scale"]) if (0 <= _flow <= _s["flow_max"]) else None
+            # ∫flow for THIS cycle — trusted only when the gap since the last cycle is
+            # a real cycle, not a break/stoppage (which would dump idle flow into one).
+            _gap = (_now - _s["cycle_start"]) if _s["cycle_start"] > 0 else 0.0
+            _cyc_int = _s["cycle_int"] if (0.0 < _gap <= _AIR_MAX_CYCLE_S) else 0.0
+            _peak    = _s["cycle_peak"] * _s["flow_scale"]   # cycle's peak flow (for the trend)
+            _s["cycle_int"]   = 0.0      # reset for the next cycle
+            _s["cycle_peak"]  = 0
+            _s["cycle_start"] = _now
+            _sh  = getattr(self, "_cur_shift", None)
+            _rec = getattr(self, "_cur_shift_record_date", None)
+            try:
+                _c = _db_conn(); _cur2 = _c.cursor()
+                _cur2.execute(
+                    "INSERT INTO mes_air_flow_log "
+                    "(ts, sensor_id, line_id, sub_plc_id, machine_no, record_date, shift_name, "
+                    " cycle_seq, flow_raw, flow_rate, consume_raw, consume_hi, consume_l, cycle_flow_int, cycle_flow_peak) "
+                    "VALUES (NOW(), %s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                    (_s["id"], self.cfg.get("line_id"), sub_id, _s["machine_no"], _rec, _sh,
+                     seq, _flow, _flow_r, _clo, _chi, _cons_l, round(_cyc_int, 3), round(_peak, 1)))
+                _c.commit(); _cur2.close(); _c.close()
+                _s["last_seq"] = seq
+            except Exception as _e:
+                if poll_count % 100 == 0:
+                    print(f"{tag} air log err ({_s['flow_reg']}): {_e}", flush=True)
 
         # ── Semi-Auto data capture ─────────────────────────────────────
         # Called from BOTH the register-mirror path and the bit-mode path.
@@ -11220,6 +12355,14 @@ class CollectorEngine:
                         except Exception:
                             _ng_now = None
 
+                # 2026-12-12 — robot teach-mode count, every 2 s (only subs listed in mes_robot_teach_cfg)
+                if time.time() - _teach["at"] >= 2.0:
+                    _teach["at"] = time.time()
+                    try:
+                        self._teach_poll(sub, plc, _teach, tag)
+                    except Exception as _te:
+                        print(f"{tag} [TEACH] error: {_te}", flush=True)
+
                 # 2026-06-02 — OK-correlated NG wipe flag.  A real shift wipe
                 # resets OK *and* NG together; a D102 junk-low hits NG only.  So
                 # the sub NG only rebaselines DOWN when OK also dropped this poll.
@@ -11484,6 +12627,7 @@ class CollectorEngine:
                 # block stopped being recorded the day they were switched over
                 # (last row 2026-07-25) even though the PLC kept pulsing M5700.
                 _sa_capture()
+                _air_capture()
                 time.sleep(0.1)
                 continue
             # ─── end register-mirror; bit-mode subs fall through ─────────
@@ -11737,6 +12881,7 @@ class CollectorEngine:
             # Semi-Auto capture now lives in _sa_capture() (defined above the
             # loop) so BOTH counting modes can run it — see the note there.
             _sa_capture()
+            _air_capture()
 
             last_bit = cur_bit
             time.sleep(0.1)   # 100 ms — catch brief pulses reliably

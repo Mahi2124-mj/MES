@@ -13,6 +13,7 @@
  * Everything persists to network_devices.json / network_cables.json via
  * PUT and is monitored live (SNMP) for any switch that has an IP.
  */
+import TrashIcon from "../components/TrashIcon";
 import { useState, useEffect, useCallback, useRef } from "react";
 import { api } from "../api/client";
 import { useAuth } from "../context/AuthContext";
@@ -655,7 +656,7 @@ function FloorPlan({ devices, cables, token, reload, editable = true, live = tru
             <span style={{ display:"inline-flex", alignItems:"center", gap:6,
                            marginLeft:6, padding:"4px 10px", borderRadius:9,
                            background:"#111c30", border:"1px solid #1e2a44",
-                           fontSize:12, whiteSpace:"nowrap" }}
+                           fontSize:12, whiteSpace:"nowrap", flexWrap:"wrap", maxWidth:"100%" }}
                   title="Floor-plan canvas size (px). Grow it when you run out of room.">
               <span style={{ color:"#94a3b8", fontWeight:700, letterSpacing:".04em" }}>CANVAS</span>
               <input type="number" value={CANVAS_W} step={100}
@@ -689,7 +690,7 @@ function FloorPlan({ devices, cables, token, reload, editable = true, live = tru
                       title={`Reset to ${CANVAS_W_DEF}x${CANVAS_H_DEF}`}>Reset</button>
             </span>
           )}
-          <button onClick={clearAll} className="nw-tab" style={{ cursor: "pointer", borderColor: "#7f1d1d", color: "#fca5a5" }}>🗑 Clear all</button>
+          <button data-delete onClick={clearAll} className="nw-tab" style={{ cursor: "pointer", borderColor: "#7f1d1d", color: "#fca5a5" }}><TrashIcon /> Clear all</button>
           {busy && <span style={{ color: "#7c8aa5", fontSize: 12 }}>saving…</span>}
           <span style={{ marginLeft: "auto", fontSize: 11, color: "#5b6b86" }}>
             Drag = move · Click = edit · Shift+click = add to selection · drag a selected node = move the whole group
@@ -863,7 +864,7 @@ function FloorPlan({ devices, cables, token, reload, editable = true, live = tru
                   return (
                     <span key={c.id} style={{ display: "inline-flex", alignItems: "center", gap: 8, padding: "5px 10px", borderRadius: 8, background: "#0f1830", border: "1px solid #243150", fontSize: 12, color: "#cbd5e1" }}>
                       ↔ {devName(devices, other)}
-                      <button onClick={() => removeCable(c.id)} style={{ border: "none", background: "none", color: "#fca5a5", cursor: "pointer", fontWeight: 800 }}>×</button>
+                      <button data-delete onClick={() => removeCable(c.id)} style={{ border: "none", background: "none", color: "#fca5a5", cursor: "pointer", fontWeight: 800 }}>×</button>
                     </span>
                   );
                 })}
@@ -910,7 +911,7 @@ function FloorPlan({ devices, cables, token, reload, editable = true, live = tru
 
           <div style={{ display: "flex", gap: 10, marginTop: 16 }}>
             <button onClick={save} disabled={busy} className="nw-tab on" style={{ cursor: "pointer" }}>💾 Save</button>
-            <button onClick={removeNode} disabled={busy} className="nw-tab" style={{ borderColor: "#7f1d1d", color: "#fca5a5" }}>🗑 Delete</button>
+            <button data-delete onClick={removeNode} disabled={busy} className="nw-tab" style={{ borderColor: "#7f1d1d", color: "#fca5a5" }}><TrashIcon /> Delete</button>
             {form.kind === "switch" && <span style={{ fontSize: 11, color: "#5b6b86", alignSelf: "center" }}>IP + community set karte hi switch live SNMP se poll hone lagega.</span>}
             {form.kind === "pc" && <span style={{ fontSize: 11, color: "#5b6b86", alignSelf: "center" }}>IP set karoge to PC ICMP ping se up/down monitor hoga · switch port se Connect karo to us port pe ye PC dikhega.</span>}
           </div>
@@ -937,7 +938,7 @@ function FloorPlan({ devices, cables, token, reload, editable = true, live = tru
             </div>
             <div style={{ display: "flex", gap: 10, marginTop: 16 }}>
               <button onClick={saveCable} disabled={busy} className="nw-tab on" style={{ cursor: "pointer" }}>💾 Save</button>
-              <button onClick={deleteCable} disabled={busy} className="nw-tab" style={{ borderColor: "#7f1d1d", color: "#fca5a5" }}>🗑 Delete</button>
+              <button data-delete onClick={deleteCable} disabled={busy} className="nw-tab" style={{ borderColor: "#7f1d1d", color: "#fca5a5" }}><TrashIcon /> Delete</button>
               <span style={{ fontSize: 11, color: "#5b6b86", alignSelf: "center" }}>Port set karoge to monitor me us port pe ye device + IP dikhega.</span>
             </div>
           </div>

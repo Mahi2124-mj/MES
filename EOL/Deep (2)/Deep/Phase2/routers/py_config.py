@@ -30,6 +30,7 @@ from typing import Optional, List
 from database import get_conn, dict_cursor
 from auth import get_current_user, require_admin
 from ddl_once import once
+import maint_master
 
 router = APIRouter(prefix="/api/py-config", tags=["py-config"])
 
@@ -117,36 +118,34 @@ def meta_machines(line_id: int = Query(...), user=Depends(get_current_user)):
 
 @router.get("/meta/stations")
 def meta_stations(line_id: int = Query(...), user=Depends(get_current_user)):
-    """The STATION codes of the line, from the machine master (mes_machine_master):
-    SS_01..SS_08 for a Seat-Slider line (SS_08 = final inspection), RC_01..RC_0n for
-    a recliner line. These replace raw machine names so PY matching stays uniform
-    across lines — the same station code (e.g. SS_08) means the same station."""
+    """The STATION codes of the line, from the maintenance machine master
+    (maintenance_db.maintenance_machines via maint_master.py; the old Excel copy
+    mes_machine_master was dropped 16-Nov-2026): SS_01..SS_08 for a Seat-Slider
+    line (SS_08 = final inspection), RC_01..RC_0n for a recliner line. These
+    replace raw machine names so PY matching stays uniform across lines — the
+    same station code (e.g. SS_08) means the same station.
+    seq: the seq the line's PY config already stores for that station (so new
+    rows sort with the old ones), else the station number."""
     with get_conn() as conn:
         cur = dict_cursor(conn)
-        cur.execute("""
-            WITH ln AS (
-                SELECT split_part(line_code, '-', 1) AS pfx, zone_id
-                FROM mes_lines WHERE id = %s
-            )
-            SELECT station_code AS "stationCode",
-                   min(sort_order) AS "seq",
-                   (array_agg(machine_name ORDER BY sort_order))[1] AS "machineName",
-                   (array_agg(machine_no   ORDER BY sort_order))[1] AS "fullCode"
-            FROM (
-                SELECT substring(mm.machine_no from '(SS_[0-9]+|RC_[0-9]+)') AS station_code,
-                       mm.machine_name, mm.machine_no, mm.sort_order
-                FROM mes_machine_master mm, ln
-                WHERE upper(mm.line) LIKE upper(ln.pfx) || '%%'
-                  AND mm.machine_no ~ CASE WHEN ln.zone_id = 1
-                                           THEN '_SS_[0-9]' ELSE '_RC_[0-9]' END
-            ) t
-            WHERE station_code IS NOT NULL
-            GROUP BY station_code
-            ORDER BY min(sort_order)
-        """, (line_id,))
-        rows = cur.fetchall()
-        if rows:
-            return rows
+        # 2026-11-25: the feature zone (YWD_SS / YWD_RC sit in zone YWD but keep
+        # their Seat Slider / Recliner stations and PY master)
+        cur.execute("SELECT line_code, COALESCE(feature_zone_id, zone_id) AS zone_id FROM mes_lines WHERE id = %s",
+                    (line_id,))
+        ln = cur.fetchone()
+        try:
+            st = maint_master.stations_for_line(ln["line_code"], ln["zone_id"]) if ln else []
+        except Exception as exc:                 # maintenance_db unreachable: use the fallbacks below
+            print(f"[PY-CONFIG] stations from the maintenance master failed: {exc}")
+            st = []
+        if st:
+            cur.execute("""SELECT station_label, min(station_seq) AS seq FROM mes_py_config
+                            WHERE line_id = %s AND station_seq IS NOT NULL
+                            GROUP BY station_label""", (line_id,))
+            used = {r["station_label"]: r["seq"] for r in cur.fetchall()}
+            return [{"stationCode": s["stationCode"],
+                     "seq": used.get(s["stationCode"], int(s["stationCode"].split("_")[1])),
+                     "machineName": s["machineName"], "fullCode": s["fullCode"]} for s in st]
         # 2026-10-14 — lines whose machine-master codes carry no SS_nn / RC_nn
         # (YWD zone: "YWD-SS-MS-0109", "YWD-RC-MS-0110") got an empty Station
         # list, so no PY could be configured.  Fall back, in order, to:
@@ -180,7 +179,7 @@ def meta_stations(line_id: int = Query(...), user=Depends(get_current_user)):
             FROM mes_py_master m
             WHERE COALESCE(m.is_active, true)
               AND COALESCE(m.station_code, '') <> ''
-              AND m.zone_id = (SELECT zone_id FROM mes_lines WHERE id = %s)
+              AND m.zone_id = (SELECT COALESCE(feature_zone_id, zone_id) FROM mes_lines WHERE id = %s)
             GROUP BY m.station_code
             ORDER BY m.station_code
         """, (line_id, line_id, line_id))
@@ -225,7 +224,7 @@ def meta_py_master(line_id: int = Query(...),
             FROM mes_py_master m
             WHERE COALESCE(m.is_active, true)
               AND (m.zone_id IS NULL
-                   OR m.zone_id = (SELECT zone_id FROM mes_lines WHERE id = %s))
+                   OR m.zone_id = (SELECT COALESCE(feature_zone_id, zone_id) FROM mes_lines WHERE id = %s))
               AND (%s IS NULL OR m.station_code = %s)
             ORDER BY m.py_no NULLS LAST, m.id
         """, (line_id, station_code, station_code))

@@ -38,12 +38,14 @@ from datetime import datetime
 from typing import Literal
 
 import psycopg2.extras
+import maint_compat              # 25-Nov-2026: maintenance_db schema change -> old column names via maint_compat.src()
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from auth import get_current_user, require_admin
 from database import get_conn, dict_cursor
 from routers.andon import _maint_conn
+import maint_master
 
 router = APIRouter(prefix="/api/machine-map", tags=["machine-map"])
 
@@ -87,7 +89,7 @@ def _maint_rows():
             mcur.execute(f"""
                 SELECT id, zone_name, line_name, machine_no, machine_name,
                        {ipc} AS ip, serial_no, is_active
-                  FROM maintenance_machines
+                  FROM {maint_compat.src(mconn, "maintenance_machines")}
                  ORDER BY zone_name, line_name, serial_no NULLS LAST, machine_no""")
             return mcur.fetchall()
         finally:
@@ -234,7 +236,7 @@ def apply_from_maintenance(body: ApplyBody, user=Depends(require_admin)):
     with get_conn() as conn:
         cur = dict_cursor(conn)
         cur.execute("SET LOCAL lock_timeout = '3s'")
-        cur.execute("SELECT id, machine_name, machine_no, plc_ip FROM mes_plc_configs WHERE id = %s FOR UPDATE",
+        cur.execute("SELECT id, line_id, machine_name, machine_no, plc_ip FROM mes_plc_configs WHERE id = %s FOR UPDATE",
                     (body.plc_config_id,))
         p = cur.fetchone()
         if not p:
@@ -244,23 +246,30 @@ def apply_from_maintenance(body: ApplyBody, user=Depends(require_admin)):
         if len(hits) != 1:
             raise HTTPException(409, "No single maintenance machine has this IP")
         mm = hits[0]
+        # 16-Nov-2026: the name always follows the machine no. —
+        # "MASTER_NAME (MACHINE_NO)" (+ station tag), maint_master.display_name.
         if body.field == "name":
-            cur.execute("SELECT count(*) AS n FROM mes_plc_configs WHERE TRIM(plc_ip) = %s", (ip,))
-            if cur.fetchone()["n"] > 1:
-                raise HTTPException(409, "Shared PLC: the MES stations would all get the same name")
-            old, new, col = p["machine_name"], _clean_name(mm["machine_name"]), "machine_name"
-            if not new:
-                raise HTTPException(409, "Maintenance name is empty")
-            if len(new) > 100:
-                raise HTTPException(409, "Maintenance name is longer than 100 characters")
+            m_no, _tag, new = maint_master.machine_identity(cur, p["line_id"], None, None, p["id"])
+            if not m_no:
+                raise HTTPException(409, "Set the machine no. first — the name follows it")
+            old, col = p["machine_name"], "machine_name"
         else:
             old, new, col = p["machine_no"], (mm["machine_no"] or "").strip(), "machine_no"
             if not new:
                 raise HTTPException(409, "Maintenance machine no. is empty")
         if (old or "") == new:
             return {"ok": True, "unchanged": True, "value": new}
-        cur.execute(f"UPDATE mes_plc_configs SET {col} = %s, updated_at = NOW() WHERE id = %s",
-                    (new, p["id"]))
+        if col == "machine_no":
+            _no, _tag, name = maint_master.machine_identity(cur, p["line_id"], new, None, p["id"])
+            cur.execute("UPDATE mes_plc_configs SET machine_no = %s, machine_name = %s, updated_at = NOW() WHERE id = %s",
+                        (new, name, p["id"]))
+            if name != p["machine_name"]:
+                cur.execute("""INSERT INTO mes_machine_map_changes
+                                   (plc_config_id, field, old_value, new_value, changed_by)
+                               VALUES (%s, 'name', %s, %s, %s)""", (p["id"], p["machine_name"], name, _who(user)))
+        else:
+            cur.execute(f"UPDATE mes_plc_configs SET {col} = %s, updated_at = NOW() WHERE id = %s",
+                        (new, p["id"]))
         cur.execute("""INSERT INTO mes_machine_map_changes
                            (plc_config_id, field, old_value, new_value, changed_by)
                        VALUES (%s, %s, %s, %s, %s) RETURNING id""",

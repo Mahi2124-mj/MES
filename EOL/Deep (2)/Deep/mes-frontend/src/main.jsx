@@ -1,6 +1,30 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import App from "./App.jsx";
+import { installDeleteGuard } from "./utils/deleteGuard";
+import { installSlideGroups } from "./utils/slideGroups";
+import { installDmyDom } from "./utils/dmyDom";
+import { installUnsavedTracker, hasUnsavedWork, idleMs, safeReload } from "./utils/safeReload";
+import { installClipCodecFallback } from "./utils/clipCodec";
+import { installPlantHeader } from "./utils/plant";
+
+// 2026-12-21 — two plants: send the plant picked in the side menu (admin) / the TV's ?plant=N with every /api
+// request, before anything fetches.  See utils/plant.js.
+installPlantHeader();
+
+// 2026-12-07 — watch for unsaved work (typed text, signatures, drag-and-drop …) so no automatic reload wipes it,
+// and reload smoothly (no blink) when one is due.  See utils/safeReload.js.
+installUnsavedTracker();
+
+// 2026-12-07 — H.265 clips play everywhere: a device without H.265 gets an H.264 copy.  See utils/clipCodec.js.
+installClipCodecFallback();
+
+// 2026-11-20 — every delete asks for the delete password (Settings) when one is set.
+installDeleteGuard();
+// 2026-12-01 — a picked button's colour slides to the newly picked one (tabs, filters, chips).
+installSlideGroups();
+// 2026-12-01 — every date on screen as DD-MM-YYYY (server texts printed as they came).
+installDmyDom();
 
 // Capture the APK launch markers (?src=apk&av=<version>) synchronously, BEFORE
 // React Router mounts and strips the query string. Device tracking and the
@@ -27,7 +51,8 @@ window.addEventListener("vite:preloadError", (e) => {
     if (Date.now() - last > 10000) {          // at most once per 10s → no loop
       sessionStorage.setItem(KEY, String(Date.now()));
       try { e.preventDefault(); } catch (_) {}
-      window.location.reload();
+      // the page could not open anyway (blank), so no unsaved check — only the colour hand-off
+      if (!safeReload({ to: window.location.href })) window.location.reload();
     }
   } catch (_) { try { window.location.reload(); } catch (__) {} }
 });
@@ -41,39 +66,55 @@ window.addEventListener("vite:preloadError", (e) => {
 // reload — but only once nobody has touched the page for 60 s and no text box
 // is focused, so nobody loses a half-typed comment.  One reload per new build
 // (sessionStorage guard), so a stale proxy can never cause a reload loop.
+// 2026-12-07 — the reload above now waits for a moment that costs nothing (operator: "panel screen blink hoti hai
+// aur unsaved work remove ho jata hai"):
+//   * when the operator moves to another page, that page opens on the new version (the screen changes anyway);
+//   * on a screen nobody has touched for 5 min (walls, TVs, an idle panel) it reloads in the background — the
+//     last picture stays on screen until the new version has drawn the page (index.html), no blink;
+//   * never while the page has unsaved work (utils/safeReload.js) — it waits until that is saved or left.
+// The new version's files are fetched as soon as it is seen, so the reload itself is quick.
 if (import.meta.env.PROD) {
   try {
     const ENTRY_RE = /assets\/index-[\w-]+\.js/;
     const tag = document.querySelector('script[type="module"][src*="/assets/index-"]');
     const current = ((tag && tag.getAttribute("src")) || "").match(ENTRY_RE)?.[0] || null;
-    let lastInput = Date.now();
-    ["pointerdown", "keydown", "wheel", "touchstart"].forEach(ev =>
-      window.addEventListener(ev, () => { lastInput = Date.now(); },
-                              { passive: true, capture: true }));
-    const typing = () => {
-      const a = document.activeElement;
-      return !!a && (a.tagName === "INPUT" || a.tagName === "TEXTAREA"
-                     || a.tagName === "SELECT" || a.isContentEditable);
-    };
+    const UNATTENDED_MS = 5 * 60000;
+    const KEY = "mes_build_reload_to";
     let newer = null;
+    const apply = (to) => {
+      if (!newer || sessionStorage.getItem(KEY) === newer) return;   // one try per build: no reload loop
+      if (!to && hasUnsavedWork()) return;
+      sessionStorage.setItem(KEY, newer);
+      if (!safeReload({ to })) sessionStorage.removeItem(KEY);
+    };
+    const warm = (html) => {
+      const seen = new Set();
+      for (const m of html.matchAll(/(?:src|href)="(\/assets\/[^"]+\.(?:js|css))"/g)) {
+        if (seen.has(m[1])) continue;
+        seen.add(m[1]);
+        fetch(m[1]).catch(() => {});
+      }
+    };
     const check = async () => {
       try {
         if (!current) return;
         if (!newer) {
           const r = await fetch(`/?_v=${Date.now()}`, { cache: "no-store" });
           if (!r.ok) return;
-          const found = (await r.text()).match(ENTRY_RE)?.[0];
-          if (found && found !== current) newer = found;
+          const html = await r.text();
+          const found = html.match(ENTRY_RE)?.[0];
+          if (found && found !== current) { newer = found; warm(html); }
         }
-        if (newer && !typing() && Date.now() - lastInput > 60000) {
-          const KEY = "mes_build_reload_to";
-          if (sessionStorage.getItem(KEY) === newer) return;   // already tried this build
-          sessionStorage.setItem(KEY, newer);
-          window.location.reload();
-        }
+        if (newer && idleMs() > UNATTENDED_MS) apply(null);
       } catch (_) { /* offline / server busy — try again next minute */ }
     };
     setInterval(check, 60000);
+    let lastPath = window.location.pathname;
+    window.addEventListener("mes:navigate", () => {
+      if (window.location.pathname === lastPath) return;
+      lastPath = window.location.pathname;
+      if (newer) apply(window.location.href);
+    });
   } catch (_) {}
 }
 

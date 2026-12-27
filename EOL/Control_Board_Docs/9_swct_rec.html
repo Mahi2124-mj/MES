@@ -1,0 +1,443 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SWCT Checkpoints - 5 Processes</title>
+    <style>
+        * {
+            box-sizing: border-box;
+            font-family: "Arial", sans-serif;
+        }
+
+        body {
+            background: #f4f4f4;
+            margin: 0;
+            padding: 15px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+
+        .toolbar {
+            width: 100%;
+            max-width: 1300px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            background: #fff;
+            padding: 12px 20px;
+            border: 1px solid #ccc;
+            margin-bottom: 15px;
+            box-shadow: 0 2px 5px rgba(0, 0, 0, 0.1);
+        }
+
+        .toolbar button {
+            padding: 6px 16px;
+            font-weight: bold;
+            cursor: pointer;
+            border: 1px solid #333;
+            margin-left: 8px;
+        }
+
+        .process-selector {
+            font-size: 14px;
+            font-weight: bold;
+            padding: 5px;
+            cursor: pointer;
+            width: 420px;
+        }
+
+        .page-container {
+            width: 1300px;
+            background: #fff;
+            padding: 10px;
+            border: 2px solid #000;
+            box-shadow: 0 4px 10px rgba(0, 0, 0, 0.15);
+            font-size: 11px;
+        }
+
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            border: 2px solid #000;
+            table-layout: fixed;
+        }
+
+        th,
+        td {
+            border: 1px solid #000;
+            padding: 2px 4px;
+            vertical-align: middle;
+            text-align: center;
+        }
+
+        .desc-col {
+            text-align: left;
+            padding-left: 5px;
+            font-weight: normal;
+            line-height: 1.25;
+        }
+
+        tr {
+            height: 22px;
+        }
+
+        .header-row {
+            height: 34px;
+            font-weight: bold;
+        }
+
+        .inp-trans {
+            width: 100%;
+            height: 100%;
+            border: none;
+            outline: none;
+            background: transparent;
+            font-size: 11px;
+            font-family: inherit;
+            text-align: center;
+        }
+
+        .inp-left {
+            text-align: left;
+            padding-left: 5px;
+        }
+
+        .inp-trans:focus {
+            background-color: #fff9c4;
+        }
+
+        .bold {
+            font-weight: bold;
+        }
+
+        /* Tick / Cross cell */
+        .check-box {
+            font-weight: bold;
+            cursor: pointer;
+            user-select: none;
+            font-size: 14px;
+        }
+
+        .check-box:hover {
+            background-color: #eee;
+        }
+
+        @media print {
+            body {
+                padding: 0;
+                background: #fff;
+            }
+
+            .toolbar {
+                display: none;
+            }
+
+            .page-container {
+                border: none;
+                box-shadow: none;
+                padding: 0;
+                width: 100%;
+                max-width: 100%;
+                margin-top: -8px;
+            }
+
+            @page {
+                size: A4 landscape;
+                margin: 5mm;
+            }
+        }
+    </style>
+</head>
+
+<body>
+
+    <div class="toolbar">
+        <div>
+            <label class="bold" style="margin-right:10px;">Select Process: </label>
+            <select class="process-selector" id="processDropdown" onchange="loadProcess()">
+                <option value="p1">1. Round Rec (WASHER WELDING + ROUND RECLINER)</option>
+                <option value="p2">2. Hook Spring (HOOK SPRING + HING PIN INSERTING)</option>
+                <option value="p3">3. Release Arm (RELEASE ARM + SPRING INSERTING)</option>
+                <option value="p4">4. Final (FINAL INSPECTION M/C)</option>
+                <option value="p5">5. Oiling (OILING PROCESS)</option>
+            </select>
+        </div>
+        <div>
+            <button onclick="location.reload()">Clear Data</button>
+            <button onclick="window.print()" style="background:#0056b3; color:#fff;">Print / Save PDF</button>
+        </div>
+    </div>
+
+    <div class="page-container">
+        <table>
+            <colgroup>
+                <col style="width: 3%;"> <!-- Process No -->
+                <col style="width: 25%;"> <!-- Process Description -->
+                <col style="width: 4%;"> <!-- Manual Time -->
+                <col style="width: 4%;"> <!-- Auto Time -->
+                <col style="width: 4%;"> <!-- Walk Time -->
+                <script>
+                    for (let i = 1; i <= 31; i++) document.write(`<col style="width: 1.93%;">`);
+                </script>
+            </colgroup>
+
+            <thead>
+                <!-- Top Title Bar -->
+                <tr class="header-row">
+                    <td colspan="5" class="bold" style="font-size: 13px; text-align: left; padding-left: 8px;">
+                        <div style="display:flex; align-items:center;">
+                            <span style="white-space:nowrap;">LINE :- </span>
+                            <input type="text" id="lineInput" class="inp-trans inp-left bold" style="font-size:13px;">
+                        </div>
+                    </td>
+                    <td colspan="23" id="sheetTitleDisplay" class="bold"
+                        style="font-size: 16px; text-decoration: underline; text-underline-offset: 4px;">
+                        STANDARD WORK DAILY CHECK SHEET
+                    </td>
+                    <td colspan="8" class="bold" style="font-size: 13px;">
+                        <div style="display:flex; align-items:center;">
+                            <span style="white-space:nowrap;">MONTH :- </span>
+                            <input type="text" class="inp-trans inp-left bold" style="font-size:13px;">
+                        </div>
+                    </td>
+                </tr>
+
+                <!-- Process Name Bar -->
+                <tr class="header-row">
+                    <td colspan="36" class="bold"
+                        style="font-size: 13px; text-align: left; padding-left: 10px; background:#f4f4f4;">
+                        PROCESS :- <span id="processTitleDisplay">WASHER WELDING + ROUND RECLINER WELDING</span>
+                    </td>
+                </tr>
+
+                <!-- Headers -->
+                <tr class="header-row" style="background:#f9f9f9;">
+                    <td rowspan="2">Process No</td>
+                    <td rowspan="2">Process description<br>( As per SWCT )</td>
+                    <td colspan="3">Time in Sec</td>
+                    <td colspan="31">DATE</td>
+                </tr>
+                <tr class="bold" style="background:#f9f9f9; height:25px;">
+                    <td>MANUAL</td>
+                    <td>AUTO</td>
+                    <td>WALK</td>
+                    <script>
+                        for (let i = 1; i <= 31; i++) document.write(`<td>${i}</td>`);
+                    </script>
+                </tr>
+            </thead>
+
+            <tbody id="taskTableBody"></tbody>
+
+            <tfoot>
+                <!-- Total Time Row -->
+                <tr style="height: 25px; font-weight: bold; background:#f4f4f4;">
+                    <td colspan="2" style="text-align: right; padding-right: 15px;">TOTAL</td>
+                    <td><input type="text" id="totalManual" class="inp-trans bold"></td>
+                    <td><input type="text" id="totalAuto" class="inp-trans bold"></td>
+                    <td><input type="text" id="totalWalk" class="inp-trans bold"></td>
+                    <script>
+                        for (let i = 1; i <= 31; i++) document.write(`<td><input type="text" class="inp-trans"></td>`);
+                    </script>
+                </tr>
+
+                <!-- Footer Signatures with 31 individual day columns -->
+                <tr style="height: 35px;">
+                    <td colspan="5" class="bold" style="text-align:center;">
+                        OPERATOR NAME :-
+                    </td>
+                    <script>
+                        for (let i = 1; i <= 31; i++) document.write(`<td><input type="text" class="inp-trans"></td>`);
+                    </script>
+                </tr>
+                <tr style="height: 35px;">
+                    <td colspan="5" class="bold" style="text-align:center;">
+                        VERIFIED BY :-
+                    </td>
+                    <script>
+                        for (let i = 1; i <= 31; i++) document.write(`<td><input type="text" class="inp-trans"></td>`);
+                    </script>
+                </tr>
+                <tr style="height: 25px;">
+                    <td colspan="36" id="noteDisplay" class="bold"
+                        style="text-align:left; padding-left:10px; font-size:12px;">
+                        Note :- If found abnormal ( X ) then mention in OITS .
+                    </td>
+                </tr>
+            </tfoot>
+        </table>
+    </div>
+
+    <script>
+        const processData = {
+            p1: {
+                line: "",
+                sheetTitle: "STANDARD WORK DAILY CHECK SHEET",
+                title: "WASHER WELDING + ROUND RECLINER WELDING",
+                totals: { manual: "30.5", auto: "54.4", walk: "9.5" },
+                tasks: [
+                    { no: "1", desc: "Pick up the lwr arm by right hand and also pick up the washer by left hand and set in the fixture", m: "4.6", a: "7.5", w: "" },
+                    { no: "2", desc: "Pick up the lwr. Arm s/a by left hand and touch hand touch button by right hand and take right turn and pick round rec. by right hand", m: "2.8", a: "", w: "" },
+                    { no: "3", desc: "Walking two step to fix.", m: "", a: "", w: "1" },
+                    { no: "4", desc: "Put the round rec. by right hand and lower arm by working hand", m: "2", a: "", w: "" },
+                    { no: "5", desc: "Pick the old s/a by left hand and hold it in hand and push hand touch button by right hand.", m: "3.8", a: "19.7", w: "" },
+                    { no: "6", desc: "Visual check the part (welding and gap )", m: "3", a: "", w: "" },
+                    { no: "7", desc: "Walk and put part in next process chute", m: "", a: "", w: "1" },
+                    { no: "8", desc: "Walking back to original place for processing the part", m: "", a: "", w: "2" },
+                    { no: "9", desc: "Pick up the lwr arm by right hand and also pick up the washer by left hand and set in the fixture", m: "4.2", a: "7.5", w: "" },
+                    { no: "10", desc: "Pick up the lwr. Arm s/a by left hand and touch hand touch button by right hand and take right turn and pick round rec. by right hand", m: "1.3", a: "", w: "" },
+                    { no: "11", desc: "Walking three step to fix.", m: "", a: "", w: "1.5" },
+                    { no: "12", desc: "Put the round rec. by right hand and lower arm by working hand", m: "2", a: "", w: "" },
+                    { no: "13", desc: "Pick the old s/a by left hand and hold it in hand and push hand touch button by right hand.", m: "3.8", a: "19.7", w: "" },
+                    { no: "14", desc: "Visual check the part (welding and gap )", m: "3", a: "", w: "" },
+                    { no: "15", desc: "Walk and put the part in next process chute", m: "", a: "", w: "1" },
+                    { no: "16", desc: "Walking back to original place for processing the part", m: "", a: "", w: "3" },
+                    { no: "17", desc: "Check- Nozzle cleaning by operator when alarm comes", m: "", a: "", w: "" },
+                    { no: "18", desc: "Check- Operator is wearing 'Maru-A' badge as per req. during audit", m: "", a: "", w: "" }
+                ]
+            },
+            p2: {
+                line: "",
+                sheetTitle: "STANDARD WORK DAILY CHECK SHEET",
+                title: "HOOK SPRING WELDING+ HING PIN INSERTING M/C",
+                totals: { manual: "16.3", auto: "24.5", walk: "3" },
+                tasks: [
+                    { no: "1", desc: "Pick up the new part round rec.s/a with right hand and change in left hand and also pick the hook spring by right hand", m: "2", a: "", w: "" },
+                    { no: "2", desc: "Set the part in fixture and also set the hook spring on round rec. s/a by right hand", m: "3", a: "", w: "" },
+                    { no: "3", desc: "Pick the old part from fixture by left hand and take left turn, Press m/c button and m/c starts process", m: "1.3", a: "14", w: "" },
+                    { no: "4", desc: "Move one step forward to next m/c with part for next process", m: "", a: "", w: "1" },
+                    { no: "5", desc: "Check hook spring welding visually", m: "1", a: "", w: "" },
+                    { no: "6", desc: "Set the s/a in gressing fixture by right hand", m: "2", a: "", w: "" },
+                    { no: "7", desc: "Pick up push nut by right hand and set in m/c fixture", m: "3", a: "", w: "" },
+                    { no: "8", desc: "Pick up old s/a by left hand and check visually and put it into next station", m: "1.5", a: "", w: "" },
+                    { no: "9", desc: "Pick up the hing pin from schute by right hand and pick up the part from greasing fix. by left hand and insert hing pin in the part and set part in the m/c fixture", m: "1.5", a: "", w: "" },
+                    { no: "10", desc: "Press the m/c touch button by left hand and m/c starts process", m: "1", a: "10.5", w: "" },
+                    { no: "11", desc: "Move back to original position", m: "", a: "", w: "2" },
+                    { no: "12", desc: "Check- Nozzle cleaning by operator when alarm comes", m: "", a: "", w: "" }
+                ]
+            },
+            p3: {
+                line: "",
+                sheetTitle: "STANDARD WORK VERIFICATION CHECK SHEET",
+                title: "RELEASE ARM WELDING + SPRING INSERTING M/C",
+                totals: { manual: "18", auto: "22.2", walk: "3.1" },
+                tasks: [
+                    { no: "1", desc: "Pick up the round rec. s/a by right hand and change in left hand & also pick the release arm by right hand, insert the release arm in hing pin and set the part in m/c fixture according to working hand", m: "5.1", a: "", w: "" },
+                    { no: "2", desc: "Pick up the old s/a by left hand and touch hand touch button by right hand", m: "1.1", a: "11.2", w: "" },
+                    { no: "3", desc: "Check release arm welding visually", m: "1", a: "", w: "" },
+                    { no: "4", desc: "Move to next process with part", m: "", a: "", w: "1" },
+                    { no: "5", desc: "Set and remove the part from greasing fix. And after greasing set the part in m/c fix.by right hand", m: "4", a: "11", w: "" },
+                    { no: "6", desc: "Pick up the spring by left hand and set in m/c fixture by left/right hand according to model", m: "1.7", a: "", w: "" },
+                    { no: "7", desc: "Pick up the old s/a by right hand and take in left hand and touch the button by right hand", m: "2", a: "", w: "" },
+                    { no: "8", desc: "Take left turn and pick up the marker", m: "", a: "", w: "1" },
+                    { no: "9", desc: "Do marking on visual check points and put the marker in holder", m: "2.5", a: "", w: "" },
+                    { no: "10", desc: "Put part on WIP stand (max. -3)", m: "0.6", a: "", w: "" },
+                    { no: "11", desc: "Move back to original position", m: "", a: "", w: "1.1" },
+                    { no: "12", desc: "Check- Nozzle cleaning when alarm comes", m: "", a: "", w: "" }
+                ]
+            },
+            p4: {
+                line: "",
+                sheetTitle: "STANDARD WORK DAILY CHECK SHEET",
+                title: "FINAL INSPECTION M/C",
+                totals: { manual: "18.9", auto: "0", walk: "2" },
+                tasks: [
+                    { no: "1", desc: "Pick up the part by hand right", m: "1", a: "", w: "" },
+                    { no: "2", desc: "Set in m/c according to model", m: "1.5", a: "", w: "" },
+                    { no: "3", desc: "Press the hand touch button", m: "1.1", a: "", w: "" },
+                    { no: "4", desc: "Check the part movement manually in m/c", m: "2.8", a: "", w: "" },
+                    { no: "5", desc: "Press touch button(according to model) again for releasing the part", m: "1.4", a: "", w: "" },
+                    { no: "6", desc: "Remove the part from m/c (according to model)", m: "1.1", a: "", w: "" },
+                    { no: "7", desc: "Take left turn and move one step", m: "", a: "", w: "1" },
+                    { no: "8", desc: "Pick up the marker by right hand and do marking and check the part visually", m: "4.2", a: "", w: "" },
+                    { no: "9", desc: "Put the marker in marker holder by right hand.", m: "0.7", a: "", w: "" },
+                    { no: "10", desc: "Hold the part in left hand and remove the sticker from right hand and paste on part (without washer welding side)", m: "3.8", a: "", w: "" },
+                    { no: "11", desc: "Put the part in FG bin by left hand", m: "1.3", a: "", w: "" },
+                    { no: "12", desc: "Move to original position", m: "", a: "", w: "1" },
+                    { no: "13", desc: "After completing FG bin, check the qty. as per standard qty. If found OK then slide the bin for oiling process", m: "", a: "", w: "" },
+                    { no: "14", desc: "Check- Operator is wearing '(I) badge' as per req. during audit", m: "", a: "", w: "" }
+                ]
+            },
+            p5: {
+                line: "",
+                sheetTitle: "STANDARD WORK VERIFICATION CHECK SHEET",
+                title: "OILING PROCESS",
+                totals: { manual: "13.5", auto: "0", walk: "0" },
+                tasks: [
+                    { no: "1", desc: "Pick the part by left hand and shake tht part near by ear and pick up oil brush by right hand", m: "4", a: "", w: "" },
+                    { no: "2", desc: "Dip half brush in oil (ensure no excess oil in brush)", m: "0.5", a: "", w: "" },
+                    { no: "3", desc: "Start oiling on part from front side on round rec.,hook spring,release arm welding area and then front side washer welding area", m: "2", a: "", w: "" },
+                    { no: "4", desc: "Now turn the part and do oiling on back side of washer welding area and round recliner welding impression area.", m: "2", a: "", w: "" },
+                    { no: "5", desc: "Now hold the part in hand and Check bar code sticker condition (no miss,cut,damage,tear)", m: "1", a: "", w: "" },
+                    { no: "6", desc: "Check final station marking available on part .", m: "1", a: "", w: "" },
+                    { no: "7", desc: "Put the part on next empty bin.", m: "1", a: "", w: "" },
+                    { no: "8", desc: "After bin complete check qty of part as per std.(16 parts) before flipping the cover .", m: "2", a: "", w: "" },
+                    { no: "9", desc: "Do poison test of sticker (miss,damage, cut) 1 part only and ensure no mixing in FG", m: "", a: "", w: "" }
+                ]
+            }
+        };
+
+        function toggleCheck(el) {
+            if (el.innerHTML === '') {
+                el.innerHTML = '✓';
+                el.style.color = '#000';
+            } else if (el.innerHTML === '✓') {
+                el.innerHTML = '✗';
+                el.style.color = '#d32f2f';
+            } else {
+                el.innerHTML = '';
+                el.style.color = '#000';
+            }
+        }
+
+        function loadProcess() {
+            const selector = document.getElementById('processDropdown').value;
+            const data = processData[selector];
+
+            document.getElementById('lineInput').value = data.line;
+            document.getElementById('sheetTitleDisplay').innerText = data.sheetTitle;
+            document.getElementById('processTitleDisplay').innerText = data.title;
+            document.getElementById('totalManual').value = data.totals.manual;
+            document.getElementById('totalAuto').value = data.totals.auto;
+            document.getElementById('totalWalk').value = data.totals.walk;
+
+            const tbody = document.getElementById('taskTableBody');
+            tbody.innerHTML = '';
+
+            const rowCount = Math.max(18, data.tasks.length);
+
+            for (let i = 0; i < rowCount; i++) {
+                let tr = document.createElement('tr');
+                if (i < data.tasks.length) {
+                    let task = data.tasks[i];
+                    let html = `
+          <td class="bold">${task.no}</td>
+          <td class="desc-col">${task.desc}</td>
+          <td><input type="text" class="inp-trans" value="${task.m}"></td>
+          <td><input type="text" class="inp-trans" value="${task.a}"></td>
+          <td><input type="text" class="inp-trans" value="${task.w}"></td>
+        `;
+                    for (let d = 1; d <= 31; d++) {
+                        html += `<td class="check-box" onclick="toggleCheck(this)"></td>`;
+                    }
+                    tr.innerHTML = html;
+                } else {
+                    let html = `<td></td><td></td><td></td><td></td><td></td>`;
+                    for (let d = 1; d <= 31; d++) {
+                        html += `<td class="check-box" onclick="toggleCheck(this)"></td>`;
+                    }
+                    tr.innerHTML = html;
+                }
+                tbody.appendChild(tr);
+            }
+        }
+
+        window.onload = loadProcess;
+    </script>
+
+</body>
+
+</html>

@@ -57,7 +57,7 @@ PAGES = {
     "comments-history":  ("/comments-history",   "Comments History",     ["comment", "comments", "remarks"]),
     "andon-history":     ("/andon-history",      "Andon History",        ["andon"]),
     "prod-breakdown-slip": ("/prod-breakdown-slip", "Breakdown Slip",    ["breakdown slip", "slip"]),
-    "my-escalations":    ("/my-escalations",     "Inbox",                ["inbox", "alerts", "notification", "notifications", "my escalations", "escalations"]),
+    "my-escalations":    ("/my-escalations",     "Inbox",                ["inbox", "alerts", "notification", "notifications", "my escalations", "escalations", "escalation"]),
     "weld-monitor":      ("/weld-monitor",       "Weld Monitor",         ["weld", "welding", "gas flow"]),
     "bin-filling":       ("/bin-filling",        "Bin Filling",          ["bin filling", "bin"]),
     "shift-allocation":  ("/shift-allocation",   "Shift Allocation",     ["allocation", "manpower"]),
@@ -113,7 +113,8 @@ def _scoped_lines(cur, user):
     ids = [r["id"] for r in rows]
     if not ids:
         return []
-    cur.execute("""SELECT l.id, l.line_name, l.db_table_name, COALESCE(z.zone_name,'') AS zone_name
+    cur.execute("""SELECT l.id, l.line_name, l.db_table_name, COALESCE(z.zone_name,'') AS zone_name,
+                          COALESCE(l.line_code,'') AS line_code
                      FROM mes_lines l LEFT JOIN mes_zones z ON z.id = l.zone_id
                     WHERE l.id = ANY(%s) AND COALESCE(l.db_table_name,'') <> ''
                       AND to_regclass(l.db_table_name) IS NOT NULL
@@ -238,6 +239,17 @@ def _past_display(lines):
     return out
 
 
+def _fault_counts(conn, a):
+    """routers.faults rule: on >= 5 s + linked faults (22-Dec-2026); the plain 5 s rule if it cannot load."""
+    plain = f"COALESCE({a}.duration_s, EXTRACT(EPOCH FROM (now() - {a}.started_at))) >= 5"
+    try:
+        from routers.faults import linked_ids, fault_counts_sql
+        hide, promote = linked_ids(dict_cursor(conn), None, None, 5)
+        return fault_counts_sql(a, hide, promote, 5)
+    except Exception:
+        return plain
+
+
 def _views_sql(conn, lines, live=None, since=None):
     """WITH prefix defining the curated views over this user's lines.
     The running shift's row takes the live values (live = _live_rows());
@@ -326,7 +338,8 @@ def _views_sql(conn, lines, live=None, since=None):
             "LEFT JOIN mes_zones z ON z.id = l.zone_id "
             # 2026-12-07: same rule as the Fault History page (routers/faults.py) — a fault counts only
             # when it stayed on >= 5 s, and not in the gap between shifts
-            "WHERE COALESCE(f.duration_s, EXTRACT(EPOCH FROM (now() - f.started_at))) >= 5 "
+            # 2026-12-22: + linked faults (a follow-up message counts as its main fault) — faults.fault_counts_sql
+            f"WHERE {_fault_counts(conn, 'f')} "
             "AND left(upper(COALESCE(f.shift_name, '')), 3) <> 'GAP' "
             f"AND f.line_id = ANY({id_arr})"),
         "py_bypass": (
@@ -698,15 +711,18 @@ _TOK_ALIAS = {"rec": "recliner", "recl": "recliner", "reclnr": "recliner", "recl
 _HI_NUM = {}
 for _n, _ws in enumerate((
         "ek", "do", "teen tin", "char chaar", "paanch panch", "chhe chhah che chah chhai chhe", "saat", "aath ath",
-        "nau", "das dus", "gyarah gyara gyaarah gyaara", "barah bara baarah baara", "terah tera", "chaudah chaudha choudah chodah",
-        "pandrah pandra pundrah pandhra", "solah sola", "satrah satra sattrah", "atharah athara attharah athaara",
-        "unnis unees unis", "bees bis", "ikkis ikees ikis", "baais bais baees", "teis teyis teish", "chaubis chobis chaubees",
-        "pachchis pachis pacchis pachees", "chhabbis chabbis chhabees chabbees", "sattais sataees sattaees sattais",
+        "nau", "das dus", "gyarah gyara gyaarah gyaara", "barah bara baarah baara", "terah tera terha", "chaudah chaudha choudah chodah",
+        "pandrah pandra pundrah pandhra pandara", "solah sola", "satrah satra sattrah", "atharah athara attharah athaara athaarah atharaa",
+        "unnis unees unis unnees unnish", "bees bis", "ikkis ikees ikis ikkees", "baais bais baees baaees", "teis teyis teish", "chaubis chobis chaubees",
+        "pachchis pachis pacchis pachees", "chhabbis chabbis chhabees chabbees", "sattais sataees sattaees",
         "atthais athais atthaees athaees", "untees untis", "tees tis", "ikattis iktees ikattees ikatis"), 1):
     for _w in _ws.split():
         _HI_NUM.setdefault(_w, _n)
 _HI_NUM_RX = re.compile(r"\b(" + "|".join(sorted(_HI_NUM, key=len, reverse=True)) + r")\s+(?=(tarikh|tareekh|tarik|tareek|tarekh|"
                         r"taarikh|tarakh|oct\w*|nov\w*|sep\w*)\b)", re.I)      # not "date": "bata do date wise"
+# 2026-12-25: "bees december", "baais dec" -- any month; not "do"/"ek" ("bata do december ka")
+_HI_NUM_MON_RX = re.compile(r"\b(" + "|".join(sorted((w for w in _HI_NUM if w not in ("do", "ek")), key=len, reverse=True))
+                            + r")\s+(?=(jan\w*|feb\w*|mar\w*|apr\w*|may|jun\w*|jul\w*|aug\w*|dec\w*)\b)", re.I)
 _SPELL = [(re.compile(r"\b(shft|shif|sft|shfit|shitf)\b", re.I), "shift"),
           (re.compile(r"\b(mnth|mth|mnt|monh)\b", re.I), "month"),
           (re.compile(r"\b(prdn|prodn|prdctn|prdction|prodction|prduction)\b", re.I), "production"),
@@ -717,6 +733,30 @@ _SPELL = [(re.compile(r"\b(shft|shif|sft|shfit|shitf)\b", re.I), "shift"),
           (re.compile(r"\b(efficency|efficiancy|efficeincy|efficncy|eficiency|efficienc)\b", re.I), "efficiency"),
           (re.compile(r"\b(runing|runnin|rnning|ruuning|runnning)\b", re.I), "running"),
           (re.compile(r"\blos\b", re.I), "loss"),
+          # 2026-12-25: more floor typos, and voice-spelled short forms ("o e e", "n g", "b d")
+          (re.compile(r"\b(falt|faalt|fallt|fauld|fult|faults?s)\b", re.I), "fault"),
+          (re.compile(r"\b(falts|faalts)\b", re.I), "faults"),
+          (re.compile(r"\b(brekdown|brekdaun|breakdwn|brkdwn|breakdon|brakdown|brekdwn|breakdaun|brekdawn)\b", re.I), "breakdown"),
+          (re.compile(r"\b(rejaction|rijekt|rijection|rejekt|rejecshan|rijeksan|rijekshan|rejekshan|riject)\b", re.I), "rejection"),
+          (re.compile(r"\b(modle|modal|mdl|modl)\b", re.I), "model"),
+          (re.compile(r"\b(chlu|chaloo|chaalu)\b", re.I), "chalu"),
+          (re.compile(r"\b(histarical|historicl|histrical|historicle|historycal)\b", re.I), "historical"),
+          (re.compile(r"\b(mashine|machin|mchine|mashin|mchn)\b", re.I), "machine"),
+          (re.compile(r"\b(asembly|assembely|assmbly|asembely|assembli)\b", re.I), "assembly"),
+          (re.compile(r"\b(opn|opne)\b", re.I), "open"),
+          (re.compile(r"\b(otput|outpt|ouput|outptu|aoutput)\b", re.I), "output"),
+          (re.compile(r"\b(covrage|coverge|coverag|covarage|coveraj)\b", re.I), "coverage"),
+          (re.compile(r"\bdash\s+board\b", re.I), "dashboard"),
+          (re.compile(r"\b(slidar|slidr|silder|slieder)\b", re.I), "slider"),
+          (re.compile(r"\b(camere|kamere|camre|kamra|kamera|cemere|camaras)\b", re.I), "camera"),
+          (re.compile(r"\b(dowmtime|dowtime|downtme|dwntime|downtym)\b", re.I), "downtime"),
+          (re.compile(r"\b(pendng|pendig|pnding|pending)\b", re.I), "pending"),
+          (re.compile(r"\b(breakdwn|brkdown|brekdwon)\b", re.I), "breakdown"),
+          (re.compile(r"\boverall\s+equipment\s+effective\w*\b", re.I), "oee"),
+          (re.compile(r"\boe\b", re.I), "oee"),
+          (re.compile(r"\bo\s+e\s+e\b", re.I), "oee"),
+          (re.compile(r"\bn\s+g\b", re.I), "ng"),
+          (re.compile(r"\bb\s+d\b", re.I), "bd"),
           (re.compile(r"\bchl\b", re.I), "chal"),
           (re.compile(r"\brhi\b", re.I), "rahi"),
           (re.compile(r"\brha\b", re.I), "raha"),
@@ -724,10 +764,32 @@ _SPELL = [(re.compile(r"\b(shft|shif|sft|shfit|shitf)\b", re.I), "shift"),
           (re.compile(r"(\w)['’]s\b"), r"\1")]                  # "loop pipe-line 2's" -> "loop pipe-line 2"
 
 
+_NUMW = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9,
+         "ek": 1, "do": 2, "teen": 3, "tin": 3, "char": 4, "chaar": 4, "paanch": 5, "panch": 5, "chhe": 6, "che": 6,
+         "saat": 7, "aath": 8, "nau": 9}
+_RX_L_NUMW = re.compile(r"\b(l|lp)\s+(" + "|".join(_NUMW) + r")\b", re.I)
+_RX_SPELLED = re.compile(r"(?<![\w-])(?:[a-z0-9]\s+){2,}[a-z0-9](?![\w-])", re.I)
+
+
+def _join_spelled_text(t):
+    """2026-12-25 voice typing: "y m c l five" -> "ymc l5", "b y p a s s" -> bypass, "y 1 7 l 7" -> y17l7.
+    Three or more single letters/digits in a row are one word, unless they are only shifts ("a b")."""
+    t = _RX_L_NUMW.sub(lambda m: f"{m.group(1)}{_NUMW[m.group(2).lower()]}", t)
+    def j(m):
+        ch = m.group(0).split()
+        letters = [c for c in ch if c.isalpha()]
+        if len(letters) < 2 or set(c.lower() for c in letters) <= {"a", "b"}:
+            return m.group(0)
+        return "".join(ch)
+    return _RX_SPELLED.sub(j, t)
+
+
 def _spell_fold(msg):
     """Voice typing and short forms -> plain words: "baais tarikh" -> "22 tarikh",
     "shft" -> shift, "mnth" -> month, "prdn" -> production."""
+    msg = _join_spelled_text(msg)
     t = _HI_NUM_RX.sub(lambda m: f"{_HI_NUM[m.group(1).lower()]} ", msg)
+    t = _HI_NUM_MON_RX.sub(lambda m: f"{_HI_NUM[m.group(1).lower()]} ", t)
     for rx, w in _SPELL:
         t = rx.sub(w, t)
     return t
@@ -807,18 +869,76 @@ def _line_patterns(name):
     m = re.fullmatch(r"SA_([46])W_(\w+)", up)
     if m:
         w, ln = m.group(1), m.group(2).lower()
-        pats += [[ln, "sa", f"{w}way"], [ln, f"{w}way"], [ln, "sa", f"{w}w"], [ln, f"{w}w"]]
+        pats += [[ln, "sa", f"{w}way"], [ln, f"{w}way"], [ln, "sa", f"{w}w"], [ln, f"{w}w"],
+                 [f"{w}way", ln], [f"{w}way", "sa", ln], ["sa", f"{w}way", ln], [f"{w}way", ln, "sa"]]   # 2026-12-25 "4 way ysd"
     m = re.fullmatch(r"(\w+?)_RC", up)
     if m and up != "TWO_UA_RC":
         ln = m.group(1).lower()
         pats += [[ln, "recliner"], [ln, "rec"]]
+    m = re.fullmatch(r"(Y\w\w)_SS", up)
+    if m:                                 # 2026-12-25 "yfg slider", "yhb seatslider"
+        ln = m.group(1).lower()
+        pats += [[ln, "slider"], [ln, "seatslider"], [ln, "seat", "slider"]]
     if up == "TWO_UA_REC":
         pats += [["2ua", "recliner"], ["2ua", "rec"], ["2ua"]]
     if up == "TWO_UA_GEAR_LIFT":
-        pats += [["gear", "lifter"], ["gear", "lift"]]
-    if up == "SA_PWM":
+        pats += [["gear", "lifter"], ["gear", "lift"], ["gearlifter"], ["gearlift"]]
+    if up.startswith("SA_PWM"):          # 2026-12-25: the line is SA_PWM_11 now
         pats += [["nut", "welding"], ["pwm"]]
     return [p for p in pats if p]
+
+
+def _code_rx(code):
+    """Regex for a line code as the floor types it: "YHB-L3-REC" = yhb l3 rec / yhb-l3 recliner,
+    "LP-02" = lp2 / lp 02, "L-5" = l5 / l 5 (NOT "line 5" -- that one still asks which line)."""
+    parts = re.findall(r"[a-z]+|\d+", (code or "").lower())
+    if not parts:
+        return None
+    rx = []
+    for i, t in enumerate(parts):
+        if t.isdigit():
+            rx.append("0*" + r"\s?".join(str(int(t))))
+        elif i == len(parts) - 1 and t in ("rec", "recliner"):
+            rx.append("rec\\w*")
+        else:
+            rx.append(r"\s?".join(re.escape(c) for c in t))     # "y j c l 2" (voice typing)
+    return re.compile(r"(?<![a-z0-9])" + r"[\s_-]*".join(rx) + r"(?![a-z0-9])", re.I)
+
+
+_ZONE_LN_WORDS = [("LOOP_PIPE", r"loop[\s_-]*pipe|lp"),
+                  ("RECLINER", r"recliner|rec|rc"),
+                  ("SEAT_SLIDER", r"seat[\s_-]*slider|slider|ss"),
+                  ("SUB_ASSEMBLY", r"sub[\s_-]*assembly|subassembly|sa")]
+_RX_ZONE_LN = re.compile(r"\b(" + "|".join(rx for _, rx in _ZONE_LN_WORDS) + r")[\s_-]+(?:l|line)[\s_-]*0*(\d{1,2})\b", re.I)
+
+
+def _zone_num_hits(word, n, lines):
+    """Lines of the zone named by `word` whose code carries line number n (LP-01, YHB-L3-REC, L-5, YRA-SS-L1)."""
+    zone = next(z for z, rx in _ZONE_LN_WORDS if re.fullmatch(rx, word, re.I))
+    return [l for l in lines if (l.get("zone_name") or "").upper() == zone and
+            re.search(r"(?<![a-z])lp?[\s_-]*0*" + str(n) + r"(?:[\s_-]*rec)?$", (l.get("line_code") or "").lower())]
+
+
+def _codes_to_names(msg, lines):
+    """2026-12-25 -- the floor and the dashboards use line CODES (L-5, LP-02, PWM-39, YHB-L3-REC, YCA-L5);
+    the views use line NAMES.  Each code in the message becomes its line name, longest code first, so
+    "YHB-L3-REC" is not read as YHB-L3 and "YCA-L5" not as L-5."""
+    # "loop pipe l1" / "recliner l3" / "sa l5": a zone word, then lN = that zone's line number N (LP-01, YHB-L3-REC,
+    # L-5), never the Sub-Assembly code L-N.  Two lines with that number in the zone (seat slider l2 = YJC-L2 and
+    # YSD-L2) -> "line N", so the bare code is not read and the bot asks as before.
+    def _zone_num(m):
+        hits = _zone_num_hits(m.group(1), int(m.group(2)), lines)
+        return f"{m.group(1)} {hits[0]['line_name']}" if len(hits) == 1 else f"{m.group(1)} line {int(m.group(2))}"
+    msg = _RX_ZONE_LN.sub(_zone_num, msg)
+    pairs = sorted(((l.get("line_code") or "", l["line_name"]) for l in lines if l.get("line_code")),
+                   key=lambda x: -len(re.sub(r"[^a-z0-9]", "", x[0].lower())))
+    for code, name in pairs:
+        if re.sub(r"[^a-z0-9]", "", code.lower()) == re.sub(r"[^a-z0-9]", "", name.lower()):
+            continue
+        rx = _code_rx(code)
+        if rx:
+            msg = rx.sub(name, msg)
+    return msg
 
 
 def _find_lines(msg, line_names):
@@ -865,7 +985,8 @@ _ZONE_PATS = [
     (("sub", "assembly"), "sub-assembly"), (("subassembly",), "sub-assembly"), (("sub", "assy"), "sub-assembly"),
     (("subassy",), "sub-assembly"), (("sa", "zone"), "sub-assembly"), (("sa", "area"), "sub-assembly"),
     (("sa", "section"), "sub-assembly"),
-    (("loop", "pipe"), "loop pipe"),
+    (("loop", "pipe"), "loop pipe"), (("lp", "zone"), "loop pipe"), (("lp", "area"), "loop pipe"), (("lp", "section"), "loop pipe"),
+    (("rc", "zone"), "recliner"), (("rec", "zone"), "recliner"),
     (("recliner",), "recliner"),
 ]
 
@@ -921,7 +1042,9 @@ def _explicit_date(msg, d0):
         except ValueError:
             return None
     m = re.search(r"\b(\d{1,2})\s*(?:st|nd|rd|th)?\s*(?:tarikh|tareekh|tarik|tareek|tarekh|taarikh|tarakh|date)\b", t) \
-        or re.search(r"\b(?:on|dated)\s+(?:the\s+)?(\d{1,2})(?:st|nd|rd|th)\b(?!\s*(?:shift|line))", t)
+        or re.search(r"\b(?:on|dated)\s+(?:the\s+)?(\d{1,2})(?:st|nd|rd|th)\b(?!\s*(?:shift|line))", t) \
+        or re.search(r"(?<![\w/-])(\d{1,2})(?:st|nd|rd|th)\s+(?:ko|ka|ki|ke|wala|vala)\b", t) \
+        or re.search(r"(?<![\w/.:-])(\d{1,2})\s+(?:ko|tareekh\s+ko)\b", t)
     if m:
         dd = int(m.group(1))
         y, mo = d0.year, d0.month
@@ -1002,9 +1125,9 @@ _RX_SHIFT_A = re.compile(r"\bshift\s*-?\s*a\b|\ba\s*-?\s*shift\b|\b(pehli|pehla|
                          r"\s*(ki|wali|vali|ka|wala)?\s*shift\b")
 _RX_SHIFT_B = re.compile(r"\bshift\s*-?\s*b\b|\bb\s*-?\s*shift\b|\b(dusri|doosri|dusra|doosra|second|2nd|raat|night|evening|shaam)"
                          r"\s*(ki|wali|vali|ka|wala)?\s*shift\b")
-_RX_SHIFT_BOTH = re.compile(r"\ba\s*(?:-|/|&|vs\.?|v/s|aur|and|ya|or)\s*b\b|\b(which|kis|kaunsi|konsi|kounsi|kaun\s*si|kaun\s*sa)\s+shift\b"
+_RX_SHIFT_BOTH = re.compile(r"\ba\s*(?:-|/|&|vs\.?|v/s|v|versus|aur|and|ya|or)\s*b\b|\b(which|kis|kaunsi|konsi|kounsi|kaun\s*si|kaun\s*sa)\s+shift\b"
                             r"|\bdono\s+shift|\bboth\s+(the\s+)?shifts?\b|\btwo\s+shifts\b|\bshift\s*-?\s*wise\b"
-                            r"|\ba\s+b\s+shift|\bshift\s+a\s+b\b|\bcompare\s+a\s+(?:and\s+|aur\s+|with\s+)?b\b"
+                            r"|\ba\s+b\s+shift|\bshift\s+a\s+b\b|\bcompare\s+a\s+(?:and\s+|aur\s+|with\s+)?b\b|\ba\s+b\s+compar\w*"
                             r"|\bshifts?\s+compar\w*|\bcompar\w*\s+(?:of\s+|the\s+)?(?:both\s+|two\s+)?shifts?\b")
 
 
@@ -1029,11 +1152,18 @@ _RX_CAMERA = re.compile(r"\b(camera\w*|cam|cams|cctv)\b")
 _RX_OPEN_BP = re.compile(r"\b(khul\w*|open|pending|waiting|await\w*|active|unresolved|unapproved|baaki|baki|outstanding|chalu|chaalu|unclosed|un-closed|"
                          r"lagi\s+hu\w*|lage\s+hu\w*|running|ruke|ruka|ruki|atke|atka|atki|"
                          r"approval\s+(ke\s+liye|pending|baaki|baki|me|mein|par|pe)|for\s+approval|not\s+(yet\s+)?approved)\b"
-                         r"|\b(clear|close|closed|band|resolve)\w*\s+(nahi|nhi|na)\b|\bnot\s+(closed|cleared|resolved)\b")
-_RX_STOP = re.compile(r"\b(ruk\w*|band|bandh|stop\w*|idle|off|down|khadi|khada)\b|\bchal\s*(nahi|nhi)\b|\bnot\s+running\b")
+                         r"|\bapprove\s+(nahi|nhi|na)\b|\b(abhi|still)\s+(open|pending)\b"
+                         r"|\b(clear|close|closed|band|resolve)\w*\s+(nahi|nhi|na)\b|\bnot\s+(yet\s+)?(closed|cleared|resolved)\b")
+_RX_STOP = re.compile(r"\b(ruk\w*|band|bandh|stop\w*|idle|off|down|khadi|khada)\b|\bchal\s*(nahi|nhi)\b|\bnot\s+running\b"
+                      r"|\b(chalu|chaalu|on|running)\s+(nahi|nhi|na)\b|\bhalt\w*|\bnon[\s-]*running\b|\bnot\s+(active|producing)\b|\bkaam\s+(nahi|nhi|na)\s+ho\w*"
+                      r"|\b(nahi|nhi|na)\s+chal\w*|\b(aren\W?t|are\s+not|isn\W?t|is\s+not)\s+(running|working)\b|\bnot\s+working\b"
+                      r"|\b(lines?|machines?)\s+(are\s+|is\s+)?standing\b|\bstanding\s+(lines?|right\s+now|now|abhi)\b")
 _RX_RUN = re.compile(r"\b(chal\s*rah\w*|chal\s*ri\w*|chal\s*rh\w*|running|chalu|live\s*status|status)\b|\bon\s+hai\b"
+                     r"|\bproduction\s+ho\s+(rah|ri|rh)\w*|\bparts?\s+ban\s+(rah|ri|rh)\w*|\bkaam\s+kar\s+(rah|ri|rh)\w*|\bup\s+and\s+running\b"
+                     r"|\brun\s+(ho|kar)\s+(rah|ri|rh)\w*|\bis\s+(\w+\s+){0,4}producing\b|\bproducing\s+(at\s+this\s+moment|right\s+now|now|currently)\b"
                      r"|\b(currently|right\s+now|abhi)\s+(in\s+production|producing|working)\b|\bproduction\s+(happening|going\s+on)\b|\blive\s+(right\s+now|now|abhi|currently)\b|\b(is|are)\s+\S+(\s+\S+){0,3}\s+in\s+production\s*\??\s*$")
-_RX_MODEL = re.compile(r"\bmodel\w*\b")
+_RX_AS_OF_NOW = re.compile(r"\b(as\s+of\s+now|right\s+now|currently|at\s+the\s+moment|abhi|is\s+waqt|filhal)\b")
+_RX_MODEL = re.compile(r"\b(model\w*|variant\w*)\b")
 _RX_COUNTW = re.compile(r"\b(kitna|kitne|kitni|kitney|kitnaa|ketna|how\s+many|how\s+much|total|count|qty|quantity|kul)\b")
 _RX_LONG = re.compile(r"\b(der|time|minutes?|mins?|ghante|hours?|duration|how\s+long)\b")
 _RX_LISTW = re.compile(r"\b(kaunsi|konsi|kounsi|kaun\s*si|which|list|naam|names?)\b")
@@ -1051,13 +1181,23 @@ def _measures(t):
     add("speed", r"\bspeed\s*loss\b")
     add("loss", r"\b(dt|downtime|down\s*time|loss|losses|lost|lose|stoppage)\b|kitni\s+der|kitna\s+(time|der)\s+(band|ruk)"
                 r"|\b(band|ruki|ruka|stop)\s+(rahi|raha|rhi|rha)\b|\bhow\s+long\b.*\b(stop|down|band)"
-                r"|\b(waste\w*|wastage|barbaad|barbad)\b|\btime\s+(waste|kharab)\b")
-    add("ng", r"\b(ng|nok|reject\w*|rej|rejction|rejecton|rejection\w*|defect\w*|scrap)\b")
+                r"|\b(waste\w*|wastage|barbaad|barbad|nuksan|nuksaan|nukshan|nuksaan)\b|\btime\s+(waste|kharab)\b")
+    add("ng", r"\b(ng|nok|reject\w*|rej|rejction|rejecton|rejection\w*|defect\w*|scrap)\b"
+              r"|\b(kharab|kharaab|kharb|bekar|bekaar|bad|faulty|galat)\s+(parts?|maal|pcs|pieces?|units?|qty|piece|nag)\b"
+              r"|\b(kharab|kharaab|kharb)\s+(nikle|nikla|nikli|hue|hua|bane|bana|aaye|aaya)\b")
     add("ok", r"\bok\s*(count|qty|quantity|parts?|pcs|pieces?|cnt|production|maal|nos|output)\b|\bgood\s*(parts?|count|qty|pcs|pieces?|quantity|output|nos|maal)\b"
-              r"|\bkitne\s+ok\b|\bok\s+(kitne|kitna)\b")
+              r"|\b(kitne|kitna|kitni)\s+ok\b|\bok\s+(kitne|kitna|kitni)\b|\bok\s*(units?|items?|qnty|nos?)\b"
+              r"|\b(total|kul|sum)\s+ok\b|\bok\s+(bane|bana|bani|banaye|banaya|hue|hua|nikle|nikla|aaye|aaya)\b"
+              r"|\b(acche|achhe|ache|achche|sahi)\s+(parts?|pcs|pieces?|maal|units?)\b")
     add("oee", r"\b(oee|efficiency|effcy)\b")
+    # 2026-12-25: a production question that says "ok" anywhere asks for the OK (good) parts only
+    if not found and re.search(r"\bok\b", t) and not re.match(r"\s*ok\b", t) and (_RX_COUNTW.search(t) or re.search(
+            r"\b(output|production|prod|bane|bana|banaye|banaya|maal|made|parts?|pcs|qty|top|most|highest|sabse|max\w*|"
+            r"aaj|kal|parso|today|yesterday|week|hafte|mahine|month|shift|mtd|wtd)\b|\d", t)):
+        found.append((re.search(r"\bok\b", t).start(), "ok"))
     if not any(m in ("ok",) for _p, m in found):
-        add("produced", r"\b(output|production|producton|prodution|prod|o/p|bane|bana|banaye|banaya|"
+        add("produced", r"\b(output|production|producton|prodution|prod|o/p|bane|bana|banaye|banaya|producing|bna|bne|bani|"
+                        r"nikla|nikle|nikale|nikaale|nikali|pc|gya|gaya|"
                         r"produce\w*|maal|made|make)\b|\bo\s*/\s*p\b")
         if not found:      # "parts / pcs / qty" alone mean production only when nothing else is named
             add("produced", r"\b(parts|qty|quantity|pcs|pieces|count)\b")
@@ -1101,9 +1241,11 @@ def _parse(msg, d0, shift_now, line_names=(), zone_names=()):
         p["subject"] = "comments"
     elif _RX_FAULT.search(t) and not re.search(r"\b(bd|breakdown)\b", t):
         p["subject"] = "faults"
-    elif _RX_MODEL.search(t) and not p["measures"]:
+    elif _RX_MODEL.search(t) and (not p["measures"] or re.search(      # "kis model ka maal ban rha" = the model
+            r"\b(kis|kaunsa|konsa|kounsa|kaun\s*sa|which|what|current|abhi\s+ka|chalu)\s+(\w+\s+)?(model|variant)\b|\b(model|variant)\s+(kya|kaunsa|konsa|kaun)\b", t)):
         p["subject"] = "model"
-    elif (_RX_STOP.search(t) or _RX_RUN.search(t)) and not p["date"] and not (
+    elif (_RX_STOP.search(t) or _RX_RUN.search(t)) and (not p["date"] or (
+            _RX_AS_OF_NOW.search(t) and not p["measures"])) and not (
             p["measures"] and (_RX_COUNTW.search(t) or _RX_LONG.search(t))):
         p["subject"] = "status"
     elif p["measures"]:
@@ -1113,20 +1255,24 @@ def _parse(msg, d0, shift_now, line_names=(), zone_names=()):
     # ranking
     bad = bool(p["measures"]) and p["measures"][0] in ("ng", "loss", "breakdown", "setup", "speed")
     desc = re.search(r"\b(number\s*(1|one|ek)|no\.?\s*1|top|sabse\s*(zyada|jyada|jada|zada|jyda|zyda|adhik|upar|uppar|aage|aagey|lamba|lambi|lambe)|zyada|jyada|zada|jyda|most|highest|max\w*|best|"
-                     r"peak|maximum|lead\w*|topp\w*|longest|biggest|largest|heaviest)\b", tr) or (re.search(r"\b(worst|kharab|bekar)\b", tr) and bad)
-    asc = re.search(r"\b(sabse\s*kam|lowest|least|minimum|kam\s*se\s*kam|bottom\w*|neeche|ghatiya|poor|poorest|poorly|weakest|low|sabse\s+(peeche|piche|pichhe|peechhe|neeche)|min\s+(oee|output|production|prod|eff\w*)|last(?!\s+(week|wk|month|mahine|mahina|hafte|hafta|shift|year|saal|day|din|\d)))\b", tr) \
-        or (re.search(r"\b(worst|kharab|bekar)\b", tr) and not bad)
+                     r"peak|maximum|lead\w*|topp\w*|tops|longest|biggest|largest|heaviest|hardest|worst\s+hit)\b", tr) or \
+        (re.search(r"\b(worst|kharab|kharaab|bekar|buri|bura|bure)\b", tr) if bad else None)
+    asc = re.search(r"\b(sabse\s*kam|lowest|least|minimum|kam\s*se\s*kam|bottom\w*|neeche|ghatiya|poor|poorest|poorly|weakest|weak|low|sabse\s+(peeche|piche|pichhe|peechhe|neeche)|min\s+(oee|output|production|prod|eff\w*)|last(?!\s+(week|wk|month|mahine|mahina|hafte|hafta|shift|year|saal|day|din|\d)))\b", tr) \
+        or (re.search(r"\b(worst|kharab|kharaab|bekar|buri|bura|bure)\b", tr) if not bad else None)
     line_q = re.search(r"\b(kis|kaunsi|konsi|kounsi|kaun\s*si|which|what)\s+line|\bline\s+(kaun|kaunsi|konsi)\b|\bline\s+(kaunsi|konsi|kounsi|kaun\s*si|ne)\b"
                        r"|\b(best|top|worst|bottom\w*|lowest|least|highest|min|max|number\s*1|no\.?\s*1)\s+(\w+\s+){0,2}lines?\b"
                        r"|\blines?\s+(with|having)\s+(the\s+)?(max\w*|highest|most|min\w*|lowest|least)\b"
-                       r"|\btop\s+(producing|prod)\b|\bline\s+(ka|ki|ke)\b.*\bsabse\b|\bsabse\b.*\bline\b", t)
+                       r"|\btop\s+(producing|prod)\b|\bline\s+(ka|ki|ke)\b.*\bsabse\b|\bsabse\b.*\bline\b"
+                       r"|\bsabse\b.*\b(kiski|kiska|kiske|kis\s+ki|kis\s+ka)\b|\b(kiski|kiska)\b.*\bsabse\b", t)
     if p["subject"] == "line_shift" and not p["lines"] and (line_q or (desc or asc) and not _RX_COUNTW.search(t)):
         if asc and not (desc and not asc):
             p["rank"] = "asc" if not (desc and desc.start() < asc.start()) else "desc"
         elif desc:
             p["rank"] = "desc"
     if p["subject"] == "faults":
+        t = re.sub(r"\b(station|stations|stn)\b", "machine", t)          # 2026-12-25 "which station"
         mach_q = re.search(r"\b(kis|kaunsi|konsi|kounsi|kaun\s*si|which|what)\s+(single\s+|one\s+|ek\s+)?(machine|m/c|mc)\b|\bmachine\s+(with|having)\b"
+                           r"|\b(wali|wala|vali|vala)\s+(machine|m/c|mc)\b|\b(machine|m/c|mc)\s+(kaunsi|konsi|kaun\s*si|kounsi)\b"
                            r"|\b(top|max\w*|most|worst|highest|sabse\s+(zyada|jyada|jada|zada|jyda|adhik))\s+(fault\w*\s+|alarm\w*\s+)?(wali\s+|wala\s+|vali\s+|vala\s+)?(machine|machin|m/c|mc)\b"
                            r"|\b(machine|m/c|mc)\s+(pe|par|me|mein)\s+sabse\b"
                            r"|\b(problem|dikkat|kharab|issue|trouble)\w*\s+(wali\s+|wala\s+|vali\s+)?(machine|m/c|mc)\b"
@@ -1320,7 +1466,10 @@ _THING_NO = re.compile(r"\b(line|machine|part|fault|model|bin|py|cycle|serial|st
 
 
 _NAV_VERB = re.compile(r"\b(kholo|khol|kholna|khol\s*do|le\s*chalo|le\s*chal|chalo|jao|go\s*to|navigate|take\s+me|page|screen|tab|module)\b", re.I)
-_NAV_FILLER = {"page", "pls", "plz", "please", "open", "kholo", "khol", "the", "screen", "dikhao", "show", "do", "karo", "zara"}
+_NAV_FILLER = {"page", "pls", "plz", "please", "open", "kholo", "khol", "the", "screen", "dikhao", "show", "do", "karo", "zara",
+               "bhai", "yaar", "sir", "mujhe", "meri", "mera", "mere", "wali", "wala", "vali", "list", "dikha", "dekhna", "hai", "jara",
+               "go", "back", "to", "take", "me", "ka", "ki", "ke", "jaldi", "now", "abhi", "pe", "par", "jaana", "jana",
+               "chahiye", "karna", "kholna", "open", "dekho", "dekhna"}
 
 
 _FOLLOW = re.compile(r"^\s*(aur|and|or|what\s+about|how\s+about|uska|iska|uske|iske|unka|inka|same|wahi|vahi|also|phir|fir|ab|toh?)\b", re.I)
@@ -1357,7 +1506,7 @@ def _since(cond, d0):
 
 def answer(message, user, history=None, context=None):
     """Return {"reply", "provider", optional "action", optional "sql"}."""
-    msg = (message or "").strip()
+    msg = _spell_fold((message or "").strip())     # 2026-12-25: typos fixed before page names too ("histarical")
     if _PRIVATE.search(msg) or (_PERSON_NO.search(msg) and not _SUBJECT_WORDS.search(msg)
                                 and not _THING_NO.search(msg)):
         return {"reply": "I can't share passwords or anyone's personal details (phone number, "
@@ -1418,11 +1567,21 @@ def answer(message, user, history=None, context=None):
                 msgs.append({"role": "user", "content": "(earlier question, for context) " + h["content"][:300]})
                 msgs.append({"role": "assistant", "content": "OK"})
         line_names = [l["line_name"] for l in lines]
+        msg = _codes_to_names(msg, lines)
+        amb = _RX_ZONE_LN.search(msg)
+        if amb and not _find_lines(msg, line_names):
+            hits = _zone_num_hits(amb.group(1), int(amb.group(2)), lines)
+            if len(hits) > 1:
+                return {"reply": f"{len(hits)} lines have number {int(amb.group(2))} there. Which one? "
+                                 + ", ".join(f"{l['line_name']} ({l['line_code']})" for l in hits),
+                        "provider": "local"}
         if re.search(r"\bline\s*(?:no\.?|number|num|#)?\s*-?\s*\d{1,2}\b", msg, re.I) \
                 and not _find_lines(msg, line_names) \
                 and not _find_zones(msg, sorted({l["zone_name"] for l in lines if l["zone_name"]})):
-            return {"reply": "There is no line with that number — lines go by name. Which one did you mean? "
-                             + ", ".join(line_names), "provider": "local"}
+            return {"reply": "There is no line with that number — lines go by name or code. Which one did you mean? "
+                             + ", ".join(f"{l['line_name']} ({l['line_code']})" if l.get("line_code") and
+                                         l["line_code"] != l["line_name"] else l["line_name"] for l in lines),
+                    "provider": "local"}
         hint = _hints(msg, prod_day, shift, line_names,
                       sorted({l["zone_name"] for l in lines if l["zone_name"]}))
         subj = _PAGE_SUBJECT.get(((context or {}).get("page") or "").strip())
@@ -1433,7 +1592,7 @@ def answer(message, user, history=None, context=None):
 
         t0 = time.time()
         parse = _parse(msg, prod_day, shift, line_names, sorted({l["zone_name"] for l in lines if l["zone_name"]}))
-        pm = (prev[0].get("content") or "").strip() if prev else ""
+        pm = _codes_to_names((prev[0].get("content") or "").strip(), lines) if prev else ""
         if pm and pm != msg:
             parse = _follow_up(parse, msg, _parse(pm, prod_day, shift, line_names,
                                                   sorted({l["zone_name"] for l in lines if l["zone_name"]})))

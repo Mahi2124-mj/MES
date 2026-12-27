@@ -3,6 +3,8 @@
   "video_disabled_lines": [
     "7"
   ],
-  "retention_hours": 2160,
-  "retention_days": 90
+  "retention_hours": 1080,
+  "retention_days": 45,
+  "clip_copy_mode_since": 1796560208.6914358,
+  "clip_store_path": "/run/media/server/3d64f83c-4b58-4a71-ba79-a662b90d027a/cms-clips"
 }

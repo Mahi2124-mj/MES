@@ -17,6 +17,7 @@ import {
 } from "recharts";
 import VideoProgressBar from "./VideoProgressBar";
 import { api } from "../api/client";
+import { isOverCt, ctLimit } from "../utils/ctTolerance";   // 2026-12-18: green up to ideal + 0.1 s
 
 const GREEN = "#22c55e", RED = "#ef4444", BLUE = "#3b82f6", AMBER = "#fbbf24", ORANGE = "#f97316";
 const ROBOT_CLR = ["#3b82f6", "#a855f7", "#06b6d4", "#f59e0b"];
@@ -36,13 +37,13 @@ function toChart(rows) {
     y:  Number(r.ct_seconds) || 0,
     yc: clampY(Number(r.ct_seconds) || 0),
     ts_start: r.ts_start, ts_end: r.ts_end,
-    model_name: r.model_name, cycle_seq: r.cycle_seq,
+    model_name: r.model_name, cycle_seq: r.cycle_seq, record_date: r.record_date,
   }));
 }
 
 function Dot({ cx, cy, payload, ideal, th, picked, onPick }) {
   if (typeof cx !== "number" || typeof cy !== "number") return null;
-  const fill = (payload?.y ?? 0) > ideal ? RED : GREEN;
+  const fill = isOverCt(payload?.y ?? 0, ideal, payload?.record_date) ? RED : GREEN;
   const isPicked = picked && picked.cycle_seq === payload?.cycle_seq;
   return (
     <g style={{ cursor: "pointer" }}
@@ -62,7 +63,7 @@ function Tip({ active, payload, ideal, th }) {
     <div style={{ background: th.bgDeep, border: `1px solid ${th.border}`, padding: "8px 10px",
                   borderRadius: 6, fontSize: 11, color: th.text }}>
       <div style={{ fontWeight: 800, marginBottom: 4 }}>Cycle #{d.no}</div>
-      <div>CT: <span style={{ color: d.y > ideal ? RED : GREEN, fontWeight: 800 }}>{d.y.toFixed(2)}s</span></div>
+      <div>CT: <span style={{ color: isOverCt(d.y, ideal, d.record_date) ? RED : GREEN, fontWeight: 800 }}>{d.y.toFixed(2)}s</span></div>
       <div style={{ color: th.textMut }}>{new Date(d.ts_end).toLocaleTimeString()}</div>
       <div style={{ color: th.textMut, fontSize: 10, marginTop: 4 }}>click for video</div>
     </div>
@@ -116,7 +117,7 @@ function RobotCtChartJs({ title, color, rows, ideal, dark, slots, ready, onCycle
   const all = useMemo(() => (rows || [])
     .filter(r => Number(r.ct_seconds) > 0.1)
     .map(r => ({ cycle_seq: r.cycle_seq, ct_value: Math.round(Number(r.ct_seconds) * 100) / 100,
-                 ts: r.ts_end, part_code: r.part_code, shift_name: r.shift_name }))
+                 ts: r.ts_end, part_code: r.part_code, shift_name: r.shift_name, record_date: r.record_date }))
     .sort((a, b) => Date.parse(a.ts) - Date.parse(b.ts)), [rows]);
   const maxStart = Math.max(0, all.length - win);
   const ws = viewStart !== null ? Math.min(viewStart, maxStart) : maxStart;
@@ -198,12 +199,14 @@ function RobotCtChartJs({ title, color, rows, ideal, dark, slots, ready, onCycle
       const vis = visRef.current;
       const a = vis[s.p0DataIndex]?.ct_value, b = vis[s.p1DataIndex]?.ct_value;
       if (a == null || b == null) return "transparent";
-      const aUp = a > idealCT, bUp = b > idealCT;
+      // 2026-12-18 (operator): green up to ideal + 0.1 s, red above
+      const dA = vis[s.p0DataIndex]?.record_date, dB = vis[s.p1DataIndex]?.record_date;
+      const aUp = isOverCt(a, idealCT, dA), bUp = isOverCt(b, idealCT, dB);
       if (aUp && bUp) return `${CLR_NG}cc`;
       if (!aUp && !bUp) return `${CLR_OK}cc`;
       const c2 = cv.getContext("2d");
       if (!c2 || s.p0.x === s.p1.x) return aUp ? `${CLR_NG}cc` : `${CLR_OK}cc`;
-      const ratio = Math.max(0.01, Math.min(0.99, Math.abs(a - idealCT) / Math.abs(a - b)));
+      const ratio = Math.max(0.01, Math.min(0.99, Math.abs(a - ctLimit(idealCT, dA)) / Math.abs(a - b)));
       const g = c2.createLinearGradient(s.p0.x, 0, s.p1.x, 0);
       const [c0, c1] = aUp ? [CLR_NG, CLR_OK] : [CLR_OK, CLR_NG];
       g.addColorStop(0, `${c0}cc`); g.addColorStop(Math.max(0, ratio - 0.01), `${c0}cc`);
@@ -317,7 +320,7 @@ function RobotCtChartJs({ title, color, rows, ideal, dark, slots, ready, onCycle
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6, marginBottom: 2 }}>
         <span style={{ fontSize: 10, fontWeight: 900, color, letterSpacing: ".1em", textTransform: "uppercase",
                        whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-          {title} · CT Graph · tap dot for video
+          {title} · CT Graph
         </span>
         <span style={{ fontSize: 10, color: th.textMut, fontFamily: "monospace", whiteSpace: "nowrap" }}>
           {all.length ? `${all.length} cycles · last #${last?.cycle_seq} · ideal ${Number(ideal) || 15}s` : ""}
@@ -393,7 +396,7 @@ function RobotChart({ title, color, data, ideal, picked, onPick, th, height = 33
                     dot={(p) => <Dot key={`${p.index}-${p.payload?.cycle_seq}`} {...p} ideal={ideal} th={th}
                                      picked={picked} onPick={onPick} />}>
                 <LabelList dataKey="y" content={({ x, y, value }) => (value == null || !isFinite(value)) ? null : (
-                  <text x={x} y={(y || 0) - 8} textAnchor="middle" fill={Number(value) > ideal ? RED : GREEN}
+                  <text x={x} y={(y || 0) - 8} textAnchor="middle" fill={isOverCt(value, ideal) ? RED : GREEN}
                         style={{ fontSize: 9, fontWeight: 800 }}>{Number(value).toFixed(1)}s</text>
                 )} />
               </Line>
@@ -435,7 +438,7 @@ function RobotVideo({ title, color, memberId, cycle, ideal, token, stamp, th }) 
         {cycle && (
           <div style={{ fontSize: 11, color: th.textSub }}>
             Cycle #{cycle.no} ·{" "}
-            <span style={{ color: cycle.y > ideal ? RED : GREEN, fontWeight: 800 }}>{cycle.y.toFixed(2)}s</span>
+            <span style={{ color: isOverCt(cycle.y, ideal, cycle.record_date) ? RED : GREEN, fontWeight: 800 }}>{cycle.y.toFixed(2)}s</span>
             {" "}· {new Date(cycle.ts_end).toLocaleTimeString()}
           </div>
         )}

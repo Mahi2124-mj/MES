@@ -55,13 +55,18 @@ from routers.heijunka        import router as heijunka_router
 from routers.five_s          import router as five_s_router
 from routers.pdca            import router as pdca_router
 from routers.cms_sync        import router as cms_sync_router
-from routers.maintenance_kpi import router as maintenance_kpi_router
-from routers.capa            import router as capa_router
+# 16-Nov-2026 — removed with the Maintenance pages (operator): maintenance_kpi, capa routers — backup in /home/server/removed_maintenance_backend_20261116/
 from routers.quality         import router as quality_router
 from routers.sa_fi_quality  import router as sa_fi_quality_router
 from routers.redbin_lock    import router as redbin_lock_router
+from routers.part_status    import router as part_status_router   # 2026-12-04 Quality -> Part Status
+from routers.final_reject_bits import router as final_reject_bits_router
+from routers.load_capacity import router as load_capacity_router   # 2026-12-11 Production -> Load Capacity
+from routers.ai_greeting import router as ai_greeting_router   # MES Assistant greeting by login (4-Dec-2026)
 from routers.line_rejection import router as line_rejection_router   # Line Rejection: Red Bin portal rejections zone/line-wise (read-only)
+from routers.redbin_entry import router as redbin_entry_router   # 16-Dec Red Bin Entry: the portal's Rejection Entry form, saved through the portal's API
 from routers.breakdown_history import router as breakdown_history_router
+from routers.bd_retro import router as bd_retro_router   # 2026-11-19 breakdown slip back side: retro check
 from routers.bd_clip import router as bd_clip_router
 from routers.ct_study       import router as ct_study_router
 from routers.wallboard       import router as wallboard_router
@@ -79,23 +84,36 @@ from routers.push import router as push_router
 from routers.hourly_sync      import start_hourly_sync
 from routers.clip_browser   import router as clip_browser_router
 from routers.peff            import router as peff_router
-from routers.maintenance_logbook import router as maintenance_logbook_router
-from routers.pm               import router as pm_router
-from routers.pm_mail          import mail_router as pm_mail_router
+# 16-Nov-2026 — removed with the Maintenance pages (operator): maintenance_logbook, pm, pm_mail routers — backup in /home/server/removed_maintenance_backend_20261116/
 from routers.weld             import weld_router, weld_test_worker
+from routers.model_master     import router as model_master_router   # Maintenance Panel → Model Master (16-Nov-2026)
+from routers.poka_yoke_master import router as poka_yoke_master_router   # Maintenance Panel → Poka Yoke Master (16-Nov-2026)
 from routers.clip_priority    import router as clip_priority_router   # 48 h plan decisions (Admin)
 from routers.standard_data    import router as standard_data_router   # Admin → Standard Data (Track Record)
+from routers.line_layouts     import router as line_layouts_router    # 2026-12-24: Standard Data → Line Layout
+from routers.swct_std         import router as swct_std_router        # 2026-12-24: Standard Data → SWCT
 from routers.track_record     import router as track_record_router    # Control Board → Track Record Sheet data
 from routers.control_board_pdf import router as control_board_pdf_router  # Control Board → Save PDF hand-off for the Android app
 from routers.operator_status  import router as operator_status_router   # Control Board → Operator Status sheet (crew + attendance from Shift Allocation)
 from routers.control_board_4m import router as cb_4m_router, start_4m_alarm   # Control Board → 4M Change Control Sheet (saved; shift-end alarm)
+from routers.power_cut        import router as power_cut_router, start_power_monitor   # 2026-12-03: plant power cut = own loss
 from routers.cb_history       import router as cb_history_router, start_cb_history   # Historical Data → saved Control Board sheets (monthly) + Line Rejection (daily)
+from routers.peff_history     import router as peff_history_router, start_peff_history   # Historical Data → Hourly Sheet saved at every shift end (20-Nov-2026)
+from routers.cb_approval      import router as cb_approval_router, start_cb_week_approval   # Control Board weekly sign → Awaiting Approval (26-Nov-2026)
+from routers.user_signature   import router as user_signature_router   # Admin → Users: a signature per login (26-Nov-2026)
+from routers.ojt_records      import router as ojt_router              # OJT records on the CIN page (26-Nov-2026)
+from routers.peff_approval    import router as peff_approval_router   # Hourly Sheet Prepared by / Checked by approval (23-Nov-2026)
+from routers.delete_guard     import router as delete_guard_router, DeleteGuard   # one delete password for every delete (20-Nov-2026)
+from routers.page_lock        import router as page_lock_router   # Standard Data page password (26-Nov-2026)
 from routers.meeting_videos   import router as meeting_videos_router, start_meeting_sweeper   # Local Meeting Video (saved cycle clips, 10 days)
 from routers.predictive       import router as predictive_router   # Maintenance → Predictive Maintenance (Predictive Module :1006, read-through)
+from routers.robot_teach      import router as robot_teach_router, std_router as robot_teach_std_router  # 2026-12-12 Robot Teach Log
 from routers.control_board_cells import router as cb_cells_router   # Control Board → auto-save of typed entries (Track / Defect / Safety / Q / 5S)
+from routers.control_board_cin import router as cb_cin_router       # Change Information Note: saved, linked to Operator sheet / 4M / Quality (17-Nov)
+from routers.cb_pending import router as cb_pending_router   # 2026-11-19 Supervisor wall: Control Board pending tasks
+from routers.manpower_data import router as manpower_data_router     # Manpower Data: one editable list of every employee (CE / FTE / contract)
 from routers.cms_control      import router as cms_control_router
 from routers.network          import router as network_router, start_network_poller
-from routers.machine_master   import router as machine_master_router, start_machine_master_poller
 from routers.py_stations      import router as py_stations_router
 from routers.py_config         import router as py_config_router
 from routers.recliner         import router as recliner_router
@@ -112,6 +130,10 @@ from routers.plant_overview import router as plant_overview_router      # 2026-1
 from routers.agents import router as agents_router                      # 2026-10-09 Admin → Agents (on/off + live report)
 from routers.live_read import router as live_read_router                # 2026-10-09 machine 'Read live' via the collector
 from routers.machine_map import router as machine_map_router            # 2026-10-29 Machine Map: MES vs Maintenance names/numbers (read-only)
+from routers.air_flow     import router as air_flow_router              # 2026-11-21 PLC-register air-flow sensors (D7020 flow + D7015 consume)
+from routers.db_dump_retention import router as db_dump_retention_router  # 2026-11-19 Admin → DB Backup Retention (days + auto-delete)
+from routers.idle_redirect import router as idle_redirect_router  # 2026-11-29 Admin → Idle Page Redirect (rule read by every screen)
+from routers.hrms_attendance import router as hrms_attendance_router  # 2026-12-03 HRMS Attendance (Savvy HRMS API copy, read-only page)
 from routers.pm_status        import pm_status_router
 
 # ── App ────────────────────────────────────────────────────────
@@ -138,6 +160,11 @@ try:
 except Exception:
     pass
 
+# ── Delete password (2026-11-20) ───────────────────────────────
+# While an admin has set one (Settings), every DELETE /api/... must carry it in
+# X-Delete-Password; otherwise 403 and nothing is deleted.  routers/delete_guard.py
+app.add_middleware(DeleteGuard)
+
 # ── CORS ───────────────────────────────────────────────────────
 app.add_middleware(
     CORSMiddleware,
@@ -160,7 +187,29 @@ app.add_middleware(
 # responses are pure JSON and compress 5-10x.  minimum_size=500 skips
 # tiny replies (ok/health) where compression overhead doesn't pay.
 # Removes the buffering symptom on remote-PC dashboard access.
-app.add_middleware(GZipMiddleware, minimum_size=500)
+#
+# 2026-11-19 — never gzip VIDEO.  Cloudflare always asks the origin for gzip,
+# so on mes.dxtbdi.com / mes.tbdi.in every clip (a 206 range reply) reached the
+# browser gzip-encoded and the player refused it: Video Archive (and the cycle
+# videos) played on the LAN, where the browser asks for "identity", but not on
+# the domain.  MP4 does not compress anyway — gzip of each clip only cost CPU.
+# A request with a Range header (every browser video request) or a video / clip
+# route goes straight through; JSON keeps its gzip.
+import re as _re_gz
+_GZ_SKIP_PATH = _re_gz.compile(r"(video|/clip$|/clip/|/file$|/preview$|\.mp4$)", _re_gz.I)
+
+
+class _GZipExceptMedia(GZipMiddleware):
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") == "http":
+            if any(k == b"range" for k, _ in scope.get("headers") or []) \
+                    or _GZ_SKIP_PATH.search(scope.get("path") or ""):
+                await self.app(scope, receive, send)
+                return
+        await super().__call__(scope, receive, send)
+
+
+app.add_middleware(_GZipExceptMedia, minimum_size=500)
 
 # ── Security headers (defense-in-depth) ────────────────────────
 # Finding "Headers": set HSTS / X-Content-Type-Options / Referrer-Policy /
@@ -170,6 +219,11 @@ app.add_middleware(GZipMiddleware, minimum_size=500)
 # — see the checklist in security_headers.py.
 from security_headers import SecurityHeadersMiddleware
 app.add_middleware(SecurityHeadersMiddleware)
+
+# ── Plant of the request (21-Dec-2026, Bawal 1 / Bawal 2) ──────
+# Outermost: keeps the X-MES-Plant header (admin's side-menu pick / TV ?plant=N) for plant_scope.user_plant().
+from plant_scope import PlantHeaderMiddleware
+app.add_middleware(PlantHeaderMiddleware)
 
 # ── Routers ────────────────────────────────────────────────────
 app.include_router(auth_router)
@@ -186,13 +240,17 @@ app.include_router(departments_router)
 app.include_router(breakdowns_router)
 app.include_router(machines_router)
 app.include_router(breakdown_mail_router)
-app.include_router(maintenance_kpi_router)
-app.include_router(capa_router)
 app.include_router(quality_router)
 app.include_router(sa_fi_quality_router)   # SEAT SLIDER: Semi-Auto <-> Final NG trace + history/export
 app.include_router(redbin_lock_router)      # Quality: Red Bin part lock (redbin.PartLock -> Final reject) + bit master
+app.include_router(part_status_router)      # Quality: Part Status (part code -> OK / Semi-Auto load cell NG / Red Bin locked)
+app.include_router(final_reject_bits_router)  # Quality: SS Final Load Cell NG (L230) / Red Bin (L240) bits - monitor + switch (4-Dec-2026)
+app.include_router(load_capacity_router)     # Production: Load Capacity - lost time -> extra parts per zone / line (11-Dec-2026)
+app.include_router(ai_greeting_router)        # MES Assistant: GET /api/ai/greeting (team / name + own lines now)
 app.include_router(line_rejection_router)   # Line Rejection: redbin.RedBinRecord zone/line-wise + record detail + photos (read-only)
+app.include_router(redbin_entry_router)     # Red Bin Entry: /api/redbin-entry/masters + /rb/* proxy (allow-list) to the Red Bin portal
 app.include_router(breakdown_history_router)  # Historical: all breakdown slips (Maintenance_DX + MES), open -> closed
+app.include_router(bd_retro_router)  # Breakdown slip retro check (production fills, Quality signs)
 app.include_router(bd_clip_router)            # ▶ Video of an auto breakdown slip (breakdown_clipper clips)
 app.include_router(ct_study_router)           # Historical: Cycle Time Study (part-to-part CT + prediction)
 app.include_router(reports_router)
@@ -221,23 +279,36 @@ app.include_router(device_registry_router) # Device registry — which phones/ta
 app.include_router(push_router)            # Web Push (VAPID) — native phone notifications for escalations
 app.include_router(clip_browser_router)  # back-day clip browser -> Historical > Video Archive
 app.include_router(peff_router)          # PEFF check-sheet auto-fill feed (machines/operators/hourly)
-app.include_router(maintenance_logbook_router)  # maintenance daily log book (DB-backed)
-app.include_router(pm_router)                   # preventive maintenance check sheets
-app.include_router(pm_mail_router)              # PM reminder mail (server-side)
 app.include_router(weld_router)                 # Weld Monitor (Quality) — live weld current/voltage
+app.include_router(model_master_router)         # Maintenance Panel → Model Master: main machine's model value → name
+app.include_router(poka_yoke_master_router)     # Maintenance Panel → Poka Yoke Master: per model D-bit / value / PY name
 app.include_router(clip_priority_router)        # Admin → Clip Priority (48 h footage plan)
+app.include_router(line_layouts_router)         # 2026-12-24: Standard Data → Line Layout (uploaded layouts + layout groups)
+app.include_router(swct_std_router)             # 2026-12-24: Standard Data → SWCT (SWCTs + SWCT groups)
 app.include_router(standard_data_router)        # Admin → Standard Data (per-line Track Record values)
 app.include_router(track_record_router)         # Control Board → Track Record Sheet (per-day man-hour, parts, losses)
 app.include_router(control_board_pdf_router)    # Control Board → Save PDF: app uploads the PDF, phone browser downloads it
 app.include_router(operator_status_router)      # Control Board → Operator Status: day-1 crew + later changes, P / A / ● per day
 app.include_router(cb_4m_router)                # Control Board → 4M Change: red circles → detail rows, compulsory fields, Shift Compile close gate
+app.include_router(power_cut_router)            # 2026-12-03: GET /api/power-cuts
 app.include_router(cb_history_router)           # Historical Data → saved copies of 4M / Operator / Track Record / Defect sheets + Red Bin days
+app.include_router(peff_history_router)         # Historical Data → saved Hourly Sheets (shift end)
+app.include_router(cb_approval_router)          # Control Board weekly sign → section in-charge (Awaiting Approval)
+app.include_router(user_signature_router)       # Admin → Users → Signature (shown wherever that login approves)
+app.include_router(ojt_router)                  # Change Information Note page → OJT (On Job Training records)
+app.include_router(peff_approval_router)        # Hourly Sheet: leader sign at shift end, in-charge Approve
+app.include_router(delete_guard_router)         # Settings → Delete password (status / set / off)
+app.include_router(page_lock_router)            # Settings → Standard Data password; Standard Data unlock (26-Nov-2026)
 app.include_router(meeting_videos_router)       # Local Meeting Video → cycle clips saved from the Supervisor wall, kept 10 days
 app.include_router(predictive_router)           # Maintenance → Predictive Maintenance: module state / history / events / CSV / baseline
+app.include_router(robot_teach_router)          # 2026-12-12 Robot Teach Log + Biometric PINs
+app.include_router(robot_teach_std_router)      # 2026-12-12 Standard Data -> Biometric PINs
 app.include_router(cb_cells_router)             # Control Board sheets: GET/PUT /api/control-board/cells (+ change log)
+app.include_router(cb_cin_router)             # Change Information Note (17-Nov)
+app.include_router(cb_pending_router)            # GET /api/control-board/pending-tasks (Supervisor 'Pending Tasks')
+app.include_router(manpower_data_router)        # Manpower Data: GET/POST/PUT/DELETE /api/manpower-data (+ change log)
 app.include_router(cms_control_router)          # MES → CMS per-line Video ON/OFF proxy (loopback)
 app.include_router(network_router)              # Switch-network monitor (SNMP poller)
-app.include_router(machine_master_router)       # Machine Master (DB) + live IP/camera ping status
 app.include_router(py_stations_router)          # Poka-Yoke stations (Zone→Line→Machine code + station PY)
 app.include_router(py_config_router)            # NEW model-aware PY config (line×machine×model×PY → desired) — parallel to old
 app.include_router(recliner_router)             # Recliner zone: per-machine processes + per-process cameras
@@ -255,6 +326,10 @@ app.include_router(plant_overview_router)        # Plant Overview: today live + 
 app.include_router(agents_router)                # Agents: password-guarded on/off + who is doing what
 app.include_router(live_read_router)             # Read live: queue -> collector reads on its own PLC session
 app.include_router(machine_map_router)           # Machine Map: one row per machine, MES next to Maintenance (read-only)
+app.include_router(air_flow_router)              # Air Flow (register): D7020 flow + D7015 consumption per cycle, by shift
+app.include_router(db_dump_retention_router)     # DB Backup Retention: settings + preview; the delete runs in the backup cron
+app.include_router(idle_redirect_router)         # Idle Page Redirect: GET rule (any login) / PUT (admin)
+app.include_router(hrms_attendance_router)       # HRMS Attendance: GET day / settings (admin) / sync (runs hrms_sync.py outside)
 
 
 # ══════════════════════════════════════════════════════════════════════
@@ -367,6 +442,16 @@ def _start_meeting_sweeper():
 
 
 @bg_startup
+def _start_power_monitor():
+    """2026-12-03: ping every line's main PLC every 10 s; a plant power cut becomes the loss
+    'Power cut' (routers/power_cut), never speed."""
+    try:
+        start_power_monitor()
+    except Exception as exc:
+        print(f"[POWER] failed to start monitor: {exc}")
+
+
+@bg_startup
 def _start_cb_history():
     """Historical Data: save every line's Control Board sheets (current month)
     and the Red Bin rejection days every hour at :15."""
@@ -374,6 +459,26 @@ def _start_cb_history():
         start_cb_history()
     except Exception as exc:
         print(f"[CB-HIST] failed to start saver: {exc}")
+
+
+@bg_startup
+def _start_peff_history():
+    """Historical Data: save every line's Hourly Sheet 10 min after each shift
+    ends, and once more 10 min after the next shift starts (overtime)."""
+    try:
+        start_peff_history()
+    except Exception as exc:
+        print(f"[PEFF-HIST] failed to start saver: {exc}")
+
+
+@bg_startup
+def _start_cb_week_approval():
+    """Control Board weekly manager sign: each ended week of a sheet with entries
+    goes to the line's section in-charges on Awaiting Approval (26-Nov-2026)."""
+    try:
+        start_cb_week_approval()
+    except Exception as exc:
+        print(f"[CB-WEEK] failed to start sender: {exc}")
 
 
 @bg_startup
@@ -394,6 +499,17 @@ def _start_hourly_sync():
         start_hourly_sync()
     except Exception as exc:
         print(f"[HOURLY-SYNC] failed to start: {exc}")
+
+
+@bg_startup
+def _start_shift_tail():
+    """2026-11-30 — the first 10 parts made after a shift ends (no OT assigned)
+    count in that shift's last hour.  routers/shift_tail.py."""
+    try:
+        from routers.shift_tail import start_shift_tail
+        start_shift_tail()
+    except Exception as exc:
+        print(f"[SHIFT-TAIL] failed to start: {exc}")
 
 
 @bg_startup
@@ -444,16 +560,7 @@ def _start_cam_hung_alarm():
         print(f"[CAM-HUNG] failed to start: {exc}")
 
 
-# ── PM reminder mail background worker ───────────────────────────
-@bg_startup
-def _start_pm_mail_worker():
-    """Server-side PM reminder mailer (Mon=this-week / Sat=next-week)."""
-    try:
-        import threading
-        from routers.pm_mail import pm_mail_worker
-        threading.Thread(target=pm_mail_worker, daemon=True, name="pm-mail").start()
-    except Exception as exc:
-        print(f"[PM-MAIL] failed to start: {exc}")
+# ── PM reminder mail worker — REMOVED 16-Nov-2026 with the Preventive Maint. page (operator) ──
 
 
 # ── Weld Monitor test-data generator ─────────────────────────────
@@ -517,12 +624,14 @@ def _start_network_poller():
 
 
 @bg_startup
-def _start_machine_master_poller():
-    """ICMP-ping every machine + camera IP → /api/machine-master (green/red)."""
+def _start_master_sync_worker():
+    """16-Nov-2026 — zones / lines / machines follow the maintenance machine
+    master (maintenance_db); every 15 min, changes logged in mes_master_rename_log."""
     try:
-        start_machine_master_poller()
+        from master_sync import start_master_sync_worker
+        start_master_sync_worker()
     except Exception as exc:
-        print(f"[MMASTER] failed to start: {exc}")
+        print(f"[MASTER-SYNC] failed to start: {exc}")
 
 
 @bg_startup
@@ -742,28 +851,9 @@ def run_migrations():
         "ALTER TABLE mes_breakdowns ADD COLUMN IF NOT EXISTS maintenance_filled_at        TIMESTAMP",
         "ALTER TABLE mes_breakdowns ADD COLUMN IF NOT EXISTS maintenance_filled_by_user_id INTEGER",
 
-        # ── Machine master list (zone × line × machine_no → machine_name) ─
-        # Powers the auto-fill in the Maintenance closure form: when the
-        # user types a Machine No., the Machine Name auto-fetches from
-        # this list.  Source-of-truth is NF2's zones.json (admin imports
-        # it once via scripts/import_nf2_machines.py); the table is
-        # maintainable from Admin Panel later if the user wants edits.
-        """
-        CREATE TABLE IF NOT EXISTS mes_machines (
-            id           SERIAL PRIMARY KEY,
-            source_id    VARCHAR(40),     -- 'machine_<id>' from NF2 (traceability)
-            zone_name    VARCHAR(60)  NOT NULL,
-            line_name    VARCHAR(60)  NOT NULL,
-            machine_no   INTEGER      NOT NULL,
-            machine_name VARCHAR(120) NOT NULL,
-            is_active    BOOLEAN      NOT NULL DEFAULT TRUE,
-            created_at   TIMESTAMP    DEFAULT NOW(),
-            updated_at   TIMESTAMP    DEFAULT NOW(),
-            UNIQUE (zone_name, line_name, machine_no)
-        )
-        """,
-        "CREATE INDEX IF NOT EXISTS idx_mes_machines_lookup ON mes_machines (LOWER(zone_name), LOWER(line_name), machine_no)",
-        "CREATE INDEX IF NOT EXISTS idx_mes_machines_line   ON mes_machines (LOWER(zone_name), LOWER(line_name))",
+        # (mes_machines — the old copy of the maintenance machine master — was
+        #  dropped on 16-Nov-2026; machines come from maintenance_db via
+        #  maint_master.py.)
 
         # Optional override on mes_lines so admin can explicitly map a
         # MES line to its NF2 line name when fuzzy matching can't pick it
@@ -1509,7 +1599,8 @@ def export_data(
             row.append(round((actual / plan * 100), 1) if plan > 0 else 0)
         rows.append(row)
 
-    filename = f"{line['line_code']}_{date_from}_to_{date_to}"
+    # 16-Nov-2026 — file named after the line NAME, not the line code
+    filename = f"{(line.get('line_name') or line['line_code']).replace(' ', '_')}_{date_from}_to_{date_to}"
 
     if format == "xlsx":
         # 2026-08-24 — operator reference layout: ONE sheet per shift, each a
@@ -2016,6 +2107,12 @@ async def import_models(request: Request, user=Depends(get_current_user)):
 
     with get_conn() as conn:
         cur      = dict_cursor(conn)
+        # 16-Nov-2026 — a line with Model Master rows gets its models only from
+        # Model Master (routers/model_master.py); the import leaves it alone.
+        from routers.model_master import is_managed as _mm_managed
+        if _mm_managed(cur, line_id):
+            raise HTTPException(409, "This line's models are set in Maintenance Panel → Model Master "
+                                     "(the MES reads them from there).")
         inserted = 0
         skipped  = 0
         for r in rows:

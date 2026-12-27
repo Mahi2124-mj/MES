@@ -10,6 +10,7 @@ import { useEffect, useState, useCallback } from "react";
 import { api } from "../api/client";
 import { useAuth } from "../context/AuthContext";
 import PageTopbar from "../components/PageTopbar";
+import { fmtDateTime } from "../utils/dateFmt";
 
 const th = { textAlign: "left", padding: "8px 12px", fontSize: 11, fontWeight: 700, color: "#64748b", textTransform: "uppercase", letterSpacing: ".04em", borderBottom: "1px solid #e2e8f0", whiteSpace: "nowrap" };
 const td = { padding: "8px 12px", fontSize: 12.5, color: "#0f172a", borderBottom: "1px solid #f1f5f9", whiteSpace: "nowrap" };
@@ -32,7 +33,7 @@ function ago(ts) {
 }
 function fmt(ts) {
   if (!ts) return "—";
-  try { return new Date(ts).toLocaleString(); } catch { return ts; }
+  try { return fmtDateTime(ts, { sec: true }); } catch { return ts; }
 }
 
 export default function DeviceRegistry() {

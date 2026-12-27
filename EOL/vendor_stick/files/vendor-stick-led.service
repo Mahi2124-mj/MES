@@ -1,0 +1,11 @@
+[Unit]
+Description=Vendor stick: status light (steady = connected, blinking = no connection)
+After=network.target tailscaled.service
+
+[Service]
+ExecStart=/opt/vendor-stick/stick-led.sh
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

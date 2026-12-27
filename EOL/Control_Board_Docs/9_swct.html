@@ -1,0 +1,478 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>DATE WISE CHECK POINTS - ALL PROCESSES</title>
+    <style>
+        * {
+            box-sizing: border-box;
+            font-family: "Arial", sans-serif;
+        }
+
+        body {
+            background: #f4f4f4;
+            margin: 0;
+            padding: 15px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+
+        .toolbar {
+            width: 100%;
+            max-width: 1300px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            background: #fff;
+            padding: 12px 20px;
+            border: 1px solid #ccc;
+            margin-bottom: 15px;
+            box-shadow: 0 2px 5px rgba(0, 0, 0, 0.1);
+        }
+
+        .toolbar button {
+            padding: 6px 16px;
+            font-weight: bold;
+            cursor: pointer;
+            border: 1px solid #333;
+            margin-left: 8px;
+        }
+
+        .process-selector {
+            font-size: 14px;
+            font-weight: bold;
+            padding: 5px;
+            cursor: pointer;
+            width: 350px;
+        }
+
+        .page-container {
+            width: 1300px;
+            background: #fff;
+            padding: 10px;
+            border: 2px solid #000;
+            box-shadow: 0 4px 10px rgba(0, 0, 0, 0.15);
+            font-size: 11px;
+        }
+
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            border: 2px solid #000;
+            table-layout: fixed;
+        }
+
+        th,
+        td {
+            border: 1px solid #000;
+            padding: 2px 4px;
+            vertical-align: middle;
+            text-align: center;
+        }
+
+        /* Column alignments */
+        .desc-col {
+            text-align: left;
+            padding-left: 5px;
+            font-weight: normal;
+        }
+
+        /* Row Heights */
+        tr {
+            height: 20px;
+        }
+
+        .header-row {
+            height: 35px;
+            font-weight: bold;
+        }
+
+        /* Inputs */
+        .inp-trans {
+            width: 100%;
+            height: 100%;
+            border: none;
+            outline: none;
+            background: transparent;
+            font-size: 11px;
+            font-family: inherit;
+            text-align: center;
+        }
+
+        .inp-left {
+            text-align: left;
+            padding-left: 5px;
+        }
+
+        .inp-trans:focus {
+            background-color: #fff9c4;
+        }
+
+        .bold {
+            font-weight: bold;
+        }
+
+        /* Checkbox styling */
+        .check-box {
+            font-weight: bold;
+            cursor: pointer;
+            user-select: none;
+            font-size: 14px;
+        }
+
+        .check-box:hover {
+            background-color: #eee;
+        }
+
+        @media print {
+            body {
+                padding: 0;
+                background: #fff;
+            }
+
+            .toolbar {
+                display: none;
+            }
+
+            .page-container {
+                border: none;
+                box-shadow: none;
+                padding: 0;
+                width: 100%;
+                max-width: 100%;
+                margin-top: -10px;
+            }
+
+            @page {
+                size: A4 landscape;
+                margin: 5mm;
+            }
+        }
+    </style>
+</head>
+
+<body>
+
+    <div class="toolbar">
+        <div>
+            <label class="bold" style="margin-right:10px;">Select Process: </label>
+            <select class="process-selector" id="processDropdown" onchange="loadProcess()">
+                <option value="p1">UPPER RAIL GREASING & LOCK MECH</option>
+                <option value="p2">LOWER RAIL GREASING & SEMI AUTO</option>
+                <option value="p3">SEAT TRACK</option>
+                <option value="p4">AD. BENDING & LIGHT EJECTOR ASSY</option>
+                <option value="p5">RR LIGHT EJECTOR ASSY (YHB)</option>
+                <option value="p6">FR LIGHTER EJECTOR ASSY & MANUAL MOVEMENT</option>
+                <option value="p7">FR LIGHTER EJECTOR ASSY & UPR END CAP FITMENT</option>
+                <option value="p8">HARNESS BKT STACKING & FINAL INSPECTION</option>
+                <option value="p9">FINAL INSPECTION</option>
+            </select>
+        </div>
+        <div>
+            <button onclick="location.reload()">Clear Data</button>
+            <button onclick="window.print()" style="background:#0056b3; color:#fff;">Print / Save PDF</button>
+        </div>
+    </div>
+
+    <div class="page-container">
+        <table>
+            <colgroup>
+                <col style="width: 3%;"> <!-- Process No -->
+                <col style="width: 25%;"> <!-- Process Description -->
+                <col style="width: 4%;"> <!-- Manual Time -->
+                <col style="width: 4%;"> <!-- Auto Time -->
+                <col style="width: 4%;"> <!-- Walk Time -->
+                <!-- 31 columns for days (approx 1.93% each) -->
+                <script>
+                    for (let i = 1; i <= 31; i++) document.write(`<col style="width: 1.93%;">`);
+                </script>
+            </colgroup>
+
+            <thead>
+                <!-- Top Title Bar -->
+                <tr class="header-row">
+                    <td colspan="5" class="bold" style="font-size: 14px; text-align: left; padding-left: 10px;">
+                        <div style="display:flex; align-items:center;">
+                            <span>LINE:- </span> <input type="text" class="inp-trans inp-left" style="font-size:13px;">
+                        </div>
+                    </td>
+                    <td colspan="23" class="bold"
+                        style="font-size: 16px; text-decoration: underline; text-underline-offset: 4px;">
+                        STANDARD WORK DAILY CHECK SHEET
+                    </td>
+                    <td colspan="8" class="bold" style="font-size: 13px;">
+                        <div style="display:flex; align-items:center;">
+                            <span>MONTH:- </span> <input type="text" class="inp-trans inp-left" style="font-size:13px;">
+                        </div>
+                    </td>
+                </tr>
+
+                <!-- Process Name Bar -->
+                <tr class="header-row">
+                    <td colspan="36" class="bold"
+                        style="font-size: 14px; text-align: left; padding-left: 10px; background:#f4f4f4;">
+                        PROCESS :- <span id="processTitleDisplay">UPPER RAIL GREASING & LOCK MECH.</span>
+                    </td>
+                </tr>
+
+                <!-- Headers -->
+                <tr class="header-row" style="background:#f9f9f9;">
+                    <td rowspan="2">Process No</td>
+                    <td rowspan="2">Process description<br>( As per SWCT )</td>
+                    <td colspan="3">Time in Sec</td>
+                    <td colspan="31">DATE</td>
+                </tr>
+                <tr class="bold" style="background:#f9f9f9; height:25px;">
+                    <td>MANUAL</td>
+                    <td>AUTO</td>
+                    <td>WALK</td>
+                    <!-- 1 to 31 dates -->
+                    <script>
+                        for (let i = 1; i <= 31; i++) document.write(`<td>${i}</td>`);
+                    </script>
+                </tr>
+            </thead>
+
+            <tbody id="taskTableBody">
+                <!-- Data will be loaded via JS here -->
+            </tbody>
+
+            <tfoot>
+                <!-- Total Time Row -->
+                <tr style="height: 25px; font-weight: bold; background:#f4f4f4;">
+                    <td colspan="2" style="text-align: right; padding-right: 15px;">TOTAL</td>
+                    <td><input type="text" id="totalManual" class="inp-trans bold"></td>
+                    <td><input type="text" id="totalAuto" class="inp-trans bold"></td>
+                    <td><input type="text" id="totalWalk" class="inp-trans bold"></td>
+                    <!-- 31 columns for Total row (keeping them as inputs if time needs to be summed) -->
+                    <script>
+                        for (let i = 1; i <= 31; i++) document.write(`<td><input type="text" class="inp-trans"></td>`);
+                    </script>
+                </tr>
+
+                <!-- Footer Signatures with 31 individual day columns -->
+                <tr style="height: 80px;">
+                    <td colspan="5" class="bold" style="text-align:center;">
+                        OPERATOR NAME :-
+                    </td>
+                    <script>
+                        for (let i = 1; i <= 31; i++) document.write(`<td><input type="text" class="inp-trans"></td>`);
+                    </script>
+                </tr>
+                <tr style="height: 35px;">
+                    <td colspan="5" class="bold" style="text-align:center;">
+                        VERIFIED BY :-
+                    </td>
+                    <script>
+                        for (let i = 1; i <= 31; i++) document.write(`<td><input type="text" class="inp-trans"></td>`);
+                    </script>
+                </tr>
+                <tr style="height: 25px;">
+                    <td colspan="36" class="bold" style="text-align:left; padding-left:10px; font-size:12px;">
+                        Note :- If found abnormal ( X ) then mention in OITS .
+                    </td>
+                </tr>
+            </tfoot>
+        </table>
+    </div>
+
+    <script>
+        // Complete Process Data Dictionary
+        const processData = {
+            p1: {
+                title: "UPPER RAIL GREASING & LOCK MECH.",
+                totals: { manual: "12.7", auto: "23.3", walk: "2.0" },
+                tasks: [
+                    { no: "1", desc: "PICK THE HANDLE SUPPORT FROM RH HAND & SPRING SUPPORT FROM LH HAND , SET IN FIXTURE FOR GREASING", m: "1.3", a: "", w: "" },
+                    { no: "2", desc: "WALK", m: "", a: "", w: "1" },
+                    { no: "3", desc: "PICK THE INPUT PART UPR RAIL  BY RH HAND & VISUAL CHECK  FOR BOLT THREAD,SET IN M/C FIXTURE & TOUCH PUSH BUTTON", m: "2.4", a: "7.8", w: "" },
+                    { no: "4", desc: "WALK", m: "", a: "", w: "1" },
+                    { no: "5", desc: "PICK SPRING SUPPORT BY RH HAND , HANDLE SUPPORT BY LH HAND  FROM GREASING M/C FIXTURE", m: "1.0", a: "", w: "" },
+                    { no: "6", desc: "DO SUB ASSY & INSERT THE SUB ASSY IN UPPER RAIL BY BOTH HAND", m: "2.4", a: "", w: "" },
+                    { no: "7", desc: "PICK THE LOCK BAR BY RH HAND & SET IN SUB ASSY BY BOTH HAND.", m: "3.2", a: "", w: "" },
+                    { no: "8", desc: "PUT THE PART LOCK MECH. M/C  & TOUCH THE START BUTTON BY LH HAND", m: "2.4", a: "15.5", w: "" },
+                    { no: "9", desc: "MARU-A LOGO WILL HAS BEEN CHECK DURING STANDARDIZED WORK AUDIT", m: "", a: "", w: "" }
+                ]
+            },
+            p2: {
+                title: "LOWER RAIL GREASING &  SEMI AUTO",
+                totals: { manual: "12.4", auto: "31.0", walk: "3.7" },
+                tasks: [
+                    { no: "1", desc: "Loading the Sub Assy m/c Fixture & Touch The Start Button By LH Hand", m: "1.6", a: "16.5", w: "" },
+                    { no: "2", desc: "Pick the Input part By RH Hand from Bin Rack RH Side", m: "1.1", a: "", w: "" },
+                    { no: "3", desc: "Walk", m: "", a: "", w: "1.9" },
+                    { no: "4", desc: "Before the Lwr rail QR Code Check by Visual After Loading the Lwr Rail m/c Fixture  & Touch The Start Button By RH Hand", m: "2.1", a: "14.5", w: "" },
+                    { no: "5", desc: "Unload The Part From Machine By RH Hand", m: "1.0", a: "", w: "" },
+                    { no: "6", desc: "Part Visual Check For Greasing Status", m: "1.2", a: "", w: "" },
+                    { no: "7", desc: "Lwr Rail Insert in Upr Rail From Lock Mech. Machine By RH Hand", m: "1.7", a: "", w: "" },
+                    { no: "8", desc: "Unloaded The Part From Lock Mech. Machine By RH Hand & Put The Part Stand By RH Hand", m: "1.2", a: "", w: "" },
+                    { no: "9", desc: "Returned Walk For Loading The Part", m: "", a: "", w: "1.8" },
+                    { no: "10", desc: "Pick the Input part By LH Hand from Stand  LH Side", m: "1.0", a: "", w: "" },
+                    { no: "11", desc: "Wait For Complete The Process in Lwr Rail Greasing M/c", m: "1.5", a: "", w: "" }
+                ]
+            },
+            p3: {
+                title: "SEAT TRACK",
+                totals: { manual: "26.2", auto: "34.0", walk: "2.8" },
+                tasks: [
+                    { no: "1", desc: "Pick the Input part By LH Hand from Stand LH Side", m: "1.0", a: "", w: "" },
+                    { no: "2", desc: "Unloaded The Part From Seat Track-1 By rh hand & Put The WIP Stand", m: "1.0", a: "", w: "" },
+                    { no: "3", desc: "Loading the Sub Assy.part m/c fixture By Both Hand", m: "1.4", a: "", w: "" },
+                    { no: "4", desc: "Pick the Ball Guide,Place on block By Both Hand", m: "5.3", a: "", w: "" },
+                    { no: "5", desc: "Touch The Start Button By RH Hand", m: "1.0", a: "17.0", w: "" },
+                    { no: "6", desc: "Pick The Part From WIP Stand & Part Visual Check For Ball Guide Damage Both Hand", m: "1.4", a: "", w: "" },
+                    { no: "7", desc: "PICK THE New PART FROM STAND BY LH HAND", m: "1.1", a: "", w: "" },
+                    { no: "8", desc: "Walk For Seat Track-2", m: "", a: "", w: "1.3" },
+                    { no: "9", desc: "Put The New Part From  WIP Stand By  LH Hand", m: "1.0", a: "", w: "" },
+                    { no: "10", desc: "Put The Stand  Unloaded  Part Seat Track-1 By RH Hand", m: "1.0", a: "", w: "" },
+                    { no: "11", desc: "Unloaded The Part From Seat Track-2 By rh hand", m: "1.0", a: "", w: "" },
+                    { no: "12", desc: "Part Visual Check For Ball Guide Damage By Both Hand", m: "2.1", a: "", w: "" },
+                    { no: "13", desc: "Put The Stand  Unloaded  Part By RH Hand", m: "1.0", a: "", w: "" },
+                    { no: "14", desc: "Pick The New Part From WIP Stand By RH Hand & Loading the Sub Assy.part m/c fixture By Both Hand", m: "2.1", a: "", w: "" },
+                    { no: "15", desc: "Pick The Ball Guide , Place on Block By Both Hand.", m: "4.8", a: "", w: "" },
+                    { no: "16", desc: "Touch The Push Button By RH Hand & Walk Move To Next Cycle.", m: "1.0", a: "17.0", w: "1.5" },
+                    { no: "17", desc: "NEAR MISS CHECK DURING STANDARDIZED WORK AUDIT", m: "", a: "", w: "" }
+                ]
+            },
+            p4: {
+                title: "AD. BENDING & LIGHT EJECTOR ASSY",
+                totals: { manual: "15.2", auto: "9.0", walk: "0" },
+                tasks: [
+                    { no: "1", desc: "PICK THE INPUT PART FROM M/C RACK BY RH HAND RH SIDE &  TURN THE PART BY LH  FOR OPERATION", m: "1.5", a: "", w: "" },
+                    { no: "2", desc: "LOADING THE SUB ASSY. PART M/C FIXTURE & TOUCH THE PUSH BUTTON BY RH HAND & PICK THE SUB ASSY. FROM M/C FIXTURE BY LH HAND", m: "1.7", a: "9.0", w: "" },
+                    { no: "3", desc: "PICK THE LOWER PROTACTOR & SET IN RR SIDE OF PART BY RH HAND", m: "2.4", a: "", w: "" },
+                    { no: "4", desc: "PICK THE LIGHTER EJECTOR & SET IN PART BY RH HAND", m: "2.3", a: "", w: "" },
+                    { no: "5", desc: "PICK THE E- RING TOOL & TAKE E - RING BY RH HAND & SET IN PART", m: "3.0", a: "", w: "" },
+                    { no: "6", desc: "TURN THE LEVER RH SIDE BY RH HAND FOR LOCK THE PART & SHIFT THE LWR RAIL POSITION FOR FR.SIDE BY LH HAND", m: "3.3", a: "", w: "" },
+                    { no: "7", desc: "PICK THE PART FROM FIXTURE BY LH HAND & PUT THE PART WIP STAND BY LH HAND & WALK MOVE TO NEXT CYCLE", m: "1.0", a: "", w: "" }
+                ]
+            },
+            p5: {
+                title: "RR LIGHT EJECTOR ASSY(YHB)",
+                totals: { manual: "13.0", auto: "0", walk: "0" },
+                tasks: [
+                    { no: "1", desc: "PICK THE INPUT PART FROM M/C RACK BY RH HAND RH SIDE &  TURN THE PART BY LH  FOR OPERATION", m: "1.5", a: "", w: "" },
+                    { no: "2", desc: "PICK THE LOWER PROTACTOR & SET IN RR SIDE OF PART BY RH HAND", m: "2.4", a: "", w: "" },
+                    { no: "3", desc: "PICK THE LIGHTER EJECTOR & SET IN PART BY RH HAND", m: "2.3", a: "", w: "" },
+                    { no: "4", desc: "PICK THE E- RING TOOL & TAKE E - RING BY RH HAND & SET IN PART", m: "2.5", a: "", w: "" },
+                    { no: "5", desc: "TURN THE LEVER RH SIDE BY RH HAND FOR LOCK THE PART & SHIFT THE LWR RAIL POSITION FOR FR.SIDE BY LH HAND", m: "3.3", a: "", w: "" },
+                    { no: "6", desc: "PICK THE PART FROM FIXTURE BY LH HAND & PUT THE PART WIP STAND BY LH HAND & MOVE TO NEXT CYCLE", m: "1.0", a: "", w: "" }
+                ]
+            },
+            p6: {
+                title: "FR LIGHTER EJECTOR ASSY.& FR  LWR/UPR PROTACTOR FITMENT & MANUAL MOVEMENT OPERATION",
+                totals: { manual: "16.4", auto: "0", walk: "0" },
+                tasks: [
+                    { no: "1", desc: "PICK THE INPUT PART FROM FIXTURE BY RH HAND & TURN THE PART BY LH HAND", m: "1.1", a: "", w: "" },
+                    { no: "2", desc: "PICK THE FR LIGHTER EJECTOR,SET IN FR SIDE OF PART BY RH HAND & PICK THE E- RING TOOL & TAKE E - RING BY RH HAND & SET IN PART", m: "3.9", a: "", w: "" },
+                    { no: "3", desc: "PICK THE LOWER PROTACTOR & SET IN FR SIDE OF PART BY RH HAND", m: "2.1", a: "", w: "" },
+                    { no: "4", desc: "PART SET IN MOMENT FIXTURE , TOUCH THE START BUTTON BY BOTH HAND FOR  LOCK THE PART & E-RING FITMENT IN BOLT", m: "1.7", a: "", w: "" },
+                    { no: "5", desc: "SLIDE THE  PART LIFT THE LEVER (FOR NOISE) CHECK MOMENT BY BOTH HAND.(NO OF 1.5 CYCLE SLIDE) & SET PART ON SHIPPING POSITION , TOUCH BY BOTH HAND FOR UNLOCK  PART.", m: "4.6", a: "", w: "" },
+                    { no: "6", desc: "UNLOAD PART FROM FIXTURE BY LH HAND TRUN THE PART , PICK THE  UPPER PROTACTOR BY RH HAND & FIT IN PART & PUT THE PART ON WIP STAND BY LH HAND.", m: "3.0", a: "", w: "" }
+                ]
+            },
+            p7: {
+                title: "FR LIGHTER EJECTOR ASSY.& MANUAL MOVEMENT & UPR END CAP FITMENT",
+                totals: { manual: "15.2", auto: "0", walk: "0" },
+                tasks: [
+                    { no: "1", desc: "PICK THE INPUT PART FROM FIXTURE BY RH HAND & TURN THE PART BY LH HAND", m: "1.1", a: "", w: "" },
+                    { no: "2", desc: "PICK THE FR LIGHTER EJECTOR,SET IN FR SIDE OF PART BY RH HAND & PICK THE E- RING TOOL & TAKE E - RING BY RH HAND & SET IN PART", m: "3.9", a: "", w: "" },
+                    { no: "3", desc: "PICK THE LOWER PROTACTOR & SET IN FR SIDE OF PART BY RH HAND", m: "2.1", a: "", w: "" },
+                    { no: "4", desc: "PART SET IN MOMENT FIXTURE , TOUCH THE START BUTTON BY BOTH HAND FOR  LOCK THE PART & E-RING FITMENT IN BOLT", m: "1.7", a: "", w: "" },
+                    { no: "5", desc: "SLIDE THE  PART LIFT THE LEVER (FOR NOISE) CHECK MOMENT BY BOTH HAND.(NO OF 1.5 CYCLE SLIDE) & SET PART ON SHIPPING POSITION , TOUCH BY BOTH HAND FOR UNLOCK  PART.", m: "4.6", a: "", w: "" },
+                    { no: "6", desc: "UNLOAD PART FROM FIXTURE BY LH HAND & PUT THE PART ON WIP STAND BY LH HAND.", m: "1.8", a: "", w: "" }
+                ]
+            },
+            p8: {
+                title: "HARNESS BKT STACKING & FINAL INSPECTION",
+                totals: { manual: "13.5", auto: "10.0", walk: "1.0" },
+                tasks: [
+                    { no: "1", desc: "PICK THE HARNESS BKT. BY RH HAND & SET THE FIXTURE BY LH HAND.", m: "1.0", a: "", w: "" },
+                    { no: "2", desc: "PICK THE GUN BY RH HAND , HOLD BKT BY LH , DO FRIST RIVET STACKING , DURING STACKING PICK THE POP RIVET BY LH HAND .", m: "2.0", a: "", w: "" },
+                    { no: "3", desc: "INSERT THE RIVET , DO THE SECOND STACKING , TAKE POP RIVET & INSERT IN GUN", m: "2.0", a: "", w: "" },
+                    { no: "4", desc: "PICK RIVETED PART & ONE STEP WALK FOR NEXT PROCESS", m: "1.0", a: "", w: "" },
+                    { no: "5", desc: "PART LOAD BY LH HAND & TOUCH THE BUTTON BY RH HAND", m: "2.0", a: "10.0", w: "" },
+                    { no: "6", desc: "PICK THE UNLODED PART BY LH HAND & VISUAL CHECK , DO THE MARKING ON PART & PART  PUT ON FG BIN & WALK MOVE TO NEXT CYCLE", m: "5.5", a: "", w: "" },
+                    { no: "7", desc: "INSPECTION (I) LOGO WILL HAS BEEN CHECK DURING STANDARDIZED WORK AUDIT", m: "", a: "", w: "" }
+                ]
+            },
+            p9: {
+                title: "FINAL INSPECTION",
+                totals: { manual: "12.5", auto: "10.0", walk: "0.5" },
+                tasks: [
+                    { no: "1", desc: "PICK THE INPUT PART FROM WIP STAND BY LH HAND", m: "1.0", a: "", w: "" },
+                    { no: "2", desc: "PICK THE  UPPER PROTACTOR BY RH HAND & SET IN PART", m: "4.0", a: "", w: "" },
+                    { no: "3", desc: "PART LOAD FROM M/C FIXTURE BY LH HAND & TOUCH THE BUTTON BY RH HAND", m: "2.0", a: "10.0", w: "" },
+                    { no: "4", desc: "PICK THE UNLODED PART BY LH HAND & VISUAL CHECK , DO THE MARKING ON PART & PART  PUT ON FG BIN & WALK MOVE TO NEXT CYCLE", m: "5.5", a: "", w: "" },
+                    { no: "5", desc: "INSPECTION (I) LOGO WILL HAS BEEN CHECK DURING STANDARDIZED WORK AUDIT", m: "", a: "", w: "" }
+                ]
+            }
+        };
+
+        // Function to toggle ✓ and ✗ marks
+        function toggleCheck(el) {
+            if (el.innerHTML === '') el.innerHTML = '✓';
+            else if (el.innerHTML === '✓') {
+                el.innerHTML = '✗';
+                el.style.color = '#d32f2f'; // Red color for cross
+            } else {
+                el.innerHTML = '';
+                el.style.color = '#000';
+            }
+        }
+
+        function loadProcess() {
+            const selector = document.getElementById('processDropdown').value;
+            const data = processData[selector];
+
+            // Update Title
+            document.getElementById('processTitleDisplay').innerText = data.title;
+
+            // Update Totals
+            document.getElementById('totalManual').value = data.totals.manual;
+            document.getElementById('totalAuto').value = data.totals.auto;
+            document.getElementById('totalWalk').value = data.totals.walk;
+
+            // Generate Task Rows
+            const tbody = document.getElementById('taskTableBody');
+            tbody.innerHTML = '';
+
+            for (let i = 0; i < 18; i++) {
+                let tr = document.createElement('tr');
+                if (i < data.tasks.length && data.tasks[i].desc !== "") {
+                    let task = data.tasks[i];
+
+                    let html = `
+          <td class="bold">${task.no}</td>
+          <td class="desc-col">${task.desc}</td>
+          <td><input type="text" class="inp-trans" value="${task.m}"></td>
+          <td><input type="text" class="inp-trans" value="${task.a}"></td>
+          <td><input type="text" class="inp-trans" value="${task.w}"></td>
+        `;
+                    // 31 empty date cells with clickable tick/cross
+                    for (let d = 1; d <= 31; d++) {
+                        html += `<td class="check-box" onclick="toggleCheck(this)"></td>`;
+                    }
+                    tr.innerHTML = html;
+                } else {
+                    // Empty placeholder rows to maintain height
+                    let html = `<td></td><td></td><td></td><td></td><td></td>`;
+                    for (let d = 1; d <= 31; d++) {
+                        html += `<td class="check-box" onclick="toggleCheck(this)"></td>`;
+                    }
+                    tr.innerHTML = html;
+                }
+                tbody.appendChild(tr);
+            }
+        }
+
+        // Load default on start
+        window.onload = loadProcess;
+    </script>
+
+</body>
+
+</html>

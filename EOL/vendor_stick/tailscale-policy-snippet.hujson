@@ -1,0 +1,21 @@
+// Parts to MERGE into the tailnet policy (Tailscale admin > Access controls). Do not paste over the whole file:
+// show the current policy first so it can be merged without cutting anyone's access.
+{
+  // Admins may put the vendor-stick tag on a device (the stick gets it when you approve its login).
+  "tagOwners": {
+    "tag:vendor-stick": ["autogroup:admin"],
+  },
+
+  "hosts": {
+    "plant-server": "100.121.68.19",
+  },
+
+  "acls": [
+    // Your own logged-in devices keep full access. This REPLACES the default allow-all rule
+    // ({"src": ["*"], "dst": ["*:*"]}), which would otherwise let the stick go everywhere too.
+    {"action": "accept", "src": ["autogroup:member"], "dst": ["*:*"]},
+
+    // The vendor stick may open ONE thing: the MES port on the plant server. Nothing else on the tailnet.
+    {"action": "accept", "src": ["tag:vendor-stick"], "dst": ["plant-server:5656"]},
+  ],
+}

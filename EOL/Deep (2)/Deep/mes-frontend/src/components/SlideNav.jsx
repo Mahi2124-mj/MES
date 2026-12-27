@@ -2,6 +2,15 @@ import { useState, useEffect, useRef } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import { versionStatus } from "../api/appVersion";
+import ThemePopup from "./ThemePopup";
+import { THEME_CHOICES, useThemeChoice } from "../utils/theme";
+import { setPlant } from "../utils/plant";
+import { hasUnsavedWork } from "../utils/safeReload";
+
+// 2026-11-27 (operator): "theme ka button setting se bahar nikal kar main menu me inbox ke neeche rakh
+// de aur uspar tap karne par popup khule jisme teeno button ho".  Every role sees it; it sits right
+// under Inbox (or at the end of the first section when there is no Inbox) and opens ThemePopup.
+const THEME_ITEM = { key: "theme", label: "Theme", icon: "🌓", action: "theme" };
 
 // Static nav structure.  The Department Panel item is injected
 // dynamically below because its label depends on the logged-in
@@ -19,13 +28,25 @@ export const NAV_ITEMS = [
     items: [
       { key: "dashboard",        label: "Dashboard",        icon: "/dashboard-icon.png",     iconImg: true, path: "/dashboard" },
       { key: "historical",       label: "Historical Data",  icon: "/historical-icon.png",    iconImg: true, path: "/historical" },
+      // 2026-12-11 — Load Capacity: lost time -> extra parts per zone / line
+      { key: "load-capacity",    label: "Load Capacity",    icon: "📈",                      path: "/load-capacity" },
       { key: "peff-sheet",       label: "Hourly Sheet",     icon: "📄",                      path: "/peff-sheet" },
       { key: "process-graphs",   label: "Process Graphs",   icon: "📊",                      path: "/process-graphs" },
       { key: "shift-allocation", label: "Shift Allocation", icon: "👥",                      path: "/shift-allocation" },
       { key: "shift-compile",    label: "Shift Compile",    icon: "🗂",                       path: "/shift-compile" },
       { key: "plant-overview",   label: "Plant Overview",   icon: "🏭",                      path: "/plant-overview" },
+      // 2026-12-02 — the Sales Cockpit (sales forecast, FN plans, capacity, manpower)
+      { key: "sales-cockpit",    label: "Sales Cockpit",    icon: "💹",                      path: "/sales-cockpit" },
+      // 2026-12-02 — SWCT Live: YNC-SS Seat Track, every cycle element by element (camera + PLC)
+      { key: "swct-live",        label: "SWCT Live (YNC)",  icon: "⏱",                       path: "/swct-live" },
+      // 2026-12-02 — SWCT Pareto: which element loses the most time against SWCT (YNC-SS Seat Track)
+      { key: "swct-pareto",      label: "SWCT Pareto (YNC)", icon: "📊",                      path: "/swct-pareto" },
       { key: "shift-calculator", label: "Shift Calculator", icon: "🧮",                      path: "/shift-calculator" },
       { key: "operators",        label: "Employee Master",  icon: "🪪",                      path: "/operators" },
+      // 2026-11-14 — every employee (staff / FTE / contract) in one editable list
+      { key: "manpower-data",    label: "Manpower Data",    icon: "📋",                      path: "/manpower-data" },
+      // 2026-12-03 — HRMS Attendance: In / Out and status from the HRMS API, and who the API does not send
+      { key: "hrms-attendance",  label: "HRMS Attendance",  icon: "🕘",                      path: "/hrms-attendance" },
       // 2026-05-14 — Kanban Dispatch + Heijunka Schedule hidden for all
       // users; pages still WIP, will re-enable after the operator flow
       // is finalised.  Routes also disabled in App.jsx so URL access
@@ -45,14 +66,25 @@ export const NAV_ITEMS = [
       // canAccess(item.key) below, so only users who actually hold the
       // permission see it.
       { key: "comments-history", label: "Comments History", icon: "💬",                      path: "/comments-history" },
+      //  2026-12-04 — Part Status (part code -> OK / load cell NG / Red Bin locked).  In the base list
+      //  so a grant works for any role; admins see it in their Quality section instead.
+      { key: "part-status",      label: "Part Status",      icon: "🔎",                      path: "/part-status" },
       { key: "andon-history",    label: "Andon History",    icon: "🚦",                      path: "/andon-history" },
       //  2026-09-27 — operator: Fault History belongs to PRODUCTION, not Admin.
       { key: "fault-history",    label: "Fault History",    icon: "⚠",                       path: "/fault-history" },
       //  2026-11-12 — Line Rejection moved off the menu into Control Board →
       //  Back side (operator); /line-rejection itself still works.
+      //  2026-12-16 — Red Bin Entry: the Red Bin portal's Rejection Entry form, saved into Red Bin.
+      { key: "redbin-entry",     label: "Red Bin Entry",    icon: "🟥",                      path: "/redbin-entry" },
       { key: "prod-breakdown-slip", label: "Breakdown Slip", icon: "🧯",                   path: "/prod-breakdown-slip" },
       { key: "control-board",    label: "Control Board",    icon: "🗒",                       path: "/control-board" },
       { key: "control-board-view", label: "Control Board View", icon: "🖥",                   path: "/control-board-view" },
+      // 2026-12-23 (operator) — Thin Rec management dashboard; shown to whoever may open Control Board View
+      { key: "thin-rec", perm: "control-board-view", label: "Thin Rec", icon: "🖥",          path: "/thin-rec" },
+      // 2026-11-14 — the operator's Change Information Note format (entries not saved)
+      { key: "change-info-note", label: "CIN & OJT", icon: "📝",               path: "/change-info-note" },
+      // 2026-11-23 — Hourly Sheets waiting for the shift in-charge's approval (zone-wise)
+      { key: "awaiting-approval", label: "Awaiting Approval", icon: "✅",                    path: "/awaiting-approval" },
       // 2026-11-13 — cycle videos a supervisor saved for the line meeting (10 days)
       { key: "meeting-videos",   label: "Local Meeting Video", icon: "🎬",                    path: "/meeting-videos" },
       { key: "my-escalations",   label: "Inbox",            icon: "🔔",                      path: "/my-escalations" },
@@ -106,9 +138,21 @@ export const NAV_ITEMS = [
   },
 ];
 
+// the menu with Theme right under Inbox (or at the end of the first section without an Inbox)
+function withTheme(groups) {
+  const out = groups.map(g => ({ ...g, items: [...g.items] }));
+  const g = out.find(x => x.items.some(i => i.key === "my-escalations")) || out[0];
+  if (!g) return out;
+  const at = g.items.findIndex(i => i.key === "my-escalations");
+  g.items.splice(at >= 0 ? at + 1 : g.items.length, 0, THEME_ITEM);
+  return out;
+}
+
 export default function SlideNav({ hideTrigger = false, raise = false }) {
   const [open, setOpen] = useState(false);
   const { user, token, logout, canAccess, isAdmin, isDepartment, isProduction, theme } = useAuth();
+  const [themeOpen, setThemeOpen] = useState(false);
+  const [themeNow] = useThemeChoice();
   const [escCount, setEscCount] = useState(0);   // pending escalations at my level (reminder badge)
   const navigate  = useNavigate();
   const location  = useLocation();
@@ -128,7 +172,7 @@ export default function SlideNav({ hideTrigger = false, raise = false }) {
   //                         + CAPA items.
   //
   //   anyone else        : the static NAV_ITEMS as-is.
-  const navItems = (() => {
+  const navItems = withTheme((() => {
     if (isAdmin) {
       // Reuse the SAME PNG icons Production uses so the two Dashboard /
       // Historical entries read symmetrically — the role-based theme
@@ -137,15 +181,10 @@ export default function SlideNav({ hideTrigger = false, raise = false }) {
       const adminMaint = {
         section: "Maintenance",
         items: [
-          { key: "maintenance-dashboard",   label: "Maintenance Dashboard", icon: "/dashboard-icon.png",  iconImg: true, path: "/maintenance-dashboard" },
-          { key: "maintenance-historical",  label: "Historical Data",       icon: "/historical-icon.png", iconImg: true, path: "/maintenance-historical" },
-          { key: "maintenance-capa",        label: "CAPA",                  icon: "🛡",                   path: "/maintenance-capa" },
-          { key: "maintenance-deviations",  label: "Deviations",            icon: "⚠",                    path: "/maintenance-deviations" },
           { key: "maintenance-poka-yoke",   label: "Poka Yoke",             icon: "🔍",                   path: "/maintenance-poka-yoke" },
-          { key: "maintenance-logbook",     label: "Log Book",              icon: "📒",                   path: "/maintenance-logbook" },
-          { key: "maintenance-pm",          label: "Preventive Maint.",     icon: "🛠",                   path: "/maintenance-pm" },
           { key: "maintenance-air-flow",    label: "Air Flow",              icon: "💨",                   path: "/maintenance-air-flow" },
           { key: "maintenance-predictive",  label: "Predictive Maintenance", icon: "📡",                  path: "/maintenance-predictive" },
+          { key: "maintenance-robot-teach", label: "Robot Teach Log",        icon: "🤖",                  path: "/maintenance-robot-teach" },
         ],
       };
       const adminQual = {
@@ -155,13 +194,16 @@ export default function SlideNav({ hideTrigger = false, raise = false }) {
           { key: "quality-deviations",  label: "Quality Deviation", icon: "⚠",                   path: "/quality-deviations" },
           { key: "sa-fi-history",       label: "SA / FI History",   icon: "🧾",                  path: "/sa-fi-history" },
           { key: "redbin-lock",         label: "Red Bin Lock",      icon: "🔒",                  path: "/redbin-lock" },
+          { key: "final-reject-bits",   label: "Final Reject Bits", icon: "🚦",                  path: "/final-reject-bits" },
+          { key: "part-status",         label: "Part Status",       icon: "🔎",                  path: "/part-status" },
           { key: "weld-monitor",        label: "Weld Monitor",      icon: "⚡",                   path: "/weld-monitor" },
           // comments-history moved to the base NAV_ITEMS (see there) so every
           // role can surface it via Page Permissions; admin now picks it up
           // from the Production block instead of a duplicate entry here.
         ],
       };
-      return [NAV_ITEMS[0], adminMaint, adminQual, ...NAV_ITEMS.slice(1)];
+      const adminProd = { ...NAV_ITEMS[0], items: NAV_ITEMS[0].items.filter((i) => i.key !== "part-status") };
+      return [adminProd, adminMaint, adminQual, ...NAV_ITEMS.slice(1)];
     }
 
     // Production user (role='production', not a department) — gets the
@@ -228,41 +270,10 @@ export default function SlideNav({ hideTrigger = false, raise = false }) {
       }];
       if (slug === "maintenance") {
         workItems.push({
-          key:     "maintenance-historical",
-          label:   "Historical Data",
-          icon:    "/historical-icon.png",
-          iconImg: true,
-          path:    "/maintenance-historical",
-        });
-        workItems.push({
-          key:    "maintenance-capa",
-          label:  "CAPA",
-          icon:   "🛡",
-          path:   "/maintenance-capa",
-        });
-        workItems.push({
-          key:    "maintenance-deviations",
-          label:  "Deviations",
-          icon:   "⚠",
-          path:   "/maintenance-deviations",
-        });
-        workItems.push({
           key:    "maintenance-poka-yoke",
           label:  "Poka Yoke",
           icon:   "🔍",
           path:   "/maintenance-poka-yoke",
-        });
-        workItems.push({
-          key:    "maintenance-logbook",
-          label:  "Log Book",
-          icon:   "📒",
-          path:   "/maintenance-logbook",
-        });
-        workItems.push({
-          key:    "maintenance-pm",
-          label:  "Preventive Maint.",
-          icon:   "🛠",
-          path:   "/maintenance-pm",
         });
         workItems.push({
           key:    "maintenance-air-flow",
@@ -275,6 +286,12 @@ export default function SlideNav({ hideTrigger = false, raise = false }) {
           label:  "Predictive Maintenance",
           icon:   "📡",
           path:   "/maintenance-predictive",
+        });
+        workItems.push({                       // 2026-12-12
+          key:    "maintenance-robot-teach",
+          label:  "Robot Teach Log",
+          icon:   "🤖",
+          path:   "/maintenance-robot-teach",
         });
       }
       if (slug === "quality") {
@@ -300,6 +317,20 @@ export default function SlideNav({ hideTrigger = false, raise = false }) {
           label: "Red Bin Lock",
           icon:  "🔒",
           path:  "/redbin-lock",
+        });
+        // 2026-12-04 — Final Reject Bits (SS Final Load Cell NG / Red Bin bits)
+        workItems.push({
+          key:   "final-reject-bits",
+          label: "Final Reject Bits",
+          icon:  "🚦",
+          path:  "/final-reject-bits",
+        });
+        // 2026-12-04 — Part Status (part code -> OK / load cell NG / Red Bin locked)
+        workItems.push({
+          key:   "part-status",
+          label: "Part Status",
+          icon:  "🔎",
+          path:  "/part-status",
         });
         // 2026-11-12 — Line Rejection now opens from Control Board → Back side.
         // 2026-05-27 — Comments History (per-cycle + NG remarks
@@ -335,7 +366,7 @@ export default function SlideNav({ hideTrigger = false, raise = false }) {
     };
 
     return [workSection, configSection, ...NAV_ITEMS.slice(1)];
-  })();
+  })());
 
   // Close on outside click
   useEffect(() => {
@@ -392,16 +423,24 @@ export default function SlideNav({ hideTrigger = false, raise = false }) {
     if (path === "/admin/maintenance")       return location.pathname === "/admin/maintenance";
     if (path === "/admin/quality")           return location.pathname === "/admin/quality";
     if (path === "/department-panel")        return location.pathname.startsWith("/department-panel");
-    if (path === "/maintenance-dashboard")   return location.pathname.startsWith("/maintenance-dashboard");
-    if (path === "/maintenance-historical")  return location.pathname.startsWith("/maintenance-historical");
-    if (path === "/maintenance-capa")        return location.pathname.startsWith("/maintenance-capa");
-    if (path === "/maintenance-deviations")  return location.pathname.startsWith("/maintenance-deviations");
     if (path === "/maintenance-poka-yoke")   return location.pathname.startsWith("/maintenance-poka-yoke");
     if (path === "/process-graphs")          return location.pathname.startsWith("/process-graphs");
     if (path === "/quality-dashboard")       return location.pathname.startsWith("/quality-dashboard");
     if (path === "/quality-deviations")      return location.pathname.startsWith("/quality-deviations");
     if (path === "/comments-history")        return location.pathname.startsWith("/comments-history");
     return location.pathname === path;
+  };
+
+  // 2026-12-21 — two plants: keep the pick (utils/plant.js) and reload so every page and list loads that plant.
+  const switchPlant = (id, el) => {
+    if (String(id) === String(user?.plantId || 1)) return;
+    try { el && el.blur(); } catch { /* ignore */ }      // the switch itself is not unsaved work
+    if (hasUnsavedWork() && !window.confirm("This page may have unsaved changes. Switch plant anyway?")) {
+      if (el) el.value = String(user?.plantId || 1);
+      return;
+    }
+    setPlant(id);
+    window.location.reload();
   };
 
   const roleLabel = () => {
@@ -475,7 +514,10 @@ export default function SlideNav({ hideTrigger = false, raise = false }) {
           top: 0,
           left: 0,
           width: 260,
-          height: "calc(100vh - 0px)",
+          // 2026-11-23 (operator, phone browser) — pinned to the top AND bottom of the
+          // screen: 100vh is the height WITHOUT the browser's address bar, so with the
+          // bar showing the drawer's foot (Web app · Sign out) sat below the screen
+          bottom: 0,
           background: "var(--bg-secondary, #ffffff)",
           borderRight: "1px solid var(--border, #e2e8f0)",
           boxShadow: "4px 0 32px rgba(0,0,0,0.15)",
@@ -540,6 +582,21 @@ export default function SlideNav({ hideTrigger = false, raise = false }) {
               </div>
             </div>
           </div>
+          {/* 2026-12-21 — two plants: admin / plant head switch the plant here; other logins see theirs. */}
+          {Array.isArray(user?.plants) && user.plants.length > 1 && (
+            <div style={{ marginTop: 8, display: "flex", alignItems: "center", gap: 8 }}>
+              <span style={{ fontSize: 10, fontWeight: 700, color: "rgba(255,255,255,0.65)", letterSpacing: ".06em" }}>PLANT</span>
+              {user.canSwitchPlant ? (
+                <select data-no-unsaved="" value={user.plantId || 1} onChange={e => switchPlant(e.target.value, e.target)}
+                        style={{ flex: 1, padding: "5px 8px", borderRadius: 6, border: "1px solid rgba(255,255,255,0.35)",
+                                 background: "rgba(255,255,255,0.14)", color: "#fff", fontSize: 12, fontWeight: 700 }}>
+                  {user.plants.map(p => <option key={p.id} value={p.id} style={{ color: "#0f172a" }}>{p.name}</option>)}
+                </select>
+              ) : (
+                <span style={{ fontSize: 12, fontWeight: 700, color: "#fff" }}>{user.plantName}</span>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Nav items */}
@@ -549,7 +606,7 @@ export default function SlideNav({ hideTrigger = false, raise = false }) {
             if (group.adminOnly && !isAdmin) return null;
 
             // Filter items by role
-            const visibleItems = group.items.filter(item => item.external || canAccess(item.key));
+            const visibleItems = group.items.filter(item => item.external || item.action || canAccess(item.perm || item.key));
             if (visibleItems.length === 0) return null;
 
             return (
@@ -568,7 +625,9 @@ export default function SlideNav({ hideTrigger = false, raise = false }) {
                   return (
                     <button
                       key={item.key}
-                      onClick={() => item.external ? (window.open(item.url, "_blank", "noopener"), setOpen(false)) : go(item.path)}
+                      data-nav={item.key}
+                      onClick={() => item.action === "theme" ? (setOpen(false), setThemeOpen(true))
+                        : item.external ? (window.open(item.url, "_blank", "noopener"), setOpen(false)) : go(item.path)}
                       style={{
                         display: "flex", alignItems: "center", gap: 12,
                         width: "calc(100% - 24px)",
@@ -607,6 +666,10 @@ export default function SlideNav({ hideTrigger = false, raise = false }) {
                                        borderRadius: 9, background: "#dc2626", color: "#fff",
                                        fontSize: 11, fontWeight: 800, display: "inline-flex",
                                        alignItems: "center", justifyContent: "center" }}>{escCount}</span>
+                      )}
+                      {item.action === "theme" && (
+                        <span data-theme-now style={{ marginLeft: "auto", fontSize: 11, fontWeight: 600, color: "var(--text-muted, #64748b)" }}>
+                          {(THEME_CHOICES.find(c => c.key === themeNow) || THEME_CHOICES[0]).label}</span>
                       )}
                       {active && item.key !== "my-escalations" && (
                         <span style={{
@@ -673,6 +736,8 @@ export default function SlideNav({ hideTrigger = false, raise = false }) {
           </button>
         </div>
       </div>
+
+      {themeOpen && <ThemePopup accent={theme.accent} onClose={() => setThemeOpen(false)} />}
 
       <style>{`
         @keyframes fadeIn { from { opacity:0 } to { opacity:1 } }

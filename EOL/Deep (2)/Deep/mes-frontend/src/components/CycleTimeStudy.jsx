@@ -9,6 +9,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { api } from "../api/client";
 import { useAuth } from "../context/AuthContext";
+import DateInput from "./DateInput";
+import ZoneSelect from "./ZoneSelect";   // 25-Dec-2026: one zone = picked + fixed
 
 const pad2 = (n) => String(n).padStart(2, "0");
 const toLocal = (d) =>
@@ -149,15 +151,15 @@ export default function CycleTimeStudy() {
       <div style={{ display: "flex", gap: 14, flexWrap: "wrap", marginBottom: 12, alignItems: "flex-end" }}>
         <div className="ff" style={{ minWidth: 150 }}>
           <label>Section</label>
-          <select value={zoneId} onChange={e => { setZoneId(e.target.value); setLineId(""); }}>
-            <option value="">All sections</option>
+          <ZoneSelect value={zoneId} onChange={e => { setZoneId(e.target.value); setLineId(""); }}>
+            <option value="">Select section</option>
             {zones.map(z => <option key={z.id} value={z.id}>{z.zone_name || z.name}</option>)}
-          </select>
+          </ZoneSelect>
         </div>
         <div className="ff" style={{ minWidth: 160 }}>
           <label>Line</label>
-          <select value={lineId} onChange={e => setLineId(e.target.value)}>
-            <option value="">Select line</option>
+          <select value={lineId} onChange={e => setLineId(e.target.value)} disabled={!zoneId}>
+            <option value="">{zoneId ? "Select line" : "Pick a section first"}</option>
             {zoneLines.map(l => <option key={l.id} value={l.id}>{l.line_name}</option>)}
           </select>
         </div>
@@ -181,7 +183,7 @@ export default function CycleTimeStudy() {
         </div>
         <div className="ff" style={{ minWidth: 140 }}>
           <label>Shift date</label>
-          <input type="date" value={shiftDate}
+          <DateInput value={shiftDate}
                  onChange={e => { setShiftDate(e.target.value); if (shiftSel) applyShift(shiftSel, e.target.value); }} />
         </div>
         <div className="ff" style={{ minWidth: 150 }}>
@@ -203,11 +205,11 @@ export default function CycleTimeStudy() {
         </div>
         <div className="ff" style={{ minWidth: 190 }}>
           <label>From</label>
-          <input type="datetime-local" value={from} onChange={e => { setFrom(e.target.value); setShiftSel(""); }} />
+          <DateInput type="datetime-local" value={from} onChange={e => { setFrom(e.target.value); setShiftSel(""); }} />
         </div>
         <div className="ff" style={{ minWidth: 190 }}>
           <label>To</label>
-          <input type="datetime-local" value={to} onChange={e => { setTo(e.target.value); setShiftSel(""); }} />
+          <DateInput type="datetime-local" value={to} onChange={e => { setTo(e.target.value); setShiftSel(""); }} />
         </div>
         <button onClick={run} disabled={loading} style={{ padding: "11px 20px", borderRadius: 8, border: "none",
                 background: "#1e3a8a", color: "#fff", fontWeight: 800, cursor: "pointer" }}>

@@ -1,12 +1,16 @@
-import { useState, useEffect, useRef, useCallback, useMemo, lazy, Suspense } from "react";
+import { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, lazy, Suspense } from "react";
 import { createPortal }                                       from "react-dom";
 import { useParams, useNavigate } from "react-router-dom";
 import { startTimer } from "../api/timing";
 import axios from "axios";
 import VideoProgressBar from "../components/VideoProgressBar";
 import { CombinedRobotCharts } from "../components/CombinedMachineView";
+import { isOverCt, ctLimit } from "../utils/ctTolerance";   // 2026-12-18: green up to ideal + 0.1 s
+import { fmtDate } from "../utils/dateFmt";
 import SlideNav from "../components/SlideNav";
 import ControlBoardViewDocs from "./ControlBoardViewDocs";
+import { LanRefreshSlot } from "../components/LanRefresh";
+import { useAuth } from "../context/AuthContext";
 // 2026-10-16 — full breakdown slip from the Loss Remark card (loaded on first use)
 const BreakdownSlipPaper = lazy(() => import("../components/BreakdownSlipPaper"));
 
@@ -202,6 +206,8 @@ const STATUS_CLR = {
   "SPEED_LOSS":    "#22c55e",
   "SPEED LOSS":    "#22c55e",
   "BREAK":         "#7dd3fc",
+  // 2026-11-30 — between shifts, once closed on Shift Compile (operator: orange)
+  "SHIFT CLOSED":  "#f97316",
 };
 
 // Speed loss always renders green on the timeline bar
@@ -214,14 +220,633 @@ function getStatusColor(st) {
   return STATUS_CLR[up] || "#94a3b8";
 }
 
+// ─── CT distribution KPI tile (2026-11-23, operator) ─────────────────
+// "CT distribution graph me right side me khali space hai, usme ek badi tile,
+// andar 4 tiles — 2 upar, 2 neeche".  Four figures for the chart's 30 days:
+//   Within ideal %  (cycles · over %)      Mean CT  (P95 · perf = ideal ÷ mean)
+//   Slow CT loss h  (~parts · slow cycles)  Spread ±sd (very short · very long)
+// 2026-11-23 (operator: "bilkul exact and accurate") — the figures come from
+// GET /api/lines/{id}/ct-kpi, worked out on the server from every cycle (not
+// from the chart's 0.1 s buckets), each cycle against the ideal CT of the
+// model running when it was made.  Cycles of 60 s or more are left out, as in
+// the chart.
+
+// Where the tile can sit: the largest box in the plot that no bar, guide line
+// or guide label reaches — beside the slow tail on the right first, else on
+// the left.  Chart px (= CSS px of the canvas box).  null = no room.
+// 2026-11-25 (operator: "panel pe bhi same format") — the LAN panel (30.20)
+// draws no text under 8 px (Android WebView minimum font size), so the 2 x 2
+// small-card tile clipped its names there.  A small card (plot < 300 px) now
+// shows the SAME tiles as the wide card (full names, Mean | P95, one bottom
+// line) as ONE column of four at the right edge, sized for 8 px text with the
+// panel's own font widths (widest name "SLOW CT LOSS (> model CT)" 110 px).
+// No room for the column: the 2 x 2 compact tile as before, sized for 8 px.
+const KPI_COL_W = 136, KPI_COL_H = 191;   // 4 tiles of 44 px (8 px names, 12 px values)
+const kpiSmall = a => a.right - a.left < 300;
+function kpiLimits(a, mode = "grid") {
+  if (mode === "col") return { minW: KPI_COL_W, maxW: KPI_COL_W, minH: KPI_COL_H, maxH: KPI_COL_H };
+  if (mode === "compact") return { minW: 144, maxW: 144, minH: 114, maxH: Math.min(114, a.bottom - a.top - 8) };
+  const plotW = a.right - a.left, plotH = a.bottom - a.top, small = plotW < 300;
+  // a small card needs a taller box (two-line names and figures) and may be narrower
+  // 2026-11-23 (operator: "tiles kafi badi, khali space") — capped near the
+  // content size: 350 x 176 on a wide card, 140 high on a small one
+  // 2026-11-25 (operator photo of the panel: "tiles kafi badi, font chhota,
+  // extreme right") — smaller again: 290 x 146 wide card, 120 x 108 small card
+  // (120 = the narrowest where every tile name stays on one line)
+  const minW = small ? 104 : Math.min(160, Math.max(104, plotW * 0.34)), minH = small ? 96 : 84;
+  return { minW, minH, maxW: Math.min(small ? 120 : 290, Math.max(minW, plotW * (small ? 0.7 : 0.55))),
+           maxH: Math.min(small ? 108 : 146, plotH - 8) };
+}
+
+// 2026-11-25 (operator: "extreme right side") — the tile's right edge sits at
+// the card's right edge (6 px in), past the plot's own right padding.  The
+// chart box is inset 6 px in the card (was 12, "plot area chauda"), so the
+// tile ends at the canvas edge.
+const kpiRight = chart => chart.width;
+
+function fitKpiRoom(chart, mode = "grid") {
+  const a = chart.chartArea, xs = chart.scales.x, ys = chart.scales.y, lv = chart.$live;
+  if (!a || !xs || !ys || !lv) return null;
+  const counts = lv.counts, n = counts.length;
+  const { minW, minH, maxW, maxH } = kpiLimits(a, mode);
+  if (maxH < minH) return null;
+  const half = n > 1 ? Math.abs(xs.getPixelForValue(1) - xs.getPixelForValue(0)) / 2 + 1 : 4;
+  const obs = [...(chart.$obst || [])];
+  for (let i = 0; i < n; i++) {
+    if (counts[i] > 0) { const x = xs.getPixelForValue(i); obs.push({ x1: x - half, x2: x + half, y1: ys.getPixelForValue(counts[i]) }); }
+  }
+  const G = 6, L = a.left + 3, R = kpiRight(chart);
+  let best = null;
+  // the column slides down from the top to the first band clear of the guide
+  // labels and the bars (it is nearly as tall as the plot); the grid tries
+  // the top and just under the labels, as before
+  const tys = [a.top + 3, a.top + 34];
+  if (mode === "col") { tys.length = 0; for (let t = a.top + 3; t + minH + 4 <= a.bottom; t += 2) tys.push(t); }
+  for (const ty of tys) {
+    for (let h = Math.min(maxH, a.bottom - 6 - ty); h >= minH; h -= 6) {
+      const yb = ty + h + 4;
+      let r0 = L, l1 = R;
+      for (const o of obs) {
+        if (o.y1 >= yb || (o.y2 != null && o.y2 < ty)) continue;   // clear of this band
+        r0 = Math.max(r0, o.x2 + G);
+        l1 = Math.min(l1, o.x1 - G);
+      }
+      // area, but a box much taller than wide loses
+      const sc = (w, side) => w * h * Math.min(1, w / h / 0.75) ** 2 * (side === "left" ? 0.9 : 1);
+      const wr = Math.min(R - r0, maxW), wl = Math.min(l1 - L, maxW);
+      if (wr >= minW && (!best || sc(wr, "right") > best.score)) best = { x: R - wr, y: ty, w: wr, h, score: sc(wr, "right"), side: "right" };
+      if (wl >= minW && (!best || sc(wl, "left") > best.score)) best = { x: L, y: ty, w: wl, h, score: sc(wl, "left"), side: "left" };
+    }
+  }
+  return best && { x: Math.round(best.x), y: Math.round(best.y), w: Math.round(best.w), h: Math.round(best.h), side: best.side, mode };
+}
+
+// No box because the bars are too tall (there is width beside the guide
+// lines): the y-axis top that puts the bars under a minimum box at the right,
+// or null (no width there either, or the chart would be squashed past 4x).
+function kpiHeadroom(chart, mode = "grid") {
+  const a = chart.chartArea, xs = chart.scales.x, ys = chart.scales.y, lv = chart.$live;
+  if (!a || !xs || !ys || !lv || !lv.counts.length) return null;
+  const { minW, minH } = kpiLimits(a, mode);
+  const ty = a.top + 34, yb = ty + minH + 6, R = kpiRight(chart);
+  let r0 = a.left + 3;
+  for (const o of chart.$obst || []) if (!(o.y1 >= yb || o.y2 < ty)) r0 = Math.max(r0, o.x2 + 6);
+  if (R - r0 < minW) return null;
+  const frac = (a.bottom - yb) / (a.bottom - a.top);
+  if (frac < 0.15) return null;
+  const c = lv.counts, half = c.length > 1 ? Math.abs(xs.getPixelForValue(1) - xs.getPixelForValue(0)) / 2 + 1 : 4;
+  let right = 0;
+  for (let i = 0; i < c.length; i++) if (xs.getPixelForValue(i) + half >= R - minW - 6) right = Math.max(right, c[i]);
+  const need = right / frac * 1.1, peak = Math.max(...c);
+  if (need <= ys.max || need > peak * 4) return null;
+  const p = 10 ** Math.floor(Math.log10(need));
+  return Math.ceil(need / p * 2) / 2 * p;
+}
+
+const hexA = (h, a) => `rgba(${parseInt(h.slice(1, 3), 16)},${parseInt(h.slice(3, 5), 16)},${parseInt(h.slice(5, 7), 16)},${a})`;
+
+function CtKpiPanel({ k, room, D, border, text, textSub, onPick }) {
+  // col = the small card's single column of four (panel); else the 2 x 2 grid
+  const col = room.mode === "col";
+  const pad = col ? 3 : room.w < 200 ? 3 : 6, gap = col ? 3 : room.w < 200 ? 3 : 6;
+  const tw = col ? room.w - 2 * pad : (room.w - 2 * pad - gap) / 2;
+  const th = col ? (room.h - 2 * pad - 3 * gap) / 4 : (room.h - 2 * pad - gap) / 2;
+  const compact = !col && tw < 118;
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  // text that still does not fit (a long count in a small tile) shrinks a step
+  // at a time, down to 80 % (a CSS variable set before paint, no re-render)
+  const boxRef = useRef(null);
+  useLayoutEffect(() => {
+    const el = boxRef.current;
+    if (!el) return;
+    const over = () => [...el.querySelectorAll("[data-ctkpi-tile]")]
+      .some(t => t.scrollWidth > t.clientWidth + 0.5 || t.scrollHeight > t.clientHeight + 0.5);
+    let s = 1;
+    el.style.setProperty("--kfit", "1");
+    while (s > 0.81 && over()) { s = Math.round((s - 0.05) * 100) / 100; el.style.setProperty("--kfit", String(s)); }
+    el.dataset.ctkpiScale = String(s);
+  }, [room.w, room.h, room.mode, k]);
+  const px = v => `calc(${v.toFixed(2)}px * var(--kfit, 1))`;
+  // 2026-11-25 (operator: "font size chhota kar de") — about 15-25 % smaller;
+  // names and bottom lines never under 8 px (the panel WebView draws 8 px
+  // anyway, so the box sizes above are worked out for 8 px)
+  const vf = px(col ? 12 : clamp(Math.min(tw * 0.12, th * 0.26), 10, 18));   // value
+  const lf = px(col ? 8 : clamp(Math.min(tw * 0.055, th * 0.12), 8, 9));     // tile name
+  const sf = px(col ? 8 : clamp(Math.min(tw * 0.064, th * 0.13), 8, 9.5));   // bottom line
+  const f1 = v => String(Math.round(v * 10) / 10);
+  const N = v => Math.round(v).toLocaleString();
+  const C = D ? { g: "#22c55e", p: "#a855f7", r: "#ef4444", a: "#f59e0b" }
+              : { g: "#15803d", p: "#7e22ce", r: "#b91c1c", a: "#b45309" };
+  // one ideal CT over the 30 days: "15s"; models with different CTs ran:
+  // each cycle was judged against its own model's CT ("model CT")
+  // 2026-12-18 (operator): within = up to ideal + 0.1 s, slow = above it (days before 18-12: the ideal)
+  const lim = k.mixed ? "model CT" : `${+ctLimit(k.ideal).toFixed(2)}s`;
+  const tolNote = " From 18-12-2026 a cycle up to 0.1 s over the ideal CT counts as within; earlier days use the ideal CT itself.";
+  const range = k.mixed ? ` Models with different ideal CTs ran (${f1(k.ideal_min)}–${f1(k.ideal_max)} s): each cycle is judged against the ideal CT of the model running when it was made.` : "";
+  const note = ` Last ${k.days} days, from every cycle under 60 s (${N(k.excluded_60)} cycles of 60 s or more are left out, as in the chart).${range}`;
+  const wPct = k.within_pct.toFixed(1);           // Over = 100 − the shown Within, so the two add up
+  const tiles = [
+    { id: "within", c: C.g, l: compact ? "WITHIN IDEAL" : `WITHIN IDEAL (≤ ${lim})`, v: `${wPct}%`,
+      s: [["", `${N(k.n)} cyc`], ["Over", `${(100 - Number(wPct)).toFixed(1)}%`]],
+      tip: `Share of cycles at or under the ideal CT + 0.1 s (${lim}). Over = share slower than that.${tolNote}${note}` },
+    // 2026-11-23 (operator) — Mean CT on the left, P95 on the right with a thin
+    // line between, "Performance Rate" in full from the left.  The small panel
+    // tile (about 50 px wide) has no room for two columns: stacked as before.
+    { id: "mean", c: C.p, l: "MEAN CT", v: `${k.mean.toFixed(1)}s`,
+      split: compact ? null : [["MEAN CT", `${k.mean.toFixed(1)}s`, "Average cycle time."],
+                               ["P95", `${k.p95.toFixed(1)}s`, "95% of cycles are at or under this cycle time."]],
+      s: compact ? [["P95", `${k.p95.toFixed(1)}s`], ["Perf", `${k.perf}%`]] : [["Performance Rate", `${k.perf}%`]],
+      tip: `Average cycle time. P95 = 95% of cycles are at or under this. Perf = ideal CT ÷ actual CT, over all cycles.${note}` },
+    // 2026-11-23 (operator) — the parts in full (~9,812, not ~9.8k)
+    { id: "loss", c: C.r, l: compact ? "SLOW CT LOSS" : `SLOW CT LOSS (> ${lim})`, v: `${k.loss_hrs.toFixed(1)} ${compact ? "h" : "hrs"}`,
+      s: [["", `~${N(k.loss_pcs)} pcs`], ["Slow", N(k.slow)]],
+      tip: `Time lost in cycles slower than the ideal CT + 0.1 s (${lim}), as the sum of CT − ideal CT.${tolNote} ~pcs = parts that time would make at ideal CT. Slow = number of slow cycles.${note}` },
+    // 2026-12-25 (operator: "only name remove karna tha, content nhi") — the name is "STABILITY" only;
+    // the very-short / very-long counts stay
+    { id: "stab", c: C.a, l: "STABILITY", v: `±${k.sd.toFixed(1)}s`,
+      s: k.mixed ? [["<⅓ CT", N(k.short_n)], [">2× CT", N(k.long_n)]]
+                 : [[`<${f1(k.short_cut)}s`, N(k.short_n)], [`>${f1(k.long_cut)}s`, N(k.long_n)]],
+      tip: `Spread of cycle time (standard deviation). ${k.mixed ? "<⅓ CT" : `<${f1(k.short_cut)}s`} = very short cycles (under a third of ideal); ${k.mixed ? ">2× CT" : `>${f1(k.long_cut)}s`} = very long cycles (over twice ideal).${note}` },
+  ];
+  // 2026-11-30 (operator: "glossy se liquid glass look, jaisa Apple me") — clear
+  // glass instead of the glossy cards: the outer panel blurs and lifts what is
+  // behind it (the only backdrop filter, so the panels stay light), the tiles
+  // are clear with a light rim (bright top edge, faint bottom edge), a curved
+  // highlight across the top and the tile colour glowing in from the top-left
+  // and the bottom-right.  No painted colour bar: glass has no painted edge.
+  const lay = { position: "relative" };          // above the highlight layers
+  const small = col || compact || room.w < 200;
+  const rOut = small ? 12 : 16, rTile = small ? 9 : 12;
+  // the glass edge: a 1 px ring lit at the top-left, nearly clear along the
+  // sides, catching light again at the bottom-right (in the tile's colour)
+  const rim = (c2, hi) => (
+    <div aria-hidden="true" style={{ position: "absolute", inset: 0, borderRadius: "inherit", padding: 1, pointerEvents: "none",
+         background: `linear-gradient(135deg, ${hi} 0%, rgba(255,255,255,${D ? 0.10 : 0.45}) 28%, rgba(255,255,255,${D ? 0.03 : 0.20}) 55%, rgba(255,255,255,${D ? 0.08 : 0.35}) 75%, ${c2} 100%)`,
+         WebkitMask: "linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0)", WebkitMaskComposite: "xor",
+         mask: "linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0)" }} />);
+  return (
+    <div ref={boxRef} data-ctkpi={room.side} style={{
+        position: "absolute", left: room.x, top: room.y, width: room.w, height: room.h, boxSizing: "border-box", zIndex: 1,
+        display: "grid", gridTemplateColumns: col ? "1fr" : "1fr 1fr", gridTemplateRows: col ? "repeat(4, 1fr)" : "1fr 1fr", gap, padding: pad,
+        background: D ? "linear-gradient(135deg, rgba(255,255,255,0.11) 0%, rgba(255,255,255,0.035) 42%, rgba(255,255,255,0.025) 62%, rgba(255,255,255,0.07) 100%), rgba(15,23,42,0.38)"
+                      : "linear-gradient(135deg, rgba(255,255,255,0.72) 0%, rgba(255,255,255,0.40) 45%, rgba(255,255,255,0.55) 100%)",
+        backdropFilter: "blur(14px) saturate(170%)", WebkitBackdropFilter: "blur(14px) saturate(170%)",
+        border: "none", borderRadius: rOut,
+        boxShadow: D ? "inset 0 1px 0 rgba(255,255,255,0.30), inset 1px 0 0 rgba(255,255,255,0.08), inset 0 -1px 0 rgba(255,255,255,0.06), 0 12px 32px rgba(0,0,0,0.45), 0 2px 6px rgba(0,0,0,0.25)"
+                     : "inset 0 1px 0 #fff, inset 0 -1px 0 rgba(255,255,255,0.6), 0 12px 30px rgba(15,23,42,0.14), 0 2px 6px rgba(15,23,42,0.08)" }}>
+      {rim(D ? "rgba(255,255,255,0.30)" : "rgba(255,255,255,0.95)", D ? "rgba(255,255,255,0.55)" : "#fff")}
+      {tiles.map(t => (
+        <div key={t.c} data-ctkpi-tile="" title={`${t.tip} Click for the day-wise and shift-wise breakdown.`}
+             role="button" tabIndex={0} onClick={() => onPick?.(t.id)}
+             onKeyDown={e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onPick?.(t.id); } }} style={{
+            cursor: "pointer", position: "relative", minWidth: 0, minHeight: 0, overflow: "hidden", boxSizing: "border-box", borderRadius: rTile,
+            border: "none",
+            background: D ? `radial-gradient(130% 120% at 0% 0%, ${hexA(t.c, 0.30)} 0%, ${hexA(t.c, 0.10)} 38%, rgba(255,255,255,0) 68%), linear-gradient(160deg, rgba(255,255,255,0.10) 0%, rgba(255,255,255,0.03) 50%, rgba(255,255,255,0.06) 100%)`
+                          : `radial-gradient(130% 120% at 0% 0%, ${hexA(t.c, 0.16)} 0%, ${hexA(t.c, 0.05)} 40%, rgba(255,255,255,0) 70%), linear-gradient(160deg, rgba(255,255,255,0.78) 0%, rgba(255,255,255,0.46) 55%, rgba(255,255,255,0.62) 100%)`,
+            boxShadow: D ? `inset 0 1px 0.5px rgba(255,255,255,0.42), inset 1px 0 0.5px rgba(255,255,255,0.14), inset 0 -1px 1px rgba(255,255,255,0.10), inset 0 0 16px ${hexA(t.c, 0.12)}, 0 6px 16px rgba(0,0,0,0.32)`
+                         : `inset 0 1px 0.5px #fff, inset 1px 0 0.5px rgba(255,255,255,0.8), inset 0 -1px 1px rgba(255,255,255,0.7), inset 0 0 14px ${hexA(t.c, 0.07)}, 0 4px 12px rgba(15,23,42,0.10)`,
+            padding: col ? "2px 6px 2px 7px" : compact ? "3px 2px 3px 4px" : "5px 8px 4px 9px",
+            display: "flex", flexDirection: "column", justifyContent: "space-between", gap: compact || col ? 1 : 2 }}>
+          {rim(hexA(t.c, D ? 0.70 : 0.45), D ? "rgba(255,255,255,0.70)" : "#fff")}
+          {/* curved highlight across the top, and the colour gathering at the bottom-right edge */}
+          <div aria-hidden="true" style={{ position: "absolute", inset: 0, pointerEvents: "none", borderRadius: "inherit",
+               background: D ? `radial-gradient(90% 55% at 30% -12%, rgba(255,255,255,0.24) 0%, rgba(255,255,255,0.06) 55%, rgba(255,255,255,0) 72%), radial-gradient(70% 55% at 100% 112%, ${hexA(t.c, 0.22)} 0%, rgba(255,255,255,0) 70%)`
+                             : `radial-gradient(90% 55% at 30% -12%, rgba(255,255,255,0.95) 0%, rgba(255,255,255,0.35) 55%, rgba(255,255,255,0) 72%), radial-gradient(70% 55% at 100% 112%, ${hexA(t.c, 0.12)} 0%, rgba(255,255,255,0) 70%)` }} />
+          {t.split ? (
+            <div style={{ ...lay, display: "flex", flex: 1, minHeight: 0 }}>
+              {t.split.map(([lab, val, tip], n) => (
+                <div key={lab} title={tip} style={{
+                    flex: 1, minWidth: 0, display: "flex", flexDirection: "column", justifyContent: "space-between", gap: col ? 1 : 2,
+                    ...(n ? { marginLeft: col ? 6 : 8, paddingLeft: col ? 6 : 8,
+                              borderLeft: `1px solid ${D ? "rgba(255,255,255,0.16)" : "rgba(15,23,42,0.14)"}` } : {}) }}>
+                  <div style={{ fontSize: lf, fontWeight: 800, letterSpacing: ".03em", color: textSub, lineHeight: 1.12 }}>{lab}</div>
+                  <div style={{ fontSize: vf, fontWeight: 800, color: t.c, lineHeight: 1.05, whiteSpace: "nowrap",
+                                fontVariantNumeric: "tabular-nums", textShadow: D ? `0 0 10px ${hexA(t.c, 0.35)}` : "none" }}>{val}</div>
+                </div>
+              ))}
+            </div>
+          ) : (<>
+          {/* 2026-11-25 — the small tile and the panel column keep the name on
+              one line (no extra spacing in the small tile) */}
+          <div style={{ ...lay, fontSize: lf, fontWeight: 800, letterSpacing: compact ? 0 : col ? ".01em" : ".03em", color: textSub, lineHeight: 1.12,
+                        whiteSpace: compact || col ? "nowrap" : undefined }}>{t.l}</div>
+          <div style={{ ...lay, fontSize: vf, fontWeight: 800, color: t.c, lineHeight: 1.05, whiteSpace: "nowrap",
+                        fontVariantNumeric: "tabular-nums", textShadow: D ? `0 0 10px ${hexA(t.c, 0.35)}` : "none" }}>{t.v}</div>
+          </>)}
+          <div style={{ ...lay, display: "flex", flexDirection: compact ? "column" : "row",
+                        justifyContent: t.s.length > 1 ? "space-between" : "flex-start",
+                        gap: compact ? 0 : 6, borderTop: `1px solid ${D ? "rgba(255,255,255,0.10)" : "rgba(15,23,42,0.10)"}`,
+                        paddingTop: compact ? 1 : col ? 2 : 3, fontSize: sf, lineHeight: 1.25, whiteSpace: "nowrap",
+                        fontVariantNumeric: "tabular-nums" }}>
+            {t.s.map(([a, b]) => (
+              <span key={a + b}>{a && <span style={{ color: textSub }}>{a} </span>}
+                <span style={{ color: text, fontWeight: 700 }}>{b}</span></span>
+            ))}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// ─── CT tile pop-up: day-wise trend + shift-wise (2026-11-23, operator) ───
+// "tiles pe click karoon toh data ko better way me breakup … jo management ke
+// liye useful ho" — chosen: day-wise trend + shift-wise A / B / C.  Figures
+// from GET /api/lines/{id}/ct-kpi/breakdown (same exact server calculation
+// as the tile; day = production day 08:30 → 08:30 from each cycle's time).
+const CT_METRICS = [
+  { id: "within", label: "Within ideal", c: ["#22c55e", "#15803d"] },
+  { id: "mean",   label: "Mean CT & P95", c: ["#a855f7", "#7e22ce"] },
+  { id: "loss",   label: "Slow CT loss",  c: ["#ef4444", "#b91c1c"] },
+  { id: "stab",   label: "Stability",     c: ["#f59e0b", "#b45309"] },
+];
+const SHIFT_NAME = s => (s === "GAP" ? "Outside shift time" : /_OT$/i.test(s) ? `${s.replace(/_OT$/i, "")} OT` : `Shift ${s}`);
+// 2026-11-28 — one formatter each, made once: toLocaleDateString / toLocaleString build a new one
+// on every call, and the pop-up's chart, findings and tables call them some 400 times (80 ms of
+// the tap on a PC, several times that on a panel).  Same text as before.
+const CT_DAY_FMT = (() => { try { return new Intl.DateTimeFormat("en-GB", { day: "2-digit", month: "short" }); } catch { return null; } })();
+const CT_NUM_FMT = (() => { try { return new Intl.NumberFormat(); } catch { return null; } })();
+const ctNum = v => (CT_NUM_FMT ? CT_NUM_FMT.format(v) : v.toLocaleString());
+const dayLabel = d => { const x = new Date(`${d}T00:00:00`); return isNaN(x) ? d : CT_DAY_FMT ? CT_DAY_FMT.format(x) : x.toLocaleDateString("en-GB", { day: "2-digit", month: "short" }); };
+
+// weighted figures of a set of days (cycles carry the weight)
+function ctAgg(rows) {
+  let n = 0, w = 0, ctSum = 0, loss = 0;
+  for (const r of rows) { n += r.n; w += r.within; ctSum += r.mean * r.n; loss += r.loss_hrs; }
+  return n ? { n, within_pct: 100 * w / n, mean: ctSum / n, loss_hrs: loss, days: rows.length } : null;
+}
+
+// days with very few cycles (a Sunday, a short run, the window's edge) would top
+// or bottom every list and spike the trend: under a quarter of the median day's
+// cycles they are shown apart (grey) and left out of best / worst
+function ctFewCut(days) {
+  if (!days.length) return 0;
+  return [...days].map(d => d.n).sort((a, z) => a - z)[Math.floor(days.length / 2)] / 4;
+}
+
+function ctFindings(metric, b, k) {
+  const days = b.by_day || [], shifts = (b.by_shift || []).filter(x => x.shift !== "GAP");
+  if (!days.length) return [];
+  const cut = ctFewCut(days);
+  const ok = days.filter(d => d.n >= cut);
+  const last7 = ctAgg(days.slice(-7)), prev7 = ctAgg(days.slice(-14, -7));
+  const f1 = v => v.toFixed(1), out = [];
+  const pick = (arr, key, hi) => arr.reduce((a, d) => (a == null || (hi ? d[key] > a[key] : d[key] < a[key]) ? d : a), null);
+  // the difference of the two figures as shown (16.3 vs 15.8 → 0.5, not 0.4)
+  const trend = (a, z, unit, betterLow) => {
+    const ra = Number(f1(a)), rz = Number(f1(z)), d = Math.round((ra - rz) * 10) / 10, good = betterLow ? d < 0 : d > 0;
+    if (d === 0) return { t: `Last 7 working days ${f1(a)}${unit}, same as the 7 before`, tone: 0 };
+    return { t: `Last 7 working days ${f1(a)}${unit} vs ${f1(z)}${unit} the 7 before (${d > 0 ? "▲" : "▼"} ${f1(Math.abs(d))}${unit === "%" ? " pts" : unit})`, tone: good ? 1 : -1 };
+  };
+  if (metric === "within") {
+    const best = pick(ok, "within_pct", true), worst = pick(ok, "within_pct", false);
+    out.push({ t: `Best day ${dayLabel(best.date)}: ${f1(best.within_pct)}% · worst day ${dayLabel(worst.date)}: ${f1(worst.within_pct)}%`, tone: 0 });
+    if (last7 && prev7) out.push(trend(last7.within_pct, prev7.within_pct, "%", false));
+    if (shifts.length > 1) { const lo = pick(shifts, "within_pct", false), hi = pick(shifts, "within_pct", true);
+      out.push({ t: `${SHIFT_NAME(lo.shift)} lowest at ${f1(lo.within_pct)}% (${SHIFT_NAME(hi.shift)} ${f1(hi.within_pct)}%)`, tone: 0 }); }
+  } else if (metric === "mean") {
+    const best = pick(ok, "mean", false), worst = pick(ok, "mean", true);
+    out.push({ t: `Fastest day ${dayLabel(best.date)}: ${f1(best.mean)}s · slowest day ${dayLabel(worst.date)}: ${f1(worst.mean)}s`, tone: 0 });
+    if (last7 && prev7) out.push(trend(last7.mean, prev7.mean, "s", true));
+    if (shifts.length > 1) { const hi = pick(shifts, "mean", true), lo = pick(shifts, "mean", false);
+      out.push({ t: `${SHIFT_NAME(hi.shift)} slowest: mean ${f1(hi.mean)}s, P95 ${f1(hi.p95)}s (${SHIFT_NAME(lo.shift)} ${f1(lo.mean)}s)`, tone: 0 }); }
+  } else if (metric === "loss") {
+    const worst = pick(ok, "loss_hrs", true);
+    out.push({ t: `Worst day ${dayLabel(worst.date)}: ${f1(worst.loss_hrs)} h lost (~${ctNum(Math.round(worst.loss_pcs))} parts)`, tone: 0 });
+    if (last7 && prev7) out.push(trend(last7.loss_hrs / last7.days, prev7.loss_hrs / prev7.days, " h/day", true));
+    const all = (b.by_shift || []).reduce((a, x) => a + x.loss_hrs, 0);
+    if (all > 0) out.push({ t: "Share of the loss: " + (b.by_shift || []).map(x => `${SHIFT_NAME(x.shift)} ${Math.round(100 * x.loss_hrs / all)}%`).join(" · "), tone: 0 });
+  } else {
+    const worst = pick(ok, "sd", true), best = pick(ok, "sd", false);
+    out.push({ t: `Most uneven day ${dayLabel(worst.date)}: ±${f1(worst.sd)}s · steadiest ${dayLabel(best.date)}: ±${f1(best.sd)}s`, tone: 0 });
+    const lp = x => 100 * x.long_n / x.n;
+    if (shifts.length > 1) { const hi = pick(shifts.map(x => ({ ...x, lp: lp(x) })), "lp", true);
+      out.push({ t: `${SHIFT_NAME(hi.shift)} has the most very long cycles: ${ctNum(hi.long_n)} (${f1(hi.lp)}% of its cycles)`, tone: 0 }); }
+    if (k) out.push({ t: `30 days: ${ctNum(k.short_n)} very short and ${ctNum(k.long_n)} very long cycles`, tone: 0 });
+  }
+  return out;
+}
+
+// The pop-up's day-wise chart: datasets + a legend that draws each item the way
+// the chart does (2026-11-23, operator: "legend graph ke sath match nahi kar
+// rahe … square" — Chart.js legend boxes are squares for every series).
+function ctDrillSets(b, metric, kpi, col, T, D) {
+  const days = b.by_day || [];
+  const cut = ctFewCut(days), few = d => d.n < cut, anyFew = days.some(few);
+  const f1 = v => (v == null ? "—" : v.toFixed(1));
+  const main = f => days.map(d => (few(d) ? null : f(d)));            // the trend: normal days
+  const apart = f => ({ type: "line", label: "Day with few cycles", data: days.map(d => (few(d) ? f(d) : null)),
+                        showLine: false, pointRadius: 4, pointHoverRadius: 6, borderColor: T.sub,
+                        backgroundColor: "transparent", borderWidth: 1.5,
+                        $fmt: v => v.toFixed(1), $color: T.sub });
+  const ref = (v, lab, c) => ({ type: "line", label: lab, data: days.map(() => v), borderColor: c || T.sub, borderWidth: 1.2,
+                                borderDash: [5, 4], pointRadius: 0, pointHitRadius: 0, pointHoverRadius: 0, fill: false });
+  const line = (data, lab, c, dash, pos, lc) => ({ type: "line", label: lab, data, borderColor: c, backgroundColor: c, borderWidth: 2,
+                                                   borderDash: dash || [], pointRadius: 3, pointHoverRadius: 5, tension: 0.25,
+                                                   fill: false, spanGaps: true, $fmt: v => v.toFixed(1), $pos: pos, $color: lc || T.tx });
+  const L = (kind, color, label) => ({ kind, color, label });
+  const fewL = anyFew ? [L("hollow", T.sub, "Day with few cycles")] : [];
+  if (metric === "within") return {
+    yTitle: "% of cycles within ideal",
+    sets: [line(main(d => d.within_pct), "Within ideal %", col), ref(kpi?.within_pct, "30-day"), ...(anyFew ? [apart(d => d.within_pct)] : [])],
+    legend: [L("line", col, "Within ideal % (day)"), L("ref", T.sub, `30-day ${f1(kpi?.within_pct)}%`), ...fewL] };
+  if (metric === "mean") {
+    const p95c = hexA(col, 0.55), idc = D ? "#fbbf24" : "#b45309", hasIdeal = kpi && !kpi.mixed;
+    return {
+      yTitle: "Cycle time (s)",
+      sets: [line(main(d => d.mean), "Mean CT", col, null, "below"), line(main(d => d.p95), "P95", p95c, [6, 4], "above", T.sub),
+             ...(hasIdeal ? [ref(kpi.ideal, "Ideal CT", idc)] : []), ...(anyFew ? [apart(d => d.mean)] : [])],
+      legend: [L("line", col, "Mean CT (day)"), L("dashline", p95c, "P95 (day)"),
+               ...(hasIdeal ? [L("ref", idc, `Ideal CT ${kpi.ideal}s`)] : []), ...fewL] };
+  }
+  if (metric === "loss") return {
+    yTitle: "Hours lost to slow cycles",
+    sets: [{ type: "bar", label: "Hours lost", data: days.map(d => d.loss_hrs), borderRadius: 3, maxBarThickness: 26,
+             backgroundColor: days.map(d => (few(d) ? hexA(T.sub, 0.5) : hexA(col, 0.8))),
+             $fmt: v => v.toFixed(1), $pos: "above", $color: T.tx }],
+    legend: [L("bar", hexA(col, 0.8), "Hours lost (day)"), ...(anyFew ? [L("bar", hexA(T.sub, 0.5), "Day with few cycles")] : [])] };
+  return {
+    yTitle: "Spread of CT ± (s)",
+    sets: [line(main(d => d.sd), "Spread ±s", col), ref(kpi?.sd, "30-day"), ...(anyFew ? [apart(d => d.sd)] : [])],
+    legend: [L("line", col, "Spread ±s (day)"), L("ref", T.sub, `30-day ±${f1(kpi?.sd)}s`), ...fewL] };
+}
+
+function CtLegendMark({ kind, color }) {
+  return (
+    <svg width="28" height="12" viewBox="0 0 28 12" aria-hidden="true" style={{ flexShrink: 0 }}>
+      {(kind === "line" || kind === "dashline") && (<>
+        <line x1="1" y1="6" x2="27" y2="6" stroke={color} strokeWidth="2" strokeDasharray={kind === "dashline" ? "6 4" : undefined} />
+        <circle cx="14" cy="6" r="3.2" fill={color} /></>)}
+      {kind === "ref" && <line x1="1" y1="6" x2="27" y2="6" stroke={color} strokeWidth="1.5" strokeDasharray="5 4" />}
+      {kind === "hollow" && <circle cx="14" cy="6" r="4" fill="none" stroke={color} strokeWidth="1.5" />}
+      {kind === "bar" && <rect x="8" y="1" width="12" height="10" rx="2" fill={color} />}
+    </svg>);
+}
+
+// data labels: the value on every point / bar (operator: "graph me data label")
+const ctDrillLabels = {
+  id: "ctDrillLabels",
+  afterDatasetsDraw(chart) {
+    const { ctx, chartArea: a } = chart;
+    const n = chart.data.labels.length || 1;
+    const size = (a.right - a.left) / n < 26 ? 8 : 9.5;
+    chart.data.datasets.forEach((ds, di) => {
+      const meta = chart.getDatasetMeta(di);
+      if (!ds.$fmt || meta.hidden) return;
+      ctx.save();
+      ctx.font = `600 ${size}px ${window.Chart.defaults.font.family}`;
+      ctx.fillStyle = ds.$color;
+      ctx.textAlign = "center";
+      meta.data.forEach((el, i) => {
+        const v = ds.data[i];
+        if (v == null || !el) return;
+        ctx.fillText(ds.$fmt(v), el.x, ds.$pos === "below" ? el.y + size + 5 : el.y - 6);
+      });
+      ctx.restore();
+    });
+  },
+};
+
+function CtKpiDrill({ lineId, lineName, ideal, metric, setMetric, kpi, D, onClose }) {
+  // 2026-11-28 (operator: "tiles pe tap karne se jo pop-up open hota hai … time lagta hai … fast
+  // open hona chahiye") — the breakdown now comes with the tile figures (ct-kpi?breakdown=1), so
+  // the pop-up opens with its figures at once.  Asked separately only if it is not there (an
+  // older API).
+  const pre = kpi && kpi.breakdown && Array.isArray(kpi.breakdown.by_day) ? kpi.breakdown : null;
+  const [res, setRes] = useState({ key: "", data: null, err: null });
+  const key = `${lineId}|${ideal}`;
+  useEffect(() => {
+    if (pre) return undefined;
+    let alive = true;
+    api.get(`/api/lines/${lineId}/ct-kpi/breakdown?days=30&ideal=${ideal}`, { timeout: 30000 })
+       .then(r => { if (alive) setRes({ key, data: r.data, err: null }); })
+       .catch(() => { if (alive) setRes({ key, data: null, err: "The breakdown could not be loaded. Close and try again." }); });
+    return () => { alive = false; };
+  }, [lineId, ideal, key, !pre]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    const onKey = e => { if (e.key === "Escape") onClose(); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+  const b = pre || (res.key === key ? res.data : null);
+  const err = !pre && res.key === key ? res.err : null;
+  const m = CT_METRICS.find(x => x.id === metric) || CT_METRICS[0];
+  const col = m.c[D ? 0 : 1];
+  const T = D ? { bg: "#0b1220", card: "#111a2e", bd: "rgba(148,163,184,0.22)", tx: "#e2e8f0", sub: "#94a3b8", grid: "rgba(255,255,255,0.06)", hl: "rgba(255,255,255,0.05)" }
+              : { bg: "#ffffff", card: "#f8fafc", bd: "rgba(15,23,42,0.14)", tx: "#0f172a", sub: "#64748b", grid: "rgba(15,23,42,0.07)", hl: "rgba(15,23,42,0.035)" };
+  const f1 = v => (v == null ? "—" : v.toFixed(1)), N = v => ctNum(Math.round(v));
+
+  // day-wise chart: a line for the rates, bars for the hours lost
+  const canvasRef = useRef(null), chartRef = useRef(null);
+  // 2026-11-28 — the pop-up is drawn first (heading, tabs, findings) and the chart and the two
+  // tables a frame later: the tap shows the pop-up at once, also on the slower panels, where
+  // building the ~900 table cells in the tap itself held the pop-up back.
+  const [full, setFull] = useState(false);
+  useEffect(() => {
+    let t = 0;
+    const f = requestAnimationFrame(() => { t = setTimeout(() => setFull(true), 0); });   // after the first paint
+    return () => { cancelAnimationFrame(f); clearTimeout(t); };
+  }, []);
+  const drawn = useMemo(() => (b ? ctDrillSets(b, metric, kpi, col, T, D) : null), [b, metric, kpi, col, D]); // eslint-disable-line
+  useEffect(() => {
+    if (!full || !b || !drawn || !canvasRef.current || !window.Chart) return;
+    const days = b.by_day || [];
+    const labels = days.map(d => dayLabel(d.date));
+    const { sets, yTitle } = drawn;
+    const cfg = {
+      data: { labels, datasets: sets },
+      options: {
+        responsive: true, maintainAspectRatio: false, animation: false,
+        layout: { padding: { top: 4, right: 18 } },        // room for the last data label
+        interaction: { mode: "index", intersect: false },
+        plugins: {
+          legend: { display: false },          // drawn in HTML, matching the marks
+          tooltip: { callbacks: {
+            afterBody: it => { const d = days[it[0].dataIndex]; if (!d) return "";
+              return [`Cycles: ${N(d.n)}`, `Within ideal: ${f1(d.within_pct)}%`, `Slow CT loss: ${d.loss_hrs.toFixed(2)} h (~${N(d.loss_pcs)} pcs)`]; },
+            label: t => (t.parsed.y == null ? null : `${t.dataset.label}: ${t.parsed.y.toFixed(metric === "loss" ? 2 : 1)}`),
+          } },
+        },
+        scales: {
+          x: { ticks: { color: T.sub, font: { size: 10 }, maxRotation: 0, autoSkip: true }, grid: { display: false } },
+          y: { beginAtZero: metric === "loss", grace: "12%", ticks: { color: T.sub, font: { size: 10 } }, grid: { color: T.grid },
+               title: { display: true, text: yTitle, color: T.sub, font: { size: 10, weight: "bold" } } },
+        },
+      },
+    };
+    if (chartRef.current) chartRef.current.destroy();
+    chartRef.current = new window.Chart(canvasRef.current.getContext("2d"),
+                                        { type: metric === "loss" ? "bar" : "line", ...cfg, plugins: [ctDrillLabels] });
+    return () => { if (chartRef.current) { chartRef.current.destroy(); chartRef.current = null; } };
+  }, [full, b, drawn, metric, T.sub, T.grid]);
+
+  // a narrow screen (the panel) scrolls the tables sideways: bring the chosen
+  // tile's columns into view, next to the frozen first column — both tables to
+  // the same place, and kept in step when either is scrolled, so their columns
+  // stay one under the other
+  const dlgRef = useRef(null);
+  useEffect(() => {
+    if (!full || !b || !dlgRef.current) return undefined;
+    const boxes = [...dlgRef.current.querySelectorAll("[data-ct-tbox]")];
+    const h = boxes[0]?.querySelector("th[data-sel]"), first = boxes[0]?.querySelector("th");
+    if (h && first && boxes.some(x => x.scrollWidth > x.clientWidth)) {
+      const max = Math.min(...boxes.map(x => x.scrollWidth - x.clientWidth));
+      const to = Math.max(0, Math.min(h.offsetLeft - first.offsetWidth - 6, max));
+      boxes.forEach(x => { x.scrollLeft = to; });
+    }
+    let busy = false;
+    const sync = e => { if (busy) return; busy = true;
+      boxes.forEach(x => { if (x !== e.currentTarget) x.scrollLeft = e.currentTarget.scrollLeft; });
+      requestAnimationFrame(() => { busy = false; }); };
+    boxes.forEach(x => x.addEventListener("scroll", sync, { passive: true }));
+    return () => boxes.forEach(x => x.removeEventListener("scroll", sync));
+  }, [full, b, metric]);
+  const findings = b ? ctFindings(metric, b, kpi) : [];
+  const lossAll = b ? (b.by_shift || []).reduce((a, x) => a + x.loss_hrs, 0) : 0;
+  // table columns: [title, value(row), metric it belongs to]
+  const cols = [
+    ["Cycles", r => N(r.n), ""],
+    ["Within ideal", r => `${f1(r.within_pct)}%`, "within"],
+    ["Mean CT", r => `${f1(r.mean)}s`, "mean"],
+    ["P95", r => `${f1(r.p95)}s`, "mean"],
+    ["Performance Rate", r => (r.perf == null ? "—" : `${r.perf}%`), "mean"],
+    ["Slow CT loss", r => `${r.loss_hrs.toFixed(1)} h`, "loss"],
+    ["~Parts", r => N(r.loss_pcs), "loss"],
+    ["Spread", r => `±${f1(r.sd)}s`, "stab"],
+    [kpi && !kpi.mixed ? `<${kpi.short_cut}s` : "<⅓ CT", r => N(r.short_n), "stab"],
+    [kpi && !kpi.mixed ? `>${kpi.long_cut}s` : ">2× CT", r => N(r.long_n), "stab"],
+  ];
+  // 2026-11-23 (operator: "columns aligned nahi … headings scroll karne par
+  // gayab") — both tables use the same fixed column widths, so the columns line
+  // up; the day table scrolls inside one box with its heading row and first
+  // column frozen (sticky; opaque backgrounds so nothing shows through)
+  // 992 px: fits the 1006 px box on a desktop with room for the day box's scrollbar
+  const W = [146, 80, 98, 80, 74, 122, 112, 74, 74, 66, 66];
+  const tint = (sel, a) => (sel ? `linear-gradient(${hexA(col, a)}, ${hexA(col, a)}), ${T.bg}` : T.bg);
+  const th = (sel, first) => ({ padding: "7px 8px", textAlign: first ? "left" : "right", fontSize: 10.5, fontWeight: 800,
+                                letterSpacing: ".03em", color: sel ? col : T.sub, whiteSpace: "nowrap",
+                                background: tint(sel, D ? 0.16 : 0.09), boxShadow: `inset 0 -1px 0 ${T.bd}`,
+                                position: "sticky", top: 0, zIndex: first ? 3 : 2, ...(first ? { left: 0 } : {}) });
+  const td = (sel, first) => ({ padding: "6px 8px", textAlign: first ? "left" : "right", fontSize: 12, whiteSpace: "nowrap",
+                                fontVariantNumeric: "tabular-nums", color: T.tx, fontWeight: first ? 700 : sel ? 800 : 500,
+                                background: first ? T.bg : sel ? hexA(col, D ? 0.10 : 0.06) : "transparent",
+                                borderBottom: `1px solid ${T.bd}`, overflow: "hidden", textOverflow: "ellipsis",
+                                ...(first ? { position: "sticky", left: 0, zIndex: 1 } : {}) });
+  const fewCut = b ? ctFewCut(b.by_day || []) : 0;
+  const table = (rows, first, firstLabel, box) => (
+    <div data-ct-tbox="" style={{ overflow: "auto", ...box }}>
+      {/* exact width, not 100%: the day box's scrollbar would narrow only that table */}
+      <table style={{ borderCollapse: "separate", borderSpacing: 0, tableLayout: "fixed",
+                      width: W.reduce((a, x) => a + x, 0) }}>
+        <colgroup>{W.map((w, i) => <col key={i} style={{ width: w }} />)}</colgroup>
+        <thead><tr>
+          <th style={th(false, true)}>{firstLabel}</th>
+          {cols.map(([t, , g]) => <th key={t} data-sel={g === metric ? "1" : undefined} style={th(g === metric)}>{t}</th>)}
+        </tr></thead>
+        <tbody>{rows.map(r => (
+          <tr key={first(r)} style={first === DAY_ROW && r.n < fewCut ? { opacity: 0.5 } : undefined}>
+            <td style={td(false, true)}>{first(r)}</td>
+            {cols.map(([t, f, g]) => (
+              <td key={t} style={td(g === metric)}>{f(r)}{t === "Slow CT loss" && first === SHIFT_ROW && lossAll > 0
+                ? <span style={{ color: T.sub, fontWeight: 500 }}> ({Math.round(100 * r.loss_hrs / lossAll)}%)</span> : null}</td>
+            ))}
+          </tr>))}
+        </tbody>
+      </table>
+    </div>);
+  const sec = { fontSize: 11, fontWeight: 800, letterSpacing: ".06em", color: T.sub, margin: "14px 0 6px" };
+  return (
+    <div onClick={onClose} style={{ position: "fixed", inset: 0, zIndex: 10050, background: "rgba(2,6,23,0.62)",
+                                    display: "flex", alignItems: "center", justifyContent: "center", padding: 12 }}>
+      <div ref={dlgRef} role="dialog" aria-label="CT analysis" onClick={e => e.stopPropagation()} style={{
+          width: "min(1040px, 96vw)", maxHeight: "92vh", overflowY: "auto", boxSizing: "border-box",
+          background: T.bg, color: T.tx, border: `1px solid ${T.bd}`, borderRadius: 12, padding: "14px 16px 16px",
+          boxShadow: "0 24px 60px rgba(0,0,0,.45)", fontFamily: "inherit" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div style={{ fontSize: 15, fontWeight: 800 }}>CT analysis · {lineName || `line ${lineId}`}</div>
+            <div style={{ fontSize: 11.5, color: T.sub }}>
+              Last {kpi?.days || 30} days · production day 08:30 → 08:30 · cycles under 60 s
+              {kpi?.mixed ? ` · each cycle against its own model's ideal CT (${f1(kpi.ideal_min)}–${f1(kpi.ideal_max)} s)` : kpi?.ideal ? ` · ideal CT ${kpi.ideal}s` : ""}
+            </div>
+          </div>
+          <button onClick={onClose} aria-label="Close" style={{ width: 32, height: 32, borderRadius: 8, border: `1px solid ${T.bd}`,
+              background: T.card, color: T.tx, fontSize: 16, cursor: "pointer", flexShrink: 0 }}>✕</button>
+        </div>
+        <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 12 }}>
+          {CT_METRICS.map(x => { const on = x.id === metric, c = x.c[D ? 0 : 1];
+            return (<button key={x.id} onClick={() => setMetric(x.id)} style={{
+                padding: "6px 12px", borderRadius: 8, fontSize: 12.5, fontWeight: 700, cursor: "pointer", fontFamily: "inherit",
+                border: `1px solid ${on ? c : T.bd}`, background: on ? hexA(c, D ? 0.18 : 0.10) : "transparent", color: on ? c : T.sub }}>
+              {x.label}</button>); })}
+        </div>
+        {err && <div style={{ marginTop: 14, color: D ? "#fca5a5" : "#b91c1c", fontSize: 13 }}>{err}</div>}
+        {!b && !err && <div style={{ marginTop: 14, color: T.sub, fontSize: 13 }}>Loading…</div>}
+        {b && (<>
+          {findings.length > 0 && (
+            <div style={{ marginTop: 12, padding: "8px 12px", borderRadius: 8, background: T.card, border: `1px solid ${T.bd}`,
+                          borderLeft: `3px solid ${col}` }}>
+              {findings.map((x, i) => (
+                <div key={i} style={{ fontSize: 12.5, lineHeight: 1.6,
+                     color: x.tone > 0 ? (D ? "#4ade80" : "#15803d") : x.tone < 0 ? (D ? "#f87171" : "#b91c1c") : T.tx }}>• {x.t}</div>))}
+            </div>)}
+          <div style={{ display: "flex", alignItems: "center", gap: 14, flexWrap: "wrap", margin: "14px 0 6px" }}>
+            <div style={{ ...sec, margin: 0, flex: 1 }}>DAY-WISE TREND</div>
+            {drawn && drawn.legend.map(x => (
+              <span key={x.label} style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 11.5, color: T.sub }}>
+                <CtLegendMark kind={x.kind} color={x.color} />{x.label}</span>))}
+          </div>
+          <div style={{ position: "relative", height: 250 }}><canvas ref={canvasRef} /></div>
+          {full && (<>
+          <div style={sec}>SHIFT-WISE</div>
+          {table(b.by_shift || [], SHIFT_ROW, "Shift")}
+          <div style={sec}>DAY BY DAY (latest first)</div>
+          {table([...(b.by_day || [])].reverse(), DAY_ROW, "Production day", { maxHeight: 300 })}
+          </>)}
+          {full && (b.by_day || []).some(d => d.n < fewCut) && (
+            <div style={{ fontSize: 11, color: T.sub, marginTop: 6 }}>
+              Grey: days with fewer than {ctNum(Math.ceil(fewCut))} cycles (a quarter of a normal day: a Sunday,
+              a short run or the edge of the 30 days). They are shown apart on the chart and left out of best / worst.
+            </div>)}
+        </>)}
+      </div>
+    </div>
+  );
+}
+const SHIFT_ROW = r => SHIFT_NAME(r.shift);
+const DAY_ROW = r => dayLabel(r.date);
+
 // ─── CT distribution histogram (last 30-day density, 0.1 s buckets) ──
 // Rendered into the chart card when `chartMode === "histogram"`.  Bars
 // are coloured green/amber/red by their CT value vs ideal, and the
-// global peak bucket is highlighted in yellow.  Total cycle count +
-// peak label are shown in the top-right corner.
-function CtDistributionChart({ data, idealCt, bgDeep, border, text, textMut, textSub, D, chartReady }) {
+// global peak bucket is highlighted in yellow.  2026-11-23: the KPI tile
+// (CtKpiPanel) sits in the empty part of the plot.
+function CtDistributionChart({ data, kpi, kpiIdeal, lineId, lineName, idealCt, bgDeep, border, text, textMut, textSub, D, chartReady }) {
+  const [drill, setDrill] = useState(null);        // metric of the open tile pop-up
+  const closeDrill = useCallback(() => setDrill(null), []);
   const canvasRef = useRef(null);
   const chartRef  = useRef(null);
+  const [room, setRoom] = useState(null);
 
   useEffect(() => {
     if (!chartReady || !canvasRef.current || !window.Chart) return;
@@ -233,6 +858,8 @@ function CtDistributionChart({ data, idealCt, bgDeep, border, text, textMut, tex
     const buckets = data.buckets;
     const labels  = buckets.map(b => b.ct.toFixed(1));
     const counts  = buckets.map(b => b.count);
+    const xSpan   = buckets[buckets.length - 1].ct - buckets[0].ct;
+    const xStep   = xSpan > 120 ? 20 : xSpan > 50 ? 10 : xSpan > 20 ? 5 : 2;
 
     // Bar colour per bucket — green below ideal, amber on, red above.
     // Peak bucket shows in solid yellow regardless so the operator can
@@ -240,7 +867,7 @@ function CtDistributionChart({ data, idealCt, bgDeep, border, text, textMut, tex
     const peak   = data.peak_bucket;
     const colors = buckets.map(b => {
       if (Math.abs(b.ct - peak) < 0.05) return "#fbbf24";
-      if (b.ct > idealCt + 0.05)        return "rgba(239,68,68,0.85)";
+      if (b.ct > ctLimit(idealCt) + 0.05) return "rgba(239,68,68,0.85)";   // 2026-12-18: + 0.1 s tolerance
       if (b.ct < idealCt - 0.05)        return "rgba(34,197,94,0.85)";
       return "rgba(245,158,11,0.85)";
     });
@@ -263,7 +890,10 @@ function CtDistributionChart({ data, idealCt, bgDeep, border, text, textMut, tex
         responsive: true,
         maintainAspectRatio: false,
         animation: false,
-        layout: { padding: { top: 8, bottom: 2, left: 4, right: 8 } },
+        // 2026-11-25 (operator: "plot area chauda, y-axis name ke left-right
+        // bahut space; values ka font chhota") — no side padding, no tick
+        // marks (8 px each), tick values 9 px (were 10), axis names 9 px
+        layout: { padding: { top: 3, bottom: 1, left: 0, right: 2 } },
         plugins: {
           legend: { display: false },
           tooltip: {
@@ -285,34 +915,47 @@ function CtDistributionChart({ data, idealCt, bgDeep, border, text, textMut, tex
         scales: {
           x: {
             ticks: {
-              color: textMut, font: { size: 10, family: "monospace" },
+              color: textMut, font: { size: 9, family: "monospace" }, padding: 3,
               maxRotation: 0,
-              autoSkip: true,
-              autoSkipPadding: 16,
-              // Show every whole-second tick label (14, 15, 16, …)
+              // 2026-11-20 — autoSkip picked every n-th 0.1 s bucket and almost
+              // none of those is a whole second, so the panel showed only "0s".
+              // Now: a label every 2/5/10/20 s (by the data's span), null =
+              // no tick and no grid line for the other buckets.
+              autoSkip: false,
               callback(value) {
                 const v = parseFloat(this.getLabelForValue(value));
-                return Math.abs(v - Math.round(v)) < 0.05 ? `${Math.round(v)}s` : "";
+                const r = Math.round(v);
+                return (Math.abs(v - r) < 0.05 && r % xStep === 0) ? `${r}s` : null;
               },
             },
-            grid: { color: "rgba(255,255,255,0.03)" },
+            grid: { color: "rgba(255,255,255,0.03)", drawTicks: false },
+            // 2026-11-22 (operator) — axis names
+            title: { display: true, text: "Cycle time (s)", color: textMut, padding: { top: 1, bottom: 0 },
+                     font: { size: 9, weight: "bold" } },
           },
           y: {
             beginAtZero: true,
             ticks: {
-              color: textMut, font: { size: 10, family: "monospace" },
+              color: textMut, font: { size: 9, family: "monospace" }, padding: 3,
               callback: v => v.toLocaleString(),
             },
-            grid: { color: "rgba(255,255,255,0.04)" },
+            grid: { color: "rgba(255,255,255,0.04)", drawTicks: false },
+            title: { display: true, text: "No. of cycles", color: textMut, padding: { top: 0, bottom: 1 },
+                     font: { size: 9, weight: "bold" } },
           },
         },
       },
       plugins: [{
         id: "idealAndMedianLines",
         afterDraw(chart) {
+          // 2026-11-23 — the values of the latest update (the plugin object is
+          // kept from the first render, so its closure would be stale)
+          const { labels, buckets, counts, idealCt, D } = chart.$live;
           const xScale = chart.scales.x;
           const yScale = chart.scales.y;
           const ctx = chart.ctx;
+          const obst = [];                 // guide lines + labels: the KPI tile keeps clear
+          chart.$obst = obst;
           // 2026-05-18-r11 — theme-aware fill colors so the "ideal"
           // and "median" labels are readable in light mode (amber on
           // white was too pale; switched to dark amber).
@@ -335,8 +978,11 @@ function CtDistributionChart({ data, idealCt, bgDeep, border, text, textMut, tex
             ctx.stroke();
             ctx.setLineDash([]);
             ctx.fillStyle = idealColor;
-            ctx.font      = "bold 10px monospace";
-            ctx.fillText(`ideal ${idealCt}s`, xPx + 4, yScale.top + 12);
+            ctx.font      = "bold 9px monospace";
+            ctx.fillText(`Ideal ${Number(idealCt).toFixed(2)}s`, xPx + 4, yScale.top + 11);
+            obst.push({ x1: xPx - 2, x2: xPx + 2, y1: yScale.top, y2: yScale.bottom },
+                      { x1: xPx, x2: xPx + 6 + ctx.measureText(`Ideal ${Number(idealCt).toFixed(2)}s`).width,
+                        y1: yScale.top + 1, y2: yScale.top + 14 });
             ctx.restore();
           }
 
@@ -365,24 +1011,59 @@ function CtDistributionChart({ data, idealCt, bgDeep, border, text, textMut, tex
               ctx.stroke();
               ctx.setLineDash([]);
               ctx.fillStyle = medColor;
-              ctx.font      = "bold 10px monospace";
-              ctx.fillText(`median ${medCt.toFixed(1)}s`,
-                            xPxM + 4, yScale.top + 26);
+              ctx.font      = "bold 9px monospace";
+              ctx.fillText(`Median ${medCt.toFixed(1)}s`,
+                            xPxM + 4, yScale.top + 24);
+              obst.push({ x1: xPxM - 2, x2: xPxM + 2, y1: yScale.top, y2: yScale.bottom },
+                        { x1: xPxM, x2: xPxM + 6 + ctx.measureText(`Median ${medCt.toFixed(1)}s`).width,
+                          y1: yScale.top + 14, y2: yScale.top + 27 });
               ctx.restore();
             }
           }
         },
+      }, {
+        // 2026-11-23 — find the empty box for the KPI tile after every draw
+        // (data, resize).  No box because the bars are too tall: raise the
+        // y-axis once, just enough (kpiHeadroom), so the top band is free;
+        // still no box after that: put the axis back (no tile, chart as is).
+        id: "ctKpiRoom",
+        afterDraw(chart) {
+          // 2026-11-25 — small card (panel): the column of four first; no
+          // room for it: the 2 x 2 compact tile (with the raised axis if needed)
+          const small = chart.chartArea && kpiSmall(chart.chartArea);
+          const mode = small ? "compact" : "grid";
+          const r = (small && fitKpiRoom(chart, "col")) || fitKpiRoom(chart, mode);
+          const y = chart.options.scales.y;
+          const later = fn => requestAnimationFrame(() => { if (chart.canvas) { fn(); chart.update("none"); } });
+          if (!r && !chart.$kpiHead) {
+            chart.$kpiHead = 1;
+            const ymax = kpiHeadroom(chart, mode);
+            if (ymax) later(() => { y.max = ymax; y.ticks.includeBounds = false; });
+          } else if (!r && chart.$kpiHead === 1 && y.max != null) {
+            chart.$kpiHead = 2;
+            later(() => { delete y.max; y.ticks.includeBounds = true; });
+          }
+          chart.$onRoom?.(r);
+        },
       }],
     };
 
+    const live = { labels, buckets, counts, idealCt, D };
+    const onRoom = r => setRoom(p => (p && r && p.x === r.x && p.y === r.y && p.w === r.w && p.h === r.h
+                                      && p.side === r.side && p.mode === r.mode) || (!p && !r) ? p : r);
     if (chartRef.current) {
+      chartRef.current.$live   = live;
+      chartRef.current.$kpiHead = 0;              // fresh options: no raised y-axis
       chartRef.current.data    = cfg.data;
       chartRef.current.options = cfg.options;
       chartRef.current.update("none");
     } else {
-      chartRef.current = new window.Chart(canvasRef.current.getContext("2d"), cfg);
+      const ch = new window.Chart(canvasRef.current.getContext("2d"), {
+        ...cfg, plugins: cfg.plugins.map(p => ({ ...p, beforeInit(c) { c.$live = live; c.$onRoom = onRoom; } })),
+      });
+      chartRef.current = ch;
     }
-  }, [data, idealCt, chartReady]);
+  }, [data, idealCt, chartReady, D]);
 
   useEffect(() => () => {
     if (chartRef.current) { chartRef.current.destroy(); chartRef.current = null; }
@@ -401,26 +1082,25 @@ function CtDistributionChart({ data, idealCt, bgDeep, border, text, textMut, tex
   }
 
   return (
-    <div style={{ position: "absolute", top: 8, left: 12,
-                   width: "calc(100% - 24px)", height: "calc(100% - 18px)" }}>
+    <div style={{ position: "absolute", top: 5, left: 6,               // 2026-11-25: was 8 / 12 (wider, taller plot)
+                   width: "calc(100% - 12px)", height: "calc(100% - 11px)" }}>
       {/* Header strip — total count + peak.
           2026-05-18-r11 — theme-aware background + text colour so the
           chip is legible in light mode too (was dark-text-on-dark
           semi-transparent bg → invisible in light mode). */}
-      <div style={{
-        position: "absolute", top: 0, right: 4, zIndex: 2,
-        fontSize: 11, color: text, fontWeight: 700,
-        background: D ? "rgba(15,23,41,.7)" : "rgba(241,245,249,.92)",
-        padding: "2px 8px", borderRadius: 4,
-        border: `1px solid ${border}`,
-      }}>
-        {data.total_cycles?.toLocaleString()} cycles · peak{" "}
-        <span style={{ color: D ? "#fbbf24" : "#b45309", fontWeight: 900 }}>
-          {data.peak_bucket?.toFixed(1)}s
-        </span>{" "}
-        ({data.peak_count?.toLocaleString()})
-      </div>
+      {/* 2026-11-17 (operator: "kuchh overlap hai") — the "N cycles · peak"
+          strip inside the chart was removed on the Control Board View: in the
+          narrow 9:16 card it wrapped onto the bars and the ideal / median
+          labels, and the card title already shows the same numbers. */}
       <canvas ref={canvasRef} style={{ width: "100%", height: "100%" }} />
+      {room && kpi?.n > 0 && (
+        <CtKpiPanel k={kpi} room={room} D={D}
+                    border={border} text={text} textSub={textSub}
+                    onPick={lineId != null && kpiIdeal != null ? setDrill : undefined} />
+      )}
+      {drill && createPortal(
+        <CtKpiDrill lineId={lineId} lineName={lineName} ideal={kpiIdeal} metric={drill} setMetric={setDrill}
+                    kpi={kpi} D={D} onClose={closeDrill} />, document.body)}
     </div>
   );
 }
@@ -759,6 +1439,21 @@ function WeldTile({ machineName, payload, chartReady, D, bgDeep, border, text, t
 // One layout only (the 9:16 board): a portrait screen fits it on one page,
 // other screens scroll; "Rotate" turns it for a vertical TV with a landscape
 // output.  Its theme / rotate choices are kept apart from the live dashboard.
+// 2026-11-20 (operator, with a sketch): the final-process CT graph shows the last
+// 25 cycles (was 30) and keeps its spacing per cycle, so it is 25/30 as wide as
+// before: 2.6/3.6 x 25/30 = 60.2 % of the row.  The hourly table above it is cut to
+// the same width, and the CT distribution takes the rest of the width and the
+// height of both rows (hourly + CT graph) on the right.
+const CT_WINDOW = 25;
+const CT_LEFT_PCT = 60.2;
+// 2026-11-20 — hourly table: narrow label / total columns, one row height for
+// PLAN, OK/Alarm and ACTUAL, and a minimum slot width (below it the table
+// scrolls sideways instead of the numbers running into each other).
+const HR_METRIC_W = 54;
+const HR_TOTAL_W  = 64;
+const HR_SLOT_MIN = 44;
+const HR_ROW_H    = 34;
+
 export default function ControlBoardView() {
   // 2026-08-11 — the URL may be "/fullscreen/YHB-SS.MANAGEMENT" or the plain
   // numeric id.  Numeric is used as-is (no extra request), so every existing
@@ -827,6 +1522,10 @@ export default function ControlBoardView() {
   });
   useEffect(() => { try { localStorage.setItem("cbv_rotate", rotateTv ? "1" : "0"); } catch { /* private mode */ } }, [rotateTv]);
   const [vpW, setVpW] = useState(() => (typeof window !== "undefined" ? window.innerWidth : 1080));
+  // 2026-11-20 — true once the board documents size their rows to the drawn
+  // Track Record / Safety sheets: their row then takes only that height and the
+  // CT graph row above gets the rest (no blank under the sheets).
+  const [docsFit, setDocsFit] = useState(false);
   useEffect(() => {
     const f = () => setVpW(window.innerWidth);
     window.addEventListener("resize", f);
@@ -980,6 +1679,8 @@ export default function ControlBoardView() {
   const [loopLines,      setLoopLines]      = useState([]);
   const [loopMenuOpen,   setLoopMenuOpen]   = useState(false);
   const navigate                            = useNavigate();
+  // 2026-11-14 — "Go to Control Board" (header) only for logins that may open it
+  const { canAccess }                       = useAuth();
 
   const [rt,   setRt]        = useState(null);
   const [line, setLine]      = useState(null);
@@ -1044,6 +1745,8 @@ export default function ControlBoardView() {
   // loss_type, loss_label, loss_color, loss_secs} when production clicks
   // a loss cell in the Hourly Loss Breakup modal.  Null = closed.
   const [lossRemarkModal, setLossRemarkModal] = useState(null);
+  // 2026-12-10 — Breakdown calls & slips table: {date, shift, end} while open (BreakdownCallsModal)
+  const [bdCalls, setBdCalls] = useState(null);
   // Timeline hover tooltip — rendered at root level to avoid overflow:hidden clipping
   const [tlTip, setTlTip] = useState(null); // {x, y, status, times, dur, color}
   // When the user puts the current cycle video into the browser's Picture-in-Picture
@@ -1139,6 +1842,7 @@ export default function ControlBoardView() {
   // when chartMode === "histogram" so we don't poll when the operator
   // isn't looking at it.  Refresh every 30 s when active.
   const [ctHistogram, setCtHistogram] = useState(null);
+  const [ctKpiRes, setCtKpiRes] = useState(null);   // {key, data} — CT KPI tile (server)
 
   // ── FY selector ──────────────────────────────────────────────
   const curFyStart = (() => {
@@ -1296,6 +2000,20 @@ export default function ControlBoardView() {
     return () => clearInterval(t);
   }, [fetchData]);
 
+  // 2026-12-22 (operator): an ideal CT edit shows without a page reload - the line record is re-read every
+  // 60 s and replaced only when its CT figures changed.
+  useEffect(() => {
+    if (!lineId) return undefined;
+    const sig = x => (x ? `${x.ideal_cycle_time}|${x.plc_config?.ideal_cycle_time}|${x.plc_config?.max_allowed_cycle}` : "");
+    const t = setInterval(async () => {
+      try {
+        const r = await api.get(`/api/lines/${lineId}`);
+        if (r && r.data && lineRef.current && sig(r.data) !== sig(lineRef.current)) { lineRef.current = r.data; setLine(r.data); }
+      } catch { /* next round */ }
+    }, 60000);
+    return () => clearInterval(t);
+  }, [lineId]);
+
   // ── Stale-data watchdog: shop-floor TV must self-heal ─────────
   // 2026-06-01 — Backend + Vite proxy are proven bulletproof (50
   // concurrent /realtime → all 200 in <30ms), so a frozen count is
@@ -1411,17 +2129,17 @@ export default function ControlBoardView() {
       if (!alive) return;
       const all = Array.isArray(r.data) ? r.data : [];
       const cur = all.find(l => String(l.id) === String(lineId));
-      setZoneName((cur && cur.zone_name) || "");
-      if (cur && cur.zone_name === "YWD/2UA") {
+      // 2026-11-25: the feature zone (YWD_RC sits in zone YWD, still a Recliner line)
+      setZoneName((cur && (cur.feature_zone_name || cur.zone_name)) || "");
+      // 16-Nov-2026 — zones and lines follow the maintenance master, so the
+      // old YWD/2UA zone is gone; the five lines are kept together by id
+      // (same set and order as before): YWD-SS, YWD Recliner, Gear Lifter,
+      // 2UA Recliner, Nut Lifting.
+      const YWD_GROUP = ["6", "10", "7", "8", "9"];
+      if (cur && YWD_GROUP.includes(String(cur.id))) {
         setZoneLines(
-          // 2026-10-27 — operator order (same as the Dashboard): YWD-SS, YWD
-          // Recliner, Gear Lifter, 2UA Recliner, Nut Lifting; others after, by id.
-          all.filter(l => l.zone_name === "YWD/2UA" && l.is_active)
-             .sort((a, b) => {
-               const ORD = ["YWD-SS", "YWD RECLINER", "GEAR LIFTER", "2UA RECLINER", "NUT LIFTING"];
-               const r = (l) => { const i = ORD.indexOf(String(l.line_name || "").trim().toUpperCase()); return i < 0 ? 999 : i; };
-               return (r(a) - r(b)) || (a.id - b.id);
-             })
+          all.filter(l => YWD_GROUP.includes(String(l.id)) && l.is_active)
+             .sort((a, b) => YWD_GROUP.indexOf(String(a.id)) - YWD_GROUP.indexOf(String(b.id)))
         );
       } else {
         setZoneLines([]);
@@ -2016,6 +2734,32 @@ export default function ControlBoardView() {
     return () => { alive = false; clearInterval(id); };
   }, [chartMode, lineId, isPortrait]);
 
+  // 2026-11-23 — CT KPI tile figures, exact, from the server (every 2 min; the
+  // server keeps them 5 min).  Asked only once the page knows the line's
+  // ideal CT, so the first answer is never against the 15 s default.
+  // 2026-11-28 — with the tile pop-up's day-wise / shift-wise breakdown
+  // (breakdown=1, worked out in the same server query): the pop-up opens at once.
+  // 2026-12-22 (operator: CT distribution "ideal abhi bhi 15.5 hai, yeh auto update ho jana chahiye jab bhi ideal CT
+  // change ho"): the chart's ideal = the Cycle Time card's (line record; model-wise lines: the running model's CT,
+  // live from the collector).  The collector writes cycle_time_plan only when the shift row starts.
+  const ctIdealNow = (line?.plc_config?.model_ct ? Number(rt?.cycle_time_plan) : Number(line?.plc_config?.ideal_cycle_time))
+    || Number(rt?.cycle_time_plan) || 15;
+  const ctIdeal = rt ? ctIdealNow : null;
+  useEffect(() => {
+    if ((chartMode !== "histogram" && !isPortrait) || ctIdeal == null) return;
+    let alive = true, retry = null;
+    const key = `${lineId}|${ctIdeal}`;
+    const fetchKpi = () =>
+      api.get(`/api/lines/${lineId}/ct-kpi?days=30&ideal=${ctIdeal}&breakdown=1`)
+         .then(r => { if (alive) setCtKpiRes({ key, data: r.data }); })
+         // a failed ask is tried again in 15 s, not left for the 2-min round
+         .catch(() => { if (alive) { clearTimeout(retry); retry = setTimeout(fetchKpi, 15000); } });
+    fetchKpi();
+    const id = setInterval(fetchKpi, 120000);
+    return () => { alive = false; clearInterval(id); clearTimeout(retry); };
+  }, [chartMode, lineId, isPortrait, ctIdeal]);
+  const ctKpi = ctKpiRes && ctKpiRes.key === `${lineId}|${ctIdeal}` ? ctKpiRes.data : null;
+
   // ── Hourly Loss breakup — fetched on demand when modal opens, then
   // refreshed every 30 s while the modal stays open. ──
   useEffect(() => {
@@ -2035,6 +2779,24 @@ export default function ControlBoardView() {
     const t = setInterval(() => fetchBreakup(false), 30000);
     return () => { alive = false; clearInterval(t); };
   }, [lossModalOpen, lineId, rt?.record_date, rt?.shift_name]);
+  // 2026-12-26 (operator photo, panel 720 px): the Hourly Loss Breakup table never scrolls sideways.
+  // Header words wrap first; if it is still wider than its box it is shrunk to fit (min 0.7) instead
+  // of the Slot column covering Breakdown and Total falling off the right edge.
+  const lossWrapRef = useRef(null), lossTblRef = useRef(null);
+  useLayoutEffect(() => {
+    if (!lossModalOpen) return undefined;
+    const fit = () => {
+      const w = lossWrapRef.current, t = lossTblRef.current;
+      if (!w || !t) return;
+      t.style.zoom = "";
+      const have = w.clientWidth, need = t.offsetWidth;
+      if (have > 0 && need > have + 1) t.style.zoom = String(Math.max(0.7, Math.floor((have / need) * 1000) / 1000));
+    };
+    fit();
+    const late = setTimeout(fit, 400);          // web fonts arriving late change the widths
+    window.addEventListener("resize", fit);
+    return () => { clearTimeout(late); window.removeEventListener("resize", fit); };
+  }, [lossModalOpen, lossBreakup, lossLoading]);
 
   // ── PY events fetcher (only when modal is open) ─────────────
   // Pulls every recent failure event for the line and lets the
@@ -2189,7 +2951,7 @@ export default function ControlBoardView() {
               data: raw, borderWidth:2.5, tension:0.35, fill:false,
               pointRadius: raw.map(v => v!==null ? 4 : 0),
               pointHoverRadius: 6,
-              pointBackgroundColor: raw.map(v => v===null ? "transparent" : v<=ideal ? STATUS_CLR["RUNNING"] : STATUS_CLR["BREAKDOWN"]),
+              pointBackgroundColor: raw.map(v => v===null ? "transparent" : !isOverCt(v, ideal) ? STATUS_CLR["RUNNING"] : STATUS_CLR["BREAKDOWN"]),
               pointBorderColor: D ? "#060912" : "#ffffff",
               pointBorderWidth: 1.5,
               spanGaps: false,
@@ -2198,13 +2960,15 @@ export default function ControlBoardView() {
                   const live = ctx2.chart.data.datasets[0].data;
                   const a = live[ctx2.p0DataIndex], b = live[ctx2.p1DataIndex];
                   if (a===null||b===null) return "transparent";
-                  if (a<=ideal && b<=ideal) return STATUS_CLR["RUNNING"];
-                  if (a>ideal  && b>ideal)  return STATUS_CLR["BREAKDOWN"];
-                  const ratio = Math.abs(a-ideal)/Math.abs(a-b);
+                  // 2026-12-18 (operator): green up to ideal + 0.1 s, red above
+                  const aUp = isOverCt(a, ideal), bUp = isOverCt(b, ideal), lim = ctLimit(ideal);
+                  if (!aUp && !bUp) return STATUS_CLR["RUNNING"];
+                  if (aUp && bUp)   return STATUS_CLR["BREAKDOWN"];
+                  const ratio = Math.abs(a-lim)/Math.abs(a-b);
                   const c2 = chartRef.current?.getContext("2d");
                   if (!c2) return STATUS_CLR["RUNNING"];
                   const grad = c2.createLinearGradient(ctx2.p0.x, 0, ctx2.p1.x, 0);
-                  if (a > ideal) {
+                  if (aUp) {
                     grad.addColorStop(0,                      STATUS_CLR["BREAKDOWN"]);
                     grad.addColorStop(Math.max(0,ratio-0.3),  STATUS_CLR["BREAKDOWN"]);
                     grad.addColorStop(ratio,                  STATUS_CLR["QUALITY ISSUE"]);
@@ -2244,7 +3008,7 @@ export default function ControlBoardView() {
                 label: c => {
                   if (c.datasetIndex===1) return ` Threshold: ${ideal}s`;
                   const v = c.parsed.y;
-                  return v===null ? " No data" : ` ${v.toFixed(2)}s  ${v>ideal?"⚠ Above":"✓ Below"} target`;
+                  return v===null ? " No data" : ` ${v.toFixed(2)}s  ${isOverCt(v, ideal)?"⚠ Above":"✓ Below"} target`;
                 },
               },
             },
@@ -2433,8 +3197,8 @@ export default function ControlBoardView() {
       return;
     }
 
-    // Visible window: 30 cycles. Slider controls start index.
-    const WINDOW   = 30;
+    // Visible window: CT_WINDOW (25) cycles. Slider controls start index.
+    const WINDOW   = CT_WINDOW;
     const maxStart = Math.max(0, fullSorted.length - WINDOW);
     const start    = cmsViewStart !== null ? Math.min(cmsViewStart, maxStart) : maxStart;
     const visSlice = fullSorted.slice(start, start + WINDOW);
@@ -2455,7 +3219,7 @@ export default function ControlBoardView() {
     // near-identical horizontal line that was read as cycle data.  The
     // takt figure is still on the Takt Time card.  Matched by name so a
     // future Loop Pipe line is covered without touching this file.
-    const isLoopPipe = /^\s*loop\s*pipe/i.test(line?.line_name || "");
+    const isLoopPipe = /^\s*loop[\s_-]*pipe/i.test(line?.line_name || "");
     const hideTakt = isLoopPipe;
 
     // ── Hourly slot dividers ─────────────────────────────────────
@@ -2622,10 +3386,11 @@ export default function ControlBoardView() {
                 const a = aCy?.ct_value;
                 const b = bCy?.ct_value;
                 if (a == null || b == null) return "transparent";
-                const iA  = idealOf(aCy);
-                const iB  = idealOf(bCy);
-                const aUp = a > iA;
-                const bUp = b > iB;
+                // 2026-12-18 (operator): green up to ideal + 0.1 s (from 18-12), red above; iA / iB = the limits
+                const iA  = ctLimit(idealOf(aCy), aCy?.record_date);
+                const iB  = ctLimit(idealOf(bCy), bCy?.record_date);
+                const aUp = isOverCt(a, idealOf(aCy), aCy?.record_date);
+                const bUp = isOverCt(b, idealOf(bCy), bCy?.record_date);
                 // Both above ideal → solid red line
                 if (aUp && bUp) return `${STATUS_CLR["BREAKDOWN"]}cc`;
                 // Both below ideal → solid green line
@@ -2880,18 +3645,17 @@ export default function ControlBoardView() {
     const idealCT = line?.plc_config?.ideal_cycle_time || 15;
     const vals = [...ctData].reverse().filter(v => v !== null);
     if (!vals.length) return;
-    const CT_TOL2 = 0.009;
+    // 2026-12-18: dots green up to ideal + 0.1 s, red above (utils/ctTolerance; was ±0.009 with amber)
     // 2026-05-18-r7 — Clamp the fallback live values at the same 40s
     // cap used for the main chart, otherwise an outlier coming
     // through the rt path would still blow up the y-axis.
-    const Y_CAP2 = /^\s*loop\s*pipe/i.test(line?.line_name || "") ? 30 : 40;
+    const Y_CAP2 = /^\s*loop[\s_-]*pipe/i.test(line?.line_name || "") ? 30 : 40;
     cmsChartInst.current.data.datasets[0].data =
       vals.map(v => v == null ? null : Math.min(v, Y_CAP2));
     cmsChartInst.current.data.datasets[0].pointBackgroundColor =
-      vals.map(v => v > idealCT + CT_TOL2 ? STATUS_CLR["BREAKDOWN"]
-                  : v < idealCT - CT_TOL2 ? STATUS_CLR["RUNNING"] : "#f59e0b");
+      vals.map(v => isOverCt(v, idealCT) ? STATUS_CLR["BREAKDOWN"] : STATUS_CLR["RUNNING"]);
     cmsChartInst.current.data.datasets[0].pointRadius =
-      vals.map(v => v > idealCT + CT_TOL2 ? 5 : 3);
+      vals.map(v => isOverCt(v, idealCT) ? 5 : 3);
     cmsChartInst.current.data.datasets[0].pointBorderColor =
       vals.map(v => v > Y_CAP2 ? "#ffffff" : (dark ? "#060912" : "#ffffff"));
     cmsChartInst.current.data.datasets[0].pointBorderWidth =
@@ -3090,16 +3854,36 @@ export default function ControlBoardView() {
       : capped;
     const used = filtered.length;
     const avg  = used > 0 ? filtered.reduce((a,b) => a+b, 0) / used : 0;
-    return { avg, used, excluded: raw.length - used };
+    // 2026-11-17 (operator: "avg actual ka nahi hai, actual se kam part ka
+    // dikhata hai") — the Cycle Time card shows the average over ALL of this
+    // shift's cycles (every actual part, stops included), not the filtered set.
+    const allAvg = raw.length > 0 ? raw.reduce((a,b) => a+b, 0) / raw.length : 0;
+    return { avg, used, excluded: raw.length - used, allAvg, all: raw.length };
   })();
   const avgCT = ctStats.avg;
+  // Cycle Time card: all cycles (falls back to the filtered/dashboard avg)
+  const avgCTAll = ctStats.all > 0 ? ctStats.allAvg : avgCT;
   const shift         = displayRt.shift_name    || "A";
   const otActiveShift = rt.ot_active_shift      || null;
   const isOtActive    = otActiveShift === shift;
 
   // Status: during gap show "GAP SHIFT A→B", otherwise live status
-  const status      = gapShift ? `GAP SHIFT ${gapShift}` : (rt.operating_status || "IDLE");
-  const statusColor = gapShift ? STATUS_CLR["IDLE"] : getStatusColor(rt.operating_status || "IDLE");
+  // 2026-11-25 (operator: "break time me bhi RUNNING dikhta hai — break ke naam se,
+  // break colour ke saath blink kare") — the PLC keeps saying RUNNING through a
+  // break; the collector logs BREAK at the break's start and the next status at
+  // its end (the timeline's light-blue part).  While the latest log entry is BREAK
+  // (and under 65 min old: a stopped collector never logs the end) and the machine
+  // reports nothing worse than running / idle, the tile says BREAK in the break
+  // colour and blinks.  A breakdown etc. during a break still shows as itself.
+  const _lastLog = (statusLogRef.current || []).reduce((a, e) => (!a || e.ts > a.ts ? e : a), null);
+  const _opSt = String(rt.operating_status || "IDLE").toUpperCase();
+  const onBreak = !gapShift && !!_lastLog && /(^|_)BREAK$/i.test(String(_lastLog.status || ""))
+                  && Date.now() - _lastLog.ts < 65 * 60 * 1000
+                  && /^(RUNNING|IDLE|SPEED|SPEED_LOSS|SPEED LOSS)$/.test(_opSt);
+  const status      = gapShift ? `GAP SHIFT ${gapShift}` : onBreak ? "BREAK" : (rt.operating_status || "IDLE");
+  const statusColor = gapShift ? STATUS_CLR["IDLE"]
+                    : onBreak ? (D ? STATUS_CLR["BREAK"] : "#0284c7")
+                    : getStatusColor(rt.operating_status || "IDLE");
 
   const LOSSES = [
     { key:"breakdown",   label:"Breakdown",   color:STATUS_CLR["BREAKDOWN"]    },
@@ -3112,7 +3896,8 @@ export default function ControlBoardView() {
   ];
   let totalLoss = 0;
   const lossData = LOSSES.map(c => {
-    const sec = displayRt[`loss_${c.key}_seconds`] || 0;
+    const sec = (displayRt[`loss_${c.key}_seconds`] || 0)
+      + (c.key === "others" ? (displayRt.loss_power_seconds || 0) : 0);   // 2026-12-03 (operator): power cut under Others
     totalLoss += sec;
     return { ...c, sec };
   });
@@ -3132,6 +3917,12 @@ export default function ControlBoardView() {
     if (otDur <= 0) otDur += 1440;
     if (otDur > sDur) sDur = otDur;
   }
+  // 2026-12-10 — the Breakdown calls & slips table for the shift on screen (to the OT end when OT ran)
+  const openBdCalls = () => setBdCalls({
+    date:  rt?.record_date || lossBreakup?.date || "",
+    shift: rt?.shift_name || shift || "",
+    end:   (otActive && shiftCfg?.ot_end_time) ? String(shiftCfg.ot_end_time).slice(0, 5) : "",
+  });
   const nowMin   = now.getHours()*60 + now.getMinutes();
   const nowSec   = now.getSeconds();
   // Fractional current minute-of-day (for progress marker precision)
@@ -3196,12 +3987,6 @@ export default function ControlBoardView() {
     const actualDB  = isFuture ? 0 : (displayRt[`${p}_actual`] ?? (okDB + ngDB));
     return { label:s.slot_label, planDB, actualDB, okDB, ngDB, isFuture, isCurrent, p, ssRel, seRel };
   });
-
-  // Past slots' plans are complete — subtract them from shift_plan_completed
-  // to get real-time plan for the current (in-progress) slot.
-  const pastPlanSum = _rawSlots
-    .filter(s => !s.isFuture && !s.isCurrent)
-    .reduce((acc, s) => acc + s.planDB, 0);
 
   // ── Gap-fill slot actuals from ct_log timestamps ─────────────────
   // 2026-06-01 — operator: "ye gap mt rkha kr ... ek hour me bhar de ya
@@ -3268,9 +4053,10 @@ export default function ControlBoardView() {
   }
 
   const _baseSlotData = _rawSlots.map((s, i) => {
-    const planFinal = s.isCurrent
-      ? Math.max(0, (displayRt.shift_plan_completed || 0) - pastPlanSum)
-      : s.planDB;
+    // 22-12-2026 (operator, YNC_SS): "mera stored plan hai usko consider kar".  The running hour's plan is
+    // the collector's own plan for that hour (grows with the ideal CT, capped at the stored hour plan) -
+    // no longer shift_plan_completed minus the past hours' stored plans, which left it ~22 short.
+    const planFinal = s.planDB;
     const tb   = _tsFill[i] || { ok:0, ng:0 };
     // 2026-08-01 — LOCK completed slots.  A PAST (ended) slot shows exactly
     // its DB-recorded hour_*_{ok,ng,actual} columns — FROZEN, no cmsData /
@@ -3314,6 +4100,28 @@ export default function ControlBoardView() {
   // indicator moves into the OT slot once we cross shift_end.
   const slotData = (() => {
     const out = [..._baseSlotData];
+    // 2026-11-30 — one column per OT hour (operator: "jitne hour OT chalti hai
+    // utne hour ke column").  /realtime sends ot_hours when OT is assigned for
+    // this shift or ran for it: per-hour OK / Alarm from the shift's own cycles
+    // and ot_plan spread by minutes.  Past OT hours stay on those counts; the
+    // running one is reconciled to the register like any current hour.
+    const otHours = displayRt.ot_hours ?? rt.ot_hours;
+    if (Array.isArray(otHours) && otHours.length) {
+      for (const h of otHours) {
+        const a = toMin(h.start), b = toMin(h.end);
+        let dur = b - a; if (dur <= 0) dur += 1440;
+        const aRel = a >= sStart ? a - sStart : a + 1440 - sStart;
+        const isFuture  = otActive && sElapsed < aRel;
+        const isCurrent = otActive && sElapsed >= aRel && sElapsed < aRel + dur;
+        const ok = isFuture ? 0 : (h.ok || 0);
+        const ng = isFuture ? 0 : (h.ng || 0);
+        const plan = isFuture ? 0 : (h.plan || 0);
+        out.push({ label: `OT ${h.start}-${h.end}`, plan, planDB: plan,
+                   actual: ok + ng, actualDB: ok + ng, okDB: ok, ngDB: ng,
+                   variance: ok + ng - plan, isFuture, isCurrent, p: "ot_hour", ot: true });
+      }
+      return out;
+    }
     if (!otActive || !shiftCfg?.ot_end_time) return out;
 
     const sEndMin   = sEnd;
@@ -3364,6 +4172,7 @@ export default function ControlBoardView() {
       isFuture,
       isCurrent,
       p:        "ot_synth",
+      ot:       true,
     });
     return out;
   })();
@@ -3454,7 +4263,12 @@ export default function ControlBoardView() {
   const actualShown = okShown + ngShown;
 
   // Total plan and actual — both straight from collector
-  const tPlan   = displayRt.shift_plan_completed || 0;
+  // 22-12-2026 (operator): Plan = the stored plans of the finished hours + the running hour's plan (= the
+  // hourly table's TOTAL).  No plan this shift (GAP, off day) or no slots = the collector's figure, as before.
+  const _spcPlan = displayRt.shift_plan_completed || 0;
+  const tPlan   = (_spcPlan > 0 && _baseSlotData.length)
+    ? _baseSlotData.reduce((a, s) => a + (s.isFuture ? 0 : (s.plan || 0)), 0)
+    : _spcPlan;
   const tActual = actualShown;
   const tVar    = tActual - tPlan;
   const progress = tPlan ? Math.min(100, (tActual/tPlan)*100) : 0;
@@ -3471,7 +4285,11 @@ export default function ControlBoardView() {
     return "";
   })();
 
-  const card = (e={}) => ({ background:bgCard, borderRadius:10, border:`1px solid ${border}`, overflow:"hidden", ...e });
+  // 2026-11-20 (operator: "dashboard ke sabhi section ke border me light and sober
+  // colour daal de taki difference pata chal sake") — the section outline has its
+  // own soft steel-blue, clearly visible on the dark page; inner dividers keep `border`.
+  const cardBorder = D ? "#34475f" : "#a3b5cb";
+  const card = (e={}) => ({ background:bgCard, borderRadius:10, border:`1px solid ${cardBorder}`, overflow:"hidden", ...e });
 
   // 2026-05-18-r8 — Floating-modal positioning helper.
   // Modals (Loss / PY / Sensor) follow the dashboard's ROTATION
@@ -3497,7 +4315,34 @@ export default function ControlBoardView() {
     inset: 0,
   };
   const hdr  = (e={}) => ({ padding:"6px 12px", background:bgDeep, borderBottom:`1px solid ${border}`, display:"flex", alignItems:"center", justifyContent:"space-between", ...e });
-  const lbl9 = { fontSize:11, fontWeight:800, color:textSub, letterSpacing:".1em", textTransform:"uppercase" };
+  // 2026-12-02 (operator: "sabhi tiles ki main heading white") — tile titles white on the dark theme
+  const lbl9 = { fontSize:11, fontWeight:800, color:D ? "#fff" : textSub, letterSpacing:".1em", textTransform:"uppercase" };
+  // 2026-11-20 — smaller, lighter card title for the CT Graph / CT Distribution pair
+  const ctTitle = { fontSize:9, fontWeight:600, color:D ? "#fff" : textSub, letterSpacing:".06em", textTransform:"uppercase",
+                    whiteSpace:"nowrap", flexShrink:0 };
+  const hrLbl  = { padding:"0 5px", height:HR_ROW_H, fontWeight:800, fontSize:9.5, whiteSpace:"nowrap",
+                  overflow:"hidden", borderRight:`1px solid ${border}` };
+  const hrCell = { padding:"0 2px", height:HR_ROW_H, textAlign:"center", verticalAlign:"middle",
+                   borderRight:`1px solid ${border}` };
+  // 2026-11-22 — running-hour column tint (sober steel blue); the header a shade deeper
+  const hrCurBg = D ? "rgba(96,140,200,0.16)" : "rgba(59,110,180,0.09)";
+  const hrCurHd = D ? "rgba(96,140,200,0.30)" : "rgba(59,110,180,0.18)";
+  // …and framed: a 2 px steel-blue border round the whole column (2 px so it wins
+  // over the neighbours' 1 px lines in the collapsed table)
+  const hrCurBd = `2px solid ${D ? "rgba(125,165,220,0.85)" : "rgba(59,110,180,0.70)"}`;
+  const hrCurFrame = (top, bottom) => ({ borderLeft: hrCurBd, borderRight: hrCurBd,
+                                         ...(top ? { borderTop: hrCurBd } : {}), ...(bottom ? { borderBottom: hrCurBd } : {}) });
+  // 2026-11-30 — OT hour columns (operator: "table ka size change nahi karna, only
+  // scroll"): the regular hours keep their width, OT hours continue to the right
+  // (sideways scroll) and HOUR SLOT / TOTAL stay pinned, so the visible table is
+  // unchanged.
+  const hrExtra  = slotData.filter(s => s.ot).length;
+  const hrNormal = Math.max(1, slotData.length - hrExtra);
+  const hrTableW = hrExtra
+    ? `calc(100% + ${hrExtra} * ((100% - ${HR_METRIC_W + HR_TOTAL_W}px) / ${hrNormal}))`
+    : "100%";
+  const hrPin = (side, bg) => (hrExtra ? { position: "sticky", [side]: 0, zIndex: 2, background: bg,
+    boxShadow: `inset ${side === "left" ? -1 : 1}px 0 0 ${border}` } : {});
 
   // ── Build timeline segments from status log ───────────────────
   // Carry-over logic: a status that started BEFORE this slot continues
@@ -3614,6 +4459,19 @@ export default function ControlBoardView() {
         @keyframes tlFadeIn{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:translateY(0)}}
         video::-webkit-media-controls-fullscreen-button{display:none!important;}
         video::-webkit-media-controls-overflow-button{display:none!important;}
+        /* 2026-11-20 — CT cycle-window slider drawn as a thin 2 px bar (the
+           native range on the panel WebView was a thick green bar). The 14 px
+           input height keeps a usable touch area. --p = filled part. */
+        .cbv-ct-range{-webkit-appearance:none;appearance:none;width:100%;height:14px;margin:0;
+          background:transparent;cursor:pointer;display:block;}
+        .cbv-ct-range:focus{outline:none;}
+        .cbv-ct-range::-webkit-slider-runnable-track{height:2px;border-radius:2px;
+          background:linear-gradient(to right,${STATUS_CLR["RUNNING"]} var(--p,100%),${D?"#334155":"#cbd5e1"} var(--p,100%));}
+        .cbv-ct-range::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;width:10px;height:10px;
+          margin-top:-4px;border-radius:50%;border:none;background:${STATUS_CLR["RUNNING"]};}
+        .cbv-ct-range::-moz-range-track{height:2px;border-radius:2px;background:${D?"#334155":"#cbd5e1"};}
+        .cbv-ct-range::-moz-range-progress{height:2px;border-radius:2px;background:${STATUS_CLR["RUNNING"]};}
+        .cbv-ct-range::-moz-range-thumb{width:10px;height:10px;border-radius:50%;border:none;background:${STATUS_CLR["RUNNING"]};}
       `}</style>
 
       {/* ── ORIENTATION ESCAPE HATCH (removed 2026-05-18) ──
@@ -3660,7 +4518,14 @@ export default function ControlBoardView() {
         // to fill the viewport NATIVELY — height=100vh, width=100vw —
         // not be rotated.  Rotation case still swaps the two values so
         // the 90°-rotated grid lands inside the viewport box.
-        height:  needsRotation ? "100vw" : (fitScreen ? "100vh" : "auto"),
+        // 2026-11-17 — the LAN panel app zooms this page to 90 % (App.jsx
+        // PanelZoom: not a wall path) and pads #root by the status bar, so a
+        // plain 100vh grid filled only 90 % of the screen (empty band under
+        // the docs on TV 192.168.30.20).  Undo the zoom and take off the
+        // status bar: (100vh − bar) × 1/zoom.  Both vars are neutral (0 / 1)
+        // in a normal browser, so the height stays 100vh there.
+        height:  needsRotation ? "100vw"
+               : (fitScreen ? "calc((100vh - var(--cap-sat, 0px)) * var(--mes-zinv, 1))" : "auto"),
         minHeight: fitScreen ? undefined : "100vh",
         width:   needsRotation ? "100vh" : "100%",
         display:"grid",
@@ -3700,9 +4565,15 @@ export default function ControlBoardView() {
           //   row 4 lower chart band · row 5 timeline · row 6 hourly
           // Control Board View rows: header · KPI band · timeline · hourly ·
           // CT graph + CT distribution · board documents
+          // 2026-11-17 (operator) — the space saved by the one-row header goes
+          // to the board documents: CT graph 0.9fr → 0.75fr (168 px on the
+          // 720 px panel, min 150) so Track Record, Defect Record and Safety
+          // Chart show whole (see ControlBoardViewDocs row weights).
           ? (fitScreen
-              ? "minmax(50px, auto) 205px auto auto minmax(150px, 0.9fr) minmax(0, 3fr)"
-              : "minmax(50px, auto) 205px auto auto 300px clamp(760px, 78vw, 1500px)")
+              ? (docsFit
+                  ? "minmax(50px, auto) 205px auto auto minmax(150px, 1fr) minmax(0, auto)"
+                  : "minmax(50px, auto) 205px auto auto minmax(150px, 0.75fr) minmax(0, 3fr)")
+              : `minmax(50px, auto) 205px auto auto 300px ${docsFit ? "auto" : "clamp(760px, 78vw, 1500px)"}`)
           : "minmax(50px, auto) 1fr auto auto",
         gap:6, padding:6,
         paddingTop: gapShift ? 40 : 6,
@@ -3734,16 +4605,20 @@ export default function ControlBoardView() {
             row instead of getting clipped.  Operator complaint:
             "details upr row me nhi aa rhi vo second row mw exist
             kr de".                                                  */}
-        <div style={{...card(),gridColumn:"1/-1",display:"flex",alignItems:"center",
-                     justifyContent:"space-between",
-                     flexWrap:"wrap", rowGap: 4,
+        {/* 2026-11-22 (operator) — date + time together in the TOP-RIGHT corner:
+            the header is [wrapping groups | date/time]; the date/time block is
+            pinned to the top of the header, whatever the groups wrap to. */}
+        <div style={{...card(),gridColumn:"1/-1",display:"flex",alignItems:"stretch",
                      padding: isPortrait ? "4px 10px" : "0 16px",
-                     gap: isPortrait ? 8 : undefined,
+                     gap: 10,
                      minHeight: 50,
                      overflow:"visible", position:"relative", zIndex:200}}>
+        <div style={{flex:"1 1 auto", minWidth:0, display:"flex", alignItems:"center",
+                     alignContent:"center", justifyContent:"space-between",
+                     flexWrap:"wrap", rowGap: 4, gap: isPortrait ? 8 : undefined}}>
           <div style={{display:"flex",alignItems:"center",
                        flexWrap:"wrap", rowGap: 4,
-                       gap: isPortrait ? 8 : 14, minWidth: 0}}>
+                       gap: isPortrait ? 6 : 14, minWidth: 0}}>
             {/* Slide-nav menu — portaled to <body> so it escapes the rotate()
                 wrapper (a transformed ancestor breaks position:fixed). Trigger
                 hidden; the logo click below opens it via "tbdi:open-nav". */}
@@ -3784,13 +4659,6 @@ export default function ControlBoardView() {
                   whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis",
                 }}>{line.line_name}</div>
               )}
-              <div style={{
-                fontSize: isPortrait ? 9 : 11,
-                color:textMut,marginTop:1,
-                whiteSpace:"nowrap",
-              }}>
-                {rt.record_date||"—"}
-              </div>
               {/* Loop Pipe line dropdown */}
               {loopLines.length > 0 && loopMenuOpen && (
                 <div onClick={() => setLoopMenuOpen(false)}
@@ -3809,11 +4677,13 @@ export default function ControlBoardView() {
                           if (isCurrent) return;
                           // Preserve the current view (Management / Supervisor /
                           // Fullscreen) and full-reload for completely fresh line
-                          // state. line_code resolves via /api/lines/resolve-ref.
+                          // state. The line NAME resolves via /api/lines/resolve-ref (16-Nov-2026: no line code in the address).
                           const ref = encodeURIComponent(
-                            String(l.line_code || l.line_name || l.id).trim().replace(/\s+/g, "-"));
+                            String(l.line_name || l.line_code || l.id).trim().replace(/\s+/g, "-"));
                           const p = window.location.pathname;
-                          const dest = p.endsWith("/SUPERVISOR")       ? `/${ref}/SUPERVISOR`
+                          // 16-Nov-2026 — stay on Control Board View (was sent to /fullscreen/<id>)
+                          const dest = p.startsWith("/control-board-view") ? `/control-board-view/${ref}`
+                                     : p.endsWith("/SUPERVISOR")       ? `/${ref}/SUPERVISOR`
                                      : p.endsWith("/MANAGEMENT")       ? `/${ref}/MANAGEMENT`
                                      : p.startsWith("/ywd-fullscreen/") ? `/ywd-fullscreen/${l.id}`
                                      :                                    `/fullscreen/${l.id}`;
@@ -3853,14 +4723,9 @@ export default function ControlBoardView() {
               color:STATUS_CLR["RUNNING"],background:`${STATUS_CLR["RUNNING"]}18`,border:`1px solid ${STATUS_CLR["RUNNING"]}33`}}>
               {shift} SHIFT
             </span>
-            <span style={{padding:"3px 12px",borderRadius:99,fontSize:11,fontWeight:800,
-              color:statusColor,background:`${statusColor}18`,border:`1px solid ${statusColor}33`,
-              letterSpacing:".06em",
-              animation:status==="RUNNING"?"pulse 2s infinite"
-                       :(status==="BREAKDOWN"||status==="MAINTENANCE"||status==="TOOLROOM")?"blink 1s infinite":"none"}}
-              title={rt?.andon_calls ? `Andon: ${rt.andon_calls}` : undefined}>
-              {status}
-            </span>
+            {/* 2026-11-17 (operator) — the header status pill (RUNNING …) was
+                removed on the Control Board View; the status still shows in
+                the Cycle Time card and on the shift timeline. */}
             {/* 2026-05-16 — MACHINE PILL (yellow-box position).
                 Shows the line's MAIN machine name + (machine_seq) badge.
                 Click → dropdown lists all machines on this line (Main +
@@ -3878,26 +4743,34 @@ export default function ControlBoardView() {
                                  || "Machine";
               const machineSeq  = mainMachine?.machine_seq;
               const hasMenu     = zoneMode || machines.length > 0;
+              // 2026-11-17 (operator) — Machine / Supervisor / Control Board sit
+              // in the FIRST header row, next to "A SHIFT" + status.  The group
+              // is a no-wrap flex row with a 300 px basis (fits beside the
+              // status on the 720 px panel, wraps below it on a phone), the
+              // machine name shortens with "…" if room runs out, and on the
+              // LAN app it keeps clear of the fixed ↻ Refresh button (App.jsx).
               return (
-                <div style={{position:"relative"}}>
+                <div className="cbv-mgroup" style={{position:"relative", display:"flex", alignItems:"center", gap:5,
+                             flex:"1 1 300px", minWidth:0}}>
                   <button
                     onClick={() => hasMenu && setMachineMenuOpen(o => !o)}
                     title={zoneMode ? "Switch lines in the YWD/2UA zone"
                                     : "Switch between machines on this line"}
-                    style={{padding:"3px 10px", borderRadius:99, fontSize:12, fontWeight:800,
+                    style={{padding:"3px 8px", borderRadius:99, fontSize:11, fontWeight:800,
                       color:STATUS_CLR["SETUP"],
                       background:`${STATUS_CLR["SETUP"]}18`,
                       border:`1px solid ${STATUS_CLR["SETUP"]}44`,
                       cursor:hasMenu?"pointer":"default", display:"inline-flex", alignItems:"center", gap:5,
-                      letterSpacing:".02em"}}>
-                    <span style={{fontSize:9,opacity:.7,textTransform:"uppercase"}}>{zoneMode ? "Line" : "Machine"}</span>
-                    <strong>{machineName}</strong>
+                      letterSpacing:".02em",
+                      flex:"0 1 auto", minWidth:0, overflow:"hidden", whiteSpace:"nowrap"}}>
+                    <span style={{fontSize:8,opacity:.7,textTransform:"uppercase",flexShrink:0}}>{zoneMode ? "Line" : "Machine"}</span>
+                    <strong style={{minWidth:0,overflow:"hidden",textOverflow:"ellipsis"}}>{machineName}</strong>
                     {machineSeq != null && !zoneMode && (
-                      <span style={{fontFamily:"monospace",opacity:.85}}>
+                      <span style={{fontFamily:"monospace",opacity:.85,flexShrink:0}}>
                         ({machineSeq})
                       </span>
                     )}
-                    {hasMenu && <span style={{fontSize:9,opacity:.5,marginLeft:2}}>▾</span>}
+                    {hasMenu && <span style={{fontSize:9,opacity:.5,marginLeft:2,flexShrink:0}}>▾</span>}
                   </button>
                   {/* 2026-08-12 — jump to the SUPERVISOR view of this same line.
                       The two screens are the same line seen two ways, and people
@@ -3910,14 +4783,30 @@ export default function ControlBoardView() {
                       window.location.assign(`/${encodeURIComponent(ref)}/SUPERVISOR`);
                     }}
                     title="Switch to the Supervisor dashboard for this line"
-                    style={{marginLeft:6, padding:"3px 10px", borderRadius:99,
-                      fontSize:12, fontWeight:800, letterSpacing:".02em",
+                    style={{padding:"3px 8px", borderRadius:99,
+                      fontSize:11, fontWeight:800, letterSpacing:".02em",
                       color:"#38bdf8", background:"rgba(56,189,248,.10)",
                       border:"1px solid rgba(56,189,248,.45)", cursor:"pointer",
-                      display:"inline-flex", alignItems:"center", gap:5}}>
-                    <span style={{fontSize:9,opacity:.7,textTransform:"uppercase"}}>Go to</span>
+                      display:"inline-flex", alignItems:"center", gap:5,
+                      flexShrink:0, whiteSpace:"nowrap"}}>
                     <strong>Supervisor</strong>
                   </button>
+                  {/* 2026-11-14 (operator) — the Control Board page, filtered to
+                      THIS line and its production day (?line=&date=). */}
+                  {lineId && typeof canAccess === "function" && canAccess("control-board") && (
+                    <button
+                      onClick={() => navigate(`/control-board?line=${encodeURIComponent(line?.id || lineId)}`
+                        + (rt?.record_date ? `&date=${encodeURIComponent(String(rt.record_date).slice(0, 10))}` : ""))}
+                      title="Open the Control Board for this line"
+                      style={{padding:"3px 8px", borderRadius:99,
+                        fontSize:11, fontWeight:800, letterSpacing:".02em",
+                        color:"#38bdf8", background:"rgba(56,189,248,.10)",
+                        border:"1px solid rgba(56,189,248,.45)", cursor:"pointer",
+                        display:"inline-flex", alignItems:"center", gap:5,
+                        flexShrink:0, whiteSpace:"nowrap"}}>
+                      <strong>Control Board</strong>
+                    </button>
+                  )}
                   {/* YWD/2UA zone → LINE switcher: hop to any line's fullscreen */}
                   {machineMenuOpen && zoneMode && (
                     <div onClick={() => setMachineMenuOpen(false)}
@@ -3934,8 +4823,18 @@ export default function ControlBoardView() {
                               e.stopPropagation();
                               setMachineMenuOpen(false);
                               if (isCurrent) return;
-                              // full reload → completely fresh line state
-                              window.location.href = `/fullscreen/${l.id}`;
+                              // full reload → completely fresh line state.  18-Dec-2026: stay on the same page
+                              // (YWD MANAGEMENT = this Control Board View now), as the Loop Pipe switcher does;
+                              // it used to open /fullscreen/<id>, the old MANAGEMENT dashboard.
+                              const ref = encodeURIComponent(
+                                String(l.line_name || l.line_code || l.id).trim().replace(/\s+/g, "-"));
+                              const p = window.location.pathname;
+                              window.location.assign(
+                                p.startsWith("/control-board-view") ? `/control-board-view/${ref}`
+                                : p.endsWith("/SUPERVISOR")         ? `/${ref}/SUPERVISOR`
+                                : p.endsWith("/MANAGEMENT")         ? `/${ref}/MANAGEMENT`
+                                : p.startsWith("/ywd-fullscreen/")  ? `/ywd-fullscreen/${l.id}`
+                                :                                      `/fullscreen/${l.id}`);
                             }}
                             style={{padding:"8px 10px",borderRadius:5,fontSize:12,
                               color: isCurrent ? STATUS_CLR["SETUP"] : text,
@@ -4047,29 +4946,19 @@ export default function ControlBoardView() {
                 operator spec: yellow box now shows machine, red box
                 shows the running model.  Model No. is small/muted
                 preface; model name strong. */}
-            {rt.current_model_name && (
-              <span style={{fontSize:12,color:textSub,display:"inline-flex",alignItems:"center",gap:6,
-                padding:"3px 10px",borderRadius:99,
-                background:bgDeep,border:`1px solid ${border}`}}>
-                <span style={{fontSize:9,opacity:.7,textTransform:"uppercase",letterSpacing:".06em",color:textMut}}>
-                  Model{rt.current_model_number != null ? ` ${rt.current_model_number}` : ""}
-                </span>
-                <strong style={{color:text}}>
-                  {String(rt.current_model_name).replace(/^TYPE-SERIES:\s*/i,"")}
-                </strong>
-              </span>
+            {/* 2026-11-25 (operator) — the model pill moved to the shift timeline,
+                beside its RUNNING pill */}
+            {/* 2026-11-17 (operator) — "Live" pill removed on the Control Board
+                View.  An OFFLINE page still says so (red), since that matters. */}
+            {!connected && (
+              <span style={{fontSize:11,fontWeight:800,color:STATUS_CLR["BREAKDOWN"],padding:"3px 10px",borderRadius:99,
+                background:`${STATUS_CLR["BREAKDOWN"]}10`,border:`1px solid ${STATUS_CLR["BREAKDOWN"]}33`}}>Offline</span>
             )}
-            <div style={{display:"flex",alignItems:"center",gap:5,padding:"3px 10px",borderRadius:99,
-              background:connected?`${STATUS_CLR["RUNNING"]}10`:`${STATUS_CLR["BREAKDOWN"]}10`,
-              border:`1px solid ${connected?STATUS_CLR["RUNNING"]:STATUS_CLR["BREAKDOWN"]}33`}}>
-              <div style={{width:5,height:5,borderRadius:"50%",
-                background:connected?STATUS_CLR["RUNNING"]:STATUS_CLR["BREAKDOWN"],
-                animation:"pulse 2s infinite"}}/>
-              <span style={{fontSize:11,fontWeight:800,color:connected?STATUS_CLR["RUNNING"]:STATUS_CLR["BREAKDOWN"]}}>
-                {connected?"Live":"Offline"}
-              </span>
-            </div>
-            <span style={{fontFamily:"monospace",fontSize:16,fontWeight:800,color:textSub,letterSpacing:".04em"}}>{timeStr}</span>
+            {/* LAN app: Refresh beside the other header buttons (compact, same
+                see-through look); the big fixed corner copy (App.jsx) hides
+                itself while a slot is mounted. */}
+            <LanRefreshSlot tone={D ? "dark" : "light"}
+                            style={{height:24,padding:"0 9px",fontSize:11,borderRadius:6,flexShrink:0}} />
             <button onClick={()=>setDark(d=>!d)} style={{padding:"4px 10px",borderRadius:6,
               border:`1px solid ${border}`,background:bgDeep,color:textSub,cursor:"pointer",fontSize:11,fontWeight:700}}>
               {D?"☀ LIGHT":"🌙 DARK"}
@@ -4124,6 +5013,28 @@ export default function ControlBoardView() {
                 </svg>
               )}
             </button>
+          </div>
+        </div>
+          {/* 2026-11-25 (operator) — the production date as day-month-year with the
+              day name ("Wed,25-11-2026"), kept inside the width of the time above:
+              9.5 px mono = 14 chars ≈ 80 px under the 16 px time's ≈ 82 px. */}
+          <div title="Production date · time now"
+               style={{flex:"none", alignSelf:"flex-start", height:36, display:"flex", flexDirection:"column",
+                       alignItems:"stretch", justifyContent:"center", gap:1, whiteSpace:"nowrap"}}>
+            <span style={{fontFamily:"monospace",fontSize:16,fontWeight:800,color:textSub,letterSpacing:".04em",lineHeight:1,
+                          textAlign:"right"}}>{timeStr}</span>
+            {(() => {
+              const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(rt.record_date || ""));
+              const day = m ? new Date(+m[1], +m[2] - 1, +m[3]).toLocaleDateString("en-GB", { weekday: "short" }) : "";
+              // 2026-11-25 (operator) — "Wed,25-11-2026": a comma after the day, no
+              // space; 14 chars ≈ 80 px, right-aligned under the time (≈ 82 px)
+              return (
+                <span style={{textAlign:"right",fontFamily:"monospace",fontSize:9.5,
+                              fontWeight:700,color:textMut,letterSpacing:0,lineHeight:1.1}}>
+                  {m ? `${day},${m[3]}-${m[2]}-${m[1]}` : "—"}
+                </span>
+              );
+            })()}
           </div>
         </div>
 
@@ -4234,7 +5145,7 @@ export default function ControlBoardView() {
               }}>
             <div style={hdr({padding:"4px 10px"})}>
               <span style={lbl9}>Production</span>
-              <span style={{fontSize:9,color:textMut}}>Shift {shift}</span>
+              {/* 2026-11-14 (operator): no "Shift A" label here */}
             </div>
             <div style={{
               padding: isPortrait ? "4px 9px" : "4px 10px",
@@ -4300,30 +5211,28 @@ export default function ControlBoardView() {
                 <span style={{fontSize: isPortrait ? 9 : 10, color:textMut}}>Ideal</span>
                 <span style={{fontFamily:"monospace",
                                 fontSize: isPortrait ? 11 : 12,
-                                fontWeight:800,color:textSub}}>{ideal.toFixed(1)}s</span>
+                                fontWeight:800,color:textSub}}>{ideal.toFixed(2)}s</span>{/* 2026-12-22 (operator): 2 decimals */}
               </div>
               <div style={{display:"flex",justifyContent:"space-between",alignItems:"baseline"}}>
                 <span style={{fontSize: isPortrait ? 9 : 10, color:textMut}}
-                      title={ctStats.excluded > 0
-                        ? `${ctStats.excluded} outlier cycle(s) excluded (breakdown overlap or >40s — see chart)`
-                        : "Average cycle time across all cycles this shift"}>
+                      title="Average cycle time over every cycle (actual part) this shift">
                   {/* 2026-05-18-r13 — Operator spec: "-16 wala jo h vo
                       hta de only avg ct aaye".  Hide the explicit
                       excluded-outlier count; only the clean used-count
                       remains in parentheses.  The breakdown rationale
                       is still surfaced via the hover tooltip above. */}
-                  Avg{ctStats.used > 0 ? ` (${ctStats.used})` : ""}
+                  Avg{ctStats.all > 0 ? ` (${ctStats.all})` : ""}
                 </span>
                 <span style={{fontFamily:"monospace",
                                 fontSize: isPortrait ? 13 : 14,
                                 fontWeight:900,
-                  color:avgCT>ideal?STATUS_CLR["BREAKDOWN"]:STATUS_CLR["RUNNING"]}}>{avgCT.toFixed(2)}s</span>
+                  color:avgCTAll>ideal?STATUS_CLR["BREAKDOWN"]:STATUS_CLR["RUNNING"]}}>{avgCTAll.toFixed(2)}s</span>
               </div>
               <div style={{marginTop:2,borderRadius:5,
                             padding: isPortrait ? "1px 0" : "2px 0",
                 background:`${statusColor}14`,border:`1px solid ${statusColor}40`,
                 display:"flex",alignItems:"center",justifyContent:"center",
-                animation:status==="RUNNING"?"pulse 2s infinite":"none"}}>
+                animation:status==="RUNNING"?"pulse 2s infinite":status==="BREAK"?"pulse 1.4s infinite":"none"}}>
                 <span style={{
                   fontSize: isPortrait ? 12 : 15,
                   fontWeight:900,color:statusColor,letterSpacing:".08em"}}>{status}</span>
@@ -4398,20 +5307,24 @@ export default function ControlBoardView() {
                       amber pill design that was used in the Production
                       slot — bright in dark mode, deep amber in light. */}
                   {rt?.energy_per_part != null && rt.energy_per_part > 0 && (
-                    <div style={{borderTop:`1px solid ${border}`,marginTop:2,paddingTop:3,
-                                 display:"flex",justifyContent:"space-between",alignItems:"center"}}
+                    // 2026-11-17 (operator: "cut off") — one line: in the 9:16 card the
+                    // label and the pill each wrapped onto 2 lines and the row ran
+                    // below the card (30 px instead of ~15).
+                    <div style={{borderTop:`1px solid ${border}`,marginTop:1,paddingTop:2,
+                                 display:"flex",justifyContent:"space-between",alignItems:"center",
+                                 gap:4,whiteSpace:"nowrap"}}
                          title="Energy consumed per finished part (admin-configured on Line Master).">
                       <span style={{fontSize: isPortrait ? 8 : 9,
                                     fontWeight:800,
                                     color: D ? "#fbbf24" : "#b45309",
-                                    letterSpacing:".04em",textTransform:"uppercase"}}>
+                                    letterSpacing: isPortrait ? ".02em" : ".04em",textTransform:"uppercase"}}>
                         Per Part
                       </span>
                       <span style={{fontFamily:"monospace",
-                                    fontSize: isPortrait ? 11 : 12,
+                                    fontSize: isPortrait ? 10 : 12,
                                     fontWeight:900,
                                     color: D ? "#fbbf24" : "#b45309",
-                                    padding:"1px 7px", borderRadius: 99,
+                                    padding: isPortrait ? "0 4px" : "1px 7px", borderRadius: 99,   // 2026-11-20: 6 px past the card on the 720 px panel
                                     background: D ? "rgba(251,191,36,0.12)" : "rgba(180,83,9,0.10)",
                                     border: `1px solid ${D ? "rgba(251,191,36,0.35)" : "rgba(180,83,9,0.30)"}`}}>
                         {Number(rt.energy_per_part).toFixed(3)} kWh
@@ -4481,11 +5394,13 @@ export default function ControlBoardView() {
               // graph ends.  Daily / CT-Distribution / Weekly moved to their
               // own full-width wrapper on the next row (see below), because the
               // operator wants those three to run the full width of the screen.
-              gridColumn: "1 / -1", gridRow: 5,          // Control Board View: CT graph | CT distribution
-              display: "grid",
-              gridTemplateColumns: vpW < 700 ? "minmax(0,1fr)" : "minmax(0,2.6fr) minmax(0,1fr)",
-              gridTemplateRows: vpW < 700 ? "1fr 1fr" : "1fr",
-              gap: 6, minHeight: 0,
+              // 2026-11-20 — wide screen: `display: contents`, so the CT graph (row 5,
+              // left CT_LEFT_PCT %) and the CT distribution (rows 4-5, the rest, beside
+              // the narrowed hourly table) sit straight in the page grid.
+              ...(vpW < 700
+                ? { gridColumn: "1 / -1", gridRow: 5, display: "grid",
+                    gridTemplateColumns: "minmax(0,1fr)", gridTemplateRows: "1fr 1fr", gap: 6, minHeight: 0 }
+                : { display: "contents" }),
             }}>
               {/* ── Row 1 · CT Graph (full width, click-to-video)
                   2026-05-18-r13 — Full tool strip restored (slider +
@@ -4494,16 +5409,21 @@ export default function ControlBoardView() {
                   buttons stay hidden — portrait shows ALL 4 charts at
                   once so a mode switcher is meaningless here.        */}
               <div style={{...card(),
-                  gridColumn: 1, gridRow: 1,
+                  ...(vpW < 700 ? { gridColumn: 1, gridRow: 1 }
+                                : { gridColumn: "1 / -1", gridRow: 5, justifySelf: "start",
+                                    width: `calc(${CT_LEFT_PCT}% - 3px)` }),
                   display:"flex", flexDirection:"column", minHeight:0, overflow:"hidden"}}>
-                <div style={hdr({padding:"4px 10px", gap:6, flexWrap:"nowrap"})}>
-                  <span style={lbl9}>CT Graph · tap dot for video</span>
+                <div style={hdr({padding:"3px 8px", gap:6, flexWrap:"nowrap"})}>
+                  {/* 2026-11-20 — operator: title only "CT Graph", smaller + lighter;
+                      the tool strip is smaller and may wrap instead of squeezing
+                      the title into 6 lines on the 720 px panel */}
+                  <span style={ctTitle}>CT Graph</span>
 
                   {/* Tool strip — right side of header, compact */}
-                  <div style={{display:"flex", alignItems:"center", gap:5,
-                               fontSize:9, fontWeight:600, color:textMut,
-                               marginLeft:"auto", flexShrink:0,
-                               flexWrap:"wrap", rowGap:3}}>
+                  <div style={{display:"flex", alignItems:"center", gap:4,
+                               fontSize:8, fontWeight:600, color:textMut,
+                               marginLeft:"auto", flexShrink:1, minWidth:0,
+                               flexWrap:"wrap", justifyContent:"flex-end", rowGap:2}}>
                     {cmsData.length > 0 && (
                       <>
                         {/* Min / Max chips — click → opens video for that cycle */}
@@ -4532,10 +5452,10 @@ export default function ControlBoardView() {
                                      : `${label} cycle — waiting for data`}
                               style={{
                                 display:"inline-flex", alignItems:"center", gap:2,
-                                padding:"1px 5px", borderRadius:99,
+                                padding:"0 4px", borderRadius:99,
                                 border:`1px solid ${color}55`,
                                 background:`${color}14`,
-                                color, fontSize:8, fontWeight:800, letterSpacing:".04em",
+                                color, fontSize:7.5, fontWeight:700, letterSpacing:".02em", lineHeight:"13px",
                                 cursor: row && row.ct_value != null ? "pointer" : "default",
                                 whiteSpace:"nowrap",
                               }}>
@@ -4566,7 +5486,7 @@ export default function ControlBoardView() {
                               }
                               setCmsViewStart(null);
                             }}
-                            style={{padding:"1px 3px",borderRadius:3,fontSize:8,fontWeight:700,
+                            style={{padding:"0 1px",height:14,width:58,borderRadius:3,fontSize:7.5,fontWeight:600,
                               cursor:"pointer",border:`1px solid ${border}`,background:bgDeep,color:textSub,outline:"none"}}>
                             <option value="">All slots</option>
                             {allSlots.map((s, si) => <option key={si} value={s.slot_label}>{s.slot_label}</option>)}
@@ -4576,7 +5496,7 @@ export default function ControlBoardView() {
                         {/* NG navigator — scroll-only, with inline
                             current-NG label so operator knows which
                             dot they're pointing at without opening a modal. */}
-                        <span style={{color:"#ef4444",fontWeight:800,fontSize:9}}
+                        <span style={{color:"#ef4444",fontWeight:700,fontSize:8,whiteSpace:"nowrap"}}
                               title={ngTotal !== ngIndices.length
                                        ? `Shift counter: ${ngTotal} · chart dots: ${ngIndices.length}`
                                        : `${ngTotal} Alarm cycles this shift`}>
@@ -4586,19 +5506,19 @@ export default function ControlBoardView() {
                           if (!ngIndices.length) return;
                           const p = (ngNavIdx - 1 + ngIndices.length) % ngIndices.length;
                           setNgNavIdx(p);
-                          setCmsViewStart(Math.max(0, ngIndices[p] - 15));
-                        }} style={{padding:"0 4px",borderRadius:3,fontSize:9,fontWeight:900,
+                          setCmsViewStart(Math.max(0, ngIndices[p] - Math.floor(CT_WINDOW / 2)));
+                        }} style={{padding:"0 3px",borderRadius:3,fontSize:7,fontWeight:900,height:13,
                                    cursor:ngIndices.length?"pointer":"not-allowed",
                                    border:`1px solid ${border}`,background:bgDeep,color:textSub,lineHeight:1}}>▲</button>
-                        <span style={{fontWeight:700,color:textSub,minWidth:10,textAlign:"center",fontSize:9}}>
+                        <span style={{fontWeight:700,color:textSub,minWidth:8,textAlign:"center",fontSize:8}}>
                           {ngIndices.length > 0 ? ngNavIdx+1 : "—"}
                         </span>
                         <button disabled={!ngIndices.length} onClick={() => {
                           if (!ngIndices.length) return;
                           const n = (ngNavIdx + 1) % ngIndices.length;
                           setNgNavIdx(n);
-                          setCmsViewStart(Math.max(0, ngIndices[n] - 15));
-                        }} style={{padding:"0 4px",borderRadius:3,fontSize:9,fontWeight:900,
+                          setCmsViewStart(Math.max(0, ngIndices[n] - Math.floor(CT_WINDOW / 2)));
+                        }} style={{padding:"0 3px",borderRadius:3,fontSize:7,fontWeight:900,height:13,
                                    cursor:ngIndices.length?"pointer":"not-allowed",
                                    border:`1px solid ${border}`,background:bgDeep,color:textSub,lineHeight:1}}>▼</button>
                         {ngIndices.length > 0 && filteredCms[ngIndices[ngNavIdx]] && (
@@ -4608,7 +5528,7 @@ export default function ControlBoardView() {
                               if (cy) openCycleVideo(cy);
                             }}
                             title="Click to open Alarm details + video"
-                            style={{fontSize:9,marginLeft:4,padding:"1px 6px",
+                            style={{fontSize:7.5,marginLeft:2,padding:"0 4px",lineHeight:"13px",whiteSpace:"nowrap",
                                       background:"rgba(239,68,68,0.15)",
                                       border:"1px solid rgba(239,68,68,0.5)",
                                       borderRadius:3,color:"#ef4444",fontWeight:700,
@@ -4617,11 +5537,11 @@ export default function ControlBoardView() {
                             {filteredCms[ngIndices[ngNavIdx]].ct_value != null
                               ? ` · ${Number(filteredCms[ngIndices[ngNavIdx]].ct_value).toFixed(1)}s`
                               : ""}
-                            <span style={{marginLeft:4,fontSize:10}}>▶</span>
+                            <span style={{marginLeft:3,fontSize:7}}>▶</span>
                           </button>
                         )}
 
-                        <span style={{color:textMut,fontSize:9,fontWeight:700,marginLeft:4}}>
+                        <span style={{color:textMut,fontSize:8,fontWeight:600,marginLeft:2,whiteSpace:"nowrap"}}>
                           ideal {ideal}s
                         </span>
                       </>
@@ -4654,12 +5574,12 @@ export default function ControlBoardView() {
                           no chart logic).  4 chips operator asked for:
                           line-segment (below/above target) + dot (OK/NG). */}
                       <div style={{
-                        position:"absolute", top:6, right:8,
-                        display:"flex", gap:8, alignItems:"center",
+                        position:"absolute", top:4, right:6,
+                        display:"flex", alignItems:"center",
                         background: D ? "rgba(13,20,32,0.85)" : "rgba(255,255,255,0.92)",
                         border: `1px solid ${border}`,
-                        padding:"4px 8px", borderRadius:6,
-                        fontSize:10, fontWeight:700, letterSpacing:".03em",
+                        padding:"2px 6px", borderRadius:5, gap:6,
+                        fontSize:8, fontWeight:600, letterSpacing:".02em",
                         color: textSub,
                         pointerEvents:"none",
                         userSelect:"none",
@@ -4667,40 +5587,39 @@ export default function ControlBoardView() {
                         zIndex:5,
                       }}>
                         <span style={{display:"inline-flex", alignItems:"center", gap:4}}>
-                          <span style={{display:"inline-block", width:18, height:3,
+                          <span style={{display:"inline-block", width:12, height:2,
                                           background: STATUS_CLR["RUNNING"], borderRadius:1}}/>
                           Below Target
                         </span>
                         <span style={{display:"inline-flex", alignItems:"center", gap:4}}>
-                          <span style={{display:"inline-block", width:18, height:3,
+                          <span style={{display:"inline-block", width:12, height:2,
                                           background: STATUS_CLR["BREAKDOWN"], borderRadius:1}}/>
                           Above Target
                         </span>
                         <span style={{display:"inline-flex", alignItems:"center", gap:4}}>
-                          <span style={{display:"inline-block", width:8, height:8,
+                          <span style={{display:"inline-block", width:6, height:6,
                                           background: STATUS_CLR["RUNNING"], borderRadius:"50%"}}/>
                           OK
                         </span>
                         <span style={{display:"inline-flex", alignItems:"center", gap:4}}>
-                          <span style={{display:"inline-block", width:8, height:8,
+                          <span style={{display:"inline-block", width:6, height:6,
                                           background: STATUS_CLR["BREAKDOWN"], borderRadius:"50%"}}/>
                           Alarm
                         </span>
                       </div>
                     </div>
-                    {/* Cycle window slider — appears when >30 cycles in shift */}
-                    {filteredCms.length > 30 && (
+                    {/* Cycle window slider — appears when > CT_WINDOW (25) cycles in shift */}
+                    {filteredCms.length > CT_WINDOW && (
                       <div style={{flexShrink:0, padding:"3px 0 0"}}>
-                        <input
+                        <input className="cbv-ct-range"
                           type="range" min={0}
-                          max={Math.max(0, filteredCms.length - 30)}
-                          value={cmsViewStart !== null ? cmsViewStart : Math.max(0, filteredCms.length - 30)}
+                          max={Math.max(0, filteredCms.length - CT_WINDOW)}
+                          value={cmsViewStart !== null ? cmsViewStart : Math.max(0, filteredCms.length - CT_WINDOW)}
                           onChange={e => setCmsViewStart(Number(e.target.value))}
-                          style={{width:"100%", cursor:"pointer",
-                                  accentColor:STATUS_CLR["RUNNING"], height:3, display:"block"}}
+                          style={{"--p": (() => { const mx = Math.max(0, filteredCms.length - CT_WINDOW); const v = cmsViewStart !== null ? cmsViewStart : mx; return mx ? `${(v / mx) * 100}%` : "100%"; })()}}
                         />
                         <div style={{display:"flex", justifyContent:"space-between",
-                                     fontSize:9, color:textSub, marginTop:1}}>
+                                     fontSize:8, color:textSub, marginTop:0}}>
                           {(() => {
                             // 2026-06-10 — Boundary + window labels all read the
                             // VISIBLE window's edge cycle_seq, so the left/right #
@@ -4708,8 +5627,8 @@ export default function ControlBoardView() {
                             // up with the "viewing" range + the total count.
                             // (Earlier the ends showed the whole dataset's first/
                             // last seq, which didn't match the 30-cycle window.)
-                            const s = cmsViewStart ?? Math.max(0, filteredCms.length - 30);
-                            const e = Math.min(s + 30, filteredCms.length);
+                            const s = cmsViewStart ?? Math.max(0, filteredCms.length - CT_WINDOW);
+                            const e = Math.min(s + CT_WINDOW, filteredCms.length);
                             const startSeq = filteredCms[s]?.cycle_seq;
                             const endSeq   = filteredCms[e - 1]?.cycle_seq;
                             return (<>
@@ -4730,12 +5649,14 @@ export default function ControlBoardView() {
 
               {/* ── Row 3a · CT histogram with median (left half) ── */}
               <div style={{...card(),
-                  gridColumn: vpW < 700 ? 1 : 2, gridRow: vpW < 700 ? 2 : 1,
+                  ...(vpW < 700 ? { gridColumn: 1, gridRow: 2 }
+                                : { gridColumn: "1 / -1", gridRow: "4 / 6", justifySelf: "end",
+                                    width: `calc(${100 - CT_LEFT_PCT}% - 3px)` }),
                   display:"flex", flexDirection:"column", minHeight:0, overflow:"hidden",
                   position:"relative"}}>
-                <div style={hdr({padding:"4px 10px"})}>
-                  <span style={lbl9}>CT Distribution · last 30 days</span>
-                  <span style={{fontSize:10,color:textMut,fontWeight:700}}>
+                <div style={hdr({padding:"3px 8px", gap:6})}>
+                  <span style={ctTitle}>CT Distribution · 30 days</span>
+                  <span style={{fontSize:8,color:textMut,fontWeight:600,whiteSpace:"nowrap"}}>
                     {ctHistogram?.total_cycles?.toLocaleString() || "—"} cycles
                     {ctHistogram?.peak_bucket != null && (
                       <> · peak <span style={{color:"#fbbf24"}}>
@@ -4744,8 +5665,9 @@ export default function ControlBoardView() {
                   </span>
                 </div>
                 <div style={{flex:1, position:"relative", minHeight:0, padding:"4px 8px 2px"}}>
-                  <CtDistributionChart data={ctHistogram}
-                                        idealCt={Number(rt?.cycle_time_plan || 15)}
+                  <CtDistributionChart data={ctHistogram} kpi={ctKpi} kpiIdeal={ctIdeal}
+                                        lineId={lineId} lineName={line?.line_name}
+                                        idealCt={ctIdealNow}
                                         bgDeep={bgDeep}
                                         border={border}
                                         text={text}
@@ -4887,14 +5809,14 @@ export default function ControlBoardView() {
                       if (!ngIndices.length) return;
                       const p = (ngNavIdx - 1 + ngIndices.length) % ngIndices.length;
                       setNgNavIdx(p);
-                      setCmsViewStart(Math.max(0, ngIndices[p] - 15));
+                      setCmsViewStart(Math.max(0, ngIndices[p] - Math.floor(CT_WINDOW / 2)));
                     }} style={{padding:"0 4px",borderRadius:3,fontSize:9,fontWeight:900,cursor:ngIndices.length?"pointer":"not-allowed",border:`1px solid ${border}`,background:bgDeep,color:textSub,lineHeight:1}}>▲</button>
                     <span style={{fontWeight:700,color:textSub,minWidth:12,textAlign:"center"}}>{ngIndices.length > 0 ? ngNavIdx+1 : "—"}</span>
                     <button disabled={!ngIndices.length} onClick={() => {
                       if (!ngIndices.length) return;
                       const n = (ngNavIdx + 1) % ngIndices.length;
                       setNgNavIdx(n);
-                      setCmsViewStart(Math.max(0, ngIndices[n] - 15));
+                      setCmsViewStart(Math.max(0, ngIndices[n] - Math.floor(CT_WINDOW / 2)));
                     }} style={{padding:"0 4px",borderRadius:3,fontSize:9,fontWeight:900,cursor:ngIndices.length?"pointer":"not-allowed",border:`1px solid ${border}`,background:bgDeep,color:textSub,lineHeight:1}}>▼</button>
                     {ngIndices.length > 0 && filteredCms[ngIndices[ngNavIdx]] && (
                       <button
@@ -4982,8 +5904,9 @@ export default function ControlBoardView() {
                   9:16: hidden here — rendered as its own card at row 4 of
                   the outer grid (see <CtDistributionChart …/> below). */}
               {chartMode === "histogram" && !isPortrait && (
-                <CtDistributionChart data={ctHistogram}
-                                      idealCt={Number(rt?.cycle_time_plan || 15)}
+                <CtDistributionChart data={ctHistogram} kpi={ctKpi} kpiIdeal={ctIdeal}
+                                        lineId={lineId} lineName={line?.line_name}
+                                      idealCt={ctIdealNow}
                                       bgDeep={bgDeep}
                                       border={border}
                                       text={text}
@@ -5012,14 +5935,14 @@ export default function ControlBoardView() {
                     <canvas ref={cmsChartRef} style={{display:"block"}}/>
                   </div>
 
-                  {/* Slider: visible when > 30 cycles in shift */}
-                  {filteredCms.length > 30 && (
+                  {/* Slider: visible when > CT_WINDOW (25) cycles in shift */}
+                  {filteredCms.length > CT_WINDOW && (
                     <div style={{flexShrink:0,padding:"3px 0 0"}}>
                       <input
                         type="range"
                         min={0}
-                        max={Math.max(0, filteredCms.length - 30)}
-                        value={cmsViewStart !== null ? cmsViewStart : Math.max(0, filteredCms.length - 30)}
+                        max={Math.max(0, filteredCms.length - CT_WINDOW)}
+                        value={cmsViewStart !== null ? cmsViewStart : Math.max(0, filteredCms.length - CT_WINDOW)}
                         onChange={e => setCmsViewStart(Number(e.target.value))}
                         style={{width:"100%",cursor:"pointer",accentColor:STATUS_CLR["RUNNING"],height:3,display:"block"}}
                       />
@@ -5027,8 +5950,8 @@ export default function ControlBoardView() {
                         {(() => {
                           // 2026-06-10 — see landscape note: ends + window range all
                           // use the visible window's edge cycle_seq so they match.
-                          const s = cmsViewStart ?? Math.max(0, filteredCms.length - 30);
-                          const e = Math.min(s + 30, filteredCms.length);
+                          const s = cmsViewStart ?? Math.max(0, filteredCms.length - CT_WINDOW);
+                          const e = Math.min(s + CT_WINDOW, filteredCms.length);
                           const startSeq = filteredCms[s]?.cycle_seq;
                           const endSeq   = filteredCms[e - 1]?.cycle_seq;
                           return (<>
@@ -5063,29 +5986,62 @@ export default function ControlBoardView() {
                      }}
                onMouseEnter={e => e.currentTarget.style.boxShadow = `0 0 0 2px ${STATUS_CLR["BREAKDOWN"]}33`}
                onMouseLeave={e => e.currentTarget.style.boxShadow = ""}>
-              <div style={hdr()}>
-                <span style={lbl9}>Loss Distribution</span>
-                <span style={{fontFamily:"monospace",fontSize:12,fontWeight:800,
-                  color:totalLoss>0?STATUS_CLR["BREAKDOWN"]:textMut}}>{fmtSec(totalLoss)}</span>
+              {/* 2026-11-20 — CBV: one-line title + tighter rows, so all 7 losses fit
+                  the 205 px band without a scrollbar (panel 30.20) */}
+              {/* 2026-11-22 — title centred (white on the dark theme); the total moved
+                  to a "Total" row at the bottom; losses biggest first; each bar is
+                  that loss's share of the total loss, and says so ("42%"). */}
+              <div style={hdr({justifyContent:"center", ...(isPortrait ? {padding:"5px 8px", gap:6} : {})})}>
+                <span style={{...lbl9, ...(isPortrait ? {fontSize:10, letterSpacing:".04em", whiteSpace:"nowrap"} : {}),
+                              ...(D ? {color:"#fff"} : {})}}>Loss Distribution</span>
               </div>
-              <div style={{flex:1,overflowY:"auto",padding:"4px 0"}}>
-                {lossData.map(r => {
+              {/* 2026-11-25 (operator, panel 30.20: "neeche khali space") — the rows
+                  spread over the card's height (space-between: an overflow still
+                  starts at the top and scrolls) */}
+              <div style={{flex:1,overflowY:"auto",padding: isPortrait ? "2px 0" : "4px 0",
+                           display:"flex",flexDirection:"column",justifyContent:"space-between"}}>
+                {[...lossData].sort((a, b) => b.sec - a.sec).map(r => {
                   const pct = totalLoss > 0 ? (r.sec/totalLoss*100) : 0;
+                  const pctTxt = r.sec > 0 ? `${pct >= 10 || pct === 0 ? Math.round(pct) : pct.toFixed(1)}%` : "0%";
                   return (
-                    <div key={r.key} style={{padding:"3px 12px"}}>
-                      <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:2}}>
+                    <div key={r.key} style={{padding: isPortrait ? "1.5px 10px" : "3px 12px"}}
+                         // 2026-12-10 (operator) — Breakdown opens every call of the shift with its slip
+                         onClick={r.key === "breakdown" ? (e => { e.stopPropagation(); openBdCalls(); }) : undefined}
+                         title={r.key === "breakdown"
+                           ? `${r.label}: ${fmtSec(r.sec)} = ${pctTxt} of the total loss. Tap: every breakdown call with its slip`
+                           : `${r.label}: ${fmtSec(r.sec)} = ${pctTxt} of the total loss`}>
+                      <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom: isPortrait ? 1 : 2}}>
                         <div style={{display:"flex",alignItems:"center",gap:6}}>
                           <div style={{width:6,height:6,borderRadius:2,background:r.color,flexShrink:0}}/>
-                          <span style={{fontSize:11,color:r.sec>0?textSub:textMut,fontWeight:r.sec>0?700:500}}>{r.label}</span>
+                          {/* 2026-12-02 (operator) — a loss with minutes = white, 0 = light grey */}
+                          <span style={{fontSize:11,color:r.sec>0?(D?"#fff":text):(D?"#9ca3af":"#8a94a3"),fontWeight:r.sec>0?700:500}}>{r.label}</span>
                         </div>
-                        <span style={{fontFamily:"monospace",fontSize:11,fontWeight:800,color:r.sec>0?r.color:textMut}}>{fmtSec(r.sec)}</span>
+                        {/* 2026-12-02 (operator) — 00:00:00 light grey, like its name */}
+                        <span style={{fontFamily:"monospace",fontSize:11,fontWeight:800,color:r.sec>0?r.color:(D?"#9ca3af":"#8a94a3"),
+                                      ...(r.key === "breakdown" ? {textDecoration:"underline dotted",textUnderlineOffset:2} : {})}}>{fmtSec(r.sec)}</span>
                       </div>
-                      <div style={{background:D?"#141e2e":"#e2e8f0",borderRadius:99,height:2,overflow:"hidden"}}>
+                      {/* the bar = this loss's share of the total; its % sits where the bar ends
+                          (on a card-coloured patch, so it reads as the bar's end label) */}
+                      <div style={{position:"relative",height:2,background:D?"#141e2e":"#e2e8f0",borderRadius:99}}>
                         <div style={{width:`${pct}%`,height:"100%",background:r.color,borderRadius:99,transition:"width .6s"}}/>
+                        {/* 2026-11-25 (operator: "percentage ka size thoda chhota") — the
+                            panel draws no text under 8 px, so the 8 px label is scaled to 0.8 */}
+                        <span style={{position:"absolute",top:"50%",transform:"translateY(-50%) scale(0.8)",
+                                      transformOrigin: pct > 82 ? "right center" : "left center",
+                                      ...(pct > 82 ? {right:`${100 - pct}%`} : {left:`${pct}%`}),
+                                      padding:"0 3px",background:bgCard,fontFamily:"monospace",fontSize:8,fontWeight:700,
+                                      lineHeight:1,whiteSpace:"nowrap",color:r.sec>0?textSub:textMut,opacity:r.sec>0?1:0.55}}>{pctTxt}</span>
                       </div>
                     </div>
                   );
                 })}
+              </div>
+              <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",
+                           padding: isPortrait ? "3px 10px" : "5px 12px", borderTop:`1px solid ${border}`, background:bgDeep}}
+                   title="Total loss of the shift = 100 %">
+                <span style={{fontSize:11,fontWeight:800,letterSpacing:".06em",textTransform:"uppercase",color:D?"#fff":textSub}}>Total</span>
+                <span style={{fontFamily:"monospace",fontSize:12,fontWeight:900,whiteSpace:"nowrap",
+                  color:totalLoss>0?STATUS_CLR["BREAKDOWN"]:(D?"#9ca3af":"#8a94a3")}}>{fmtSec(totalLoss)}</span>
               </div>
             </div>
 
@@ -5131,13 +6087,10 @@ export default function ControlBoardView() {
                 {/* Heading strip so operators can identify the card at a
                     glance — without this the giant ✓ / ⚠ icon dominates
                     and people don't know which check it represents.    */}
+                {/* 2026-11-22 (operator) — the "9 checks" beside the title is
+                    gone; the button below still says it */}
                 <div style={hdr({padding:"4px 10px"})}>
                   <span style={lbl9}>Poka-Yoke</span>
-                  {pokaStatus.length > 0 && (
-                    <span style={{fontSize:9,color:textMut,fontWeight:700}}>
-                      {pokaStatus.length} check{pokaStatus.length !== 1 ? "s" : ""}
-                    </span>
-                  )}
                 </div>
                 <button
                   onClick={() => setPyModalOpen(true)}
@@ -5173,7 +6126,10 @@ export default function ControlBoardView() {
                     textAlign:"center", lineHeight:1.1}}>
                     Poka-Yoke {pokaStatus.length>0 && `· ${pokaStatus.length} check${pokaStatus.length!==1?'s':''}`}
                   </div>
-                  {!pyEmpty && (
+                  {/* 2026-11-20 — no "Tap for detail" pill on the Control Board View:
+                      the 205 px KPI band clipped it to a sliver (panel 30.20); the
+                      whole tile is still the tap target. */}
+                  {!pyEmpty && !isPortrait && (
                     <div style={{fontSize: isPortrait ? 8 : 10, color:textMut,fontStyle:"italic",
                       marginTop: isPortrait ? 1 : 2,
                       padding: isPortrait ? "2px 7px" : "3px 10px",
@@ -5230,15 +6186,10 @@ export default function ControlBoardView() {
               <div style={{...card(),flex:1,display:"flex",flexDirection:"column",overflow:"hidden",minHeight:0}}>
                 {/* Heading strip — same pattern as the PY card above so
                     operators can tell the cards apart at a glance.     */}
+                {/* 2026-11-22 (operator) — the "23/23 alive" beside the title is
+                    gone; the button below still says it */}
                 <div style={hdr({padding:"4px 10px"})}>
                   <span style={lbl9}>Sensor Health</span>
-                  {total > 0 && (
-                    <span style={{fontSize:9,color:textMut,fontWeight:700}}>
-                      {isCrit   ? `${stuck}/${total} stuck`
-                       : isWarn ? `${unknown}/${total} unknown`
-                       :         `${alive}/${total} alive`}
-                    </span>
-                  )}
                 </div>
                 <button
                   onClick={() => setSensorModalOpen(true)}
@@ -5271,6 +6222,7 @@ export default function ControlBoardView() {
                         ? `· ${unknown}/${total} unknown`
                         : `· ${alive}/${total} alive`)}
                   </div>
+                  {!isPortrait && (   /* 2026-11-20 — clipped in the CBV KPI band, see PY tile */
                   <div style={{fontSize: isPortrait ? 8 : 10, color:textMut,fontStyle:"italic",
                     marginTop: isPortrait ? 1 : 2,
                     padding: isPortrait ? "2px 7px" : "3px 10px",
@@ -5278,6 +6230,7 @@ export default function ControlBoardView() {
                     whiteSpace:"nowrap"}}>
                     Tap for detail →
                   </div>
+                  )}
                 </button>
               </div>
             );
@@ -5354,32 +6307,43 @@ export default function ControlBoardView() {
                       ...(isPortrait ? { gridRow: 3 } : {}),   // Control Board View: right under the KPI band
                     }}>
 
-          {/* Header */}
-          <div style={{display:"flex",justifyContent:"space-between",alignItems:"center"}}>
-            <div style={{display:"flex",alignItems:"center",gap:10}}>
-              <span style={{fontSize:12,fontWeight:900,color:STATUS_CLR["RUNNING"]}}>{shift} SHIFT TIMELINE</span>
+          {/* Header — 27-Nov: on a phone the row wraps (cbv-tlhdr, index.html) */}
+          <div className="cbv-tlhdr" style={{display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+            <div style={{display:"flex",alignItems:"center",gap:10,minWidth:0}}>
+              <span style={{fontSize:12,fontWeight:900,color:D ? "#fff" : STATUS_CLR["RUNNING"],whiteSpace:"nowrap"}}>{shift} SHIFT TIMELINE</span>
               <span style={{fontSize:11,color:textMut}}>{shiftCfg?.start_time?.slice(0,5)} – {shiftCfg?.end_time?.slice(0,5)}</span>
               <div style={{display:"flex",alignItems:"center",gap:5,padding:"2px 9px",borderRadius:99,
                 background:`${statusColor}15`,border:`1px solid ${statusColor}33`}}>
                 <div style={{width:6,height:6,borderRadius:"50%",background:statusColor,
-                  animation:status==="RUNNING"?"pulse 2s infinite":"none"}}/>
+                  animation:status==="RUNNING"?"pulse 2s infinite":status==="BREAK"?"pulse 1.4s infinite":"none"}}/>
                 <span style={{fontSize:10,fontWeight:800,color:statusColor}}>{status}</span>
               </div>
+              {/* 2026-11-25 (operator) — the running model, moved here from the header
+                  (beside the Refresh button) */}
+              {rt.current_model_name && (
+                <span title="Model running now"
+                      style={{display:"inline-flex",alignItems:"center",gap:5,padding:"2px 9px",borderRadius:99,
+                              background:bgDeep,border:`1px solid ${border}`,whiteSpace:"nowrap",minWidth:0,flexShrink:1}}>
+                  <span style={{fontSize:9,opacity:.75,textTransform:"uppercase",letterSpacing:".06em",color:textMut}}>
+                    Model{rt.current_model_number != null ? ` ${rt.current_model_number}` : ""}
+                  </span>
+                  <strong style={{fontSize:11,color:text,overflow:"hidden",textOverflow:"ellipsis"}}>
+                    {String(rt.current_model_name).replace(/^TYPE-SERIES:\s*/i,"")}
+                  </strong>
+                </span>
+              )}
             </div>
+            {/* 2026-11-17 (operator) — Actual / OK / Alarm / Plan removed from the
+                timeline header (they are in the Production card and the hourly
+                table); only the % done stays. */}
             <div style={{display:"flex",alignItems:"center",gap:14}}>
-              <span style={{fontSize:11,color:textMut}}>
-                Actual: <strong style={{color:STATUS_CLR["RUNNING"],fontSize:13}}>{actualShown.toLocaleString()}</strong>
-                <span style={{fontSize:10,marginLeft:4}}>(OK:<strong style={{color:STATUS_CLR["RUNNING"]}}>{okShown}</strong> Alarm:<strong style={{color:STATUS_CLR["BREAKDOWN"]}}>{ngShown}</strong>)</span>
-              </span>
-              <span style={{fontSize:11,color:textMut}}>
-                Plan: <strong style={{color:STATUS_CLR["SETUP"],fontSize:13}}>{tPlan.toLocaleString()}</strong>
-              </span>
               <span style={{fontSize:12,fontWeight:900,color:oeeColor(progress)}}>{progress.toFixed(1)}% done</span>
             </div>
           </div>
 
-          {/* THE BAR — status-logged segments, no production math */}
-          <div style={{position:"relative",height:20,background:D?"#141e2e":"#e2e8f0",borderRadius:4,overflow:"hidden"}}>
+          {/* THE BAR — status-logged segments, no production math
+              2026-11-20 — operator: progress bar a bit thinner (20 → 13 px) */}
+          <div style={{position:"relative",height:13,background:D?"#141e2e":"#e2e8f0",borderRadius:4,overflow:"hidden"}}>
             {allSlots.filter(s => !isOtSlot(s)).map((s,i) => {
               const ss    = toMin(s.start_time);
               const se    = toMin(s.end_time);
@@ -5520,16 +6484,34 @@ export default function ControlBoardView() {
             </div>
           </div>
 
-          {/* Hour ticks */}
+          {/* Hour ticks — 2026-11-22 (operator): at the HOURLY SLOT boundaries
+              (18:30, 19:30 … 21:30, 23:05 …, the same slots as the hourly table,
+              OT slot included), not every 60 min from the shift start.  No
+              parsable slot → the old 60-min ticks. */}
           <div style={{position:"relative",height:12}}>
             {(() => {
-              const ticks=[];
-              for (let i=0; i<=sDur; i+=60) {
-                const m=(sStart+i)%1440, h=Math.floor(m/60), mn=m%60;
-                ticks.push({ pct:(i/sDur)*100, label:`${String(h).padStart(2,"0")}:${String(mn).padStart(2,"0")}` });
+              const hm = (m) => { m = ((m % 1440) + 1440) % 1440;
+                return `${String(Math.floor(m/60)).padStart(2,"0")}:${String(m%60).padStart(2,"0")}`; };
+              const rel = (m) => ((m - sStart) % 1440 + 1440) % 1440;
+              const marks = new Map();                 // minutes from shift start → label
+              slotData.forEach(sl => {
+                const mt = String(sl.label || "").match(/(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})/);
+                if (!mt) return;
+                const a = (+mt[1]) * 60 + (+mt[2]), b = (+mt[3]) * 60 + (+mt[4]);
+                let ra = rel(a), rb = rel(b);
+                if (rb === 0 && ra > 0) rb = 1440;      // a slot ending exactly a day later
+                if (ra <= sDur) marks.set(ra, hm(a));
+                if (rb <= sDur) marks.set(rb, hm(b));
+              });
+              let ticks = [...marks.entries()].sort((x, y) => x[0] - y[0])
+                            .map(([r, label]) => ({ pct: (r / sDur) * 100, label }));
+              if (ticks.length < 2) {
+                ticks = [];
+                for (let i=0; i<=sDur; i+=60) ticks.push({ pct:(i/sDur)*100, label: hm(sStart + i) });
               }
               return ticks.map((t,i) => (
-                <span key={i} style={{position:"absolute",left:`${t.pct}%`,transform:"translateX(-50%)",
+                <span key={i} style={{position:"absolute",left:`${t.pct}%`,
+                  transform:"translateX(-50%)",
                   fontSize:9,color:textMut,whiteSpace:"nowrap"}}>{t.label}</span>
               ));
             })()}
@@ -5561,54 +6543,65 @@ export default function ControlBoardView() {
                   r9's histogram fold into the quad).                  */}
         <div style={{...card(),gridColumn:"1/-1",overflow:"hidden",display:"flex",flexDirection:"column",
                       ...(isPortrait ? { gridRow: 4 } : {}),   // Control Board View: under the timeline
+                      // 2026-11-20 — as wide as the 25-cycle CT graph under it; the CT
+                      // distribution fills the space on the right of both
+                      ...(vpW >= 700 ? { justifySelf: "start", width: `calc(${CT_LEFT_PCT}% - 3px)` } : {}),
                     }}>
           <div style={{flex:1,overflowX:"auto",overflowY:"hidden"}}>
-            <table style={{width:"100%",borderCollapse:"collapse",tableLayout:"fixed"}}>
+            <table style={{width:hrTableW,borderCollapse:"collapse",tableLayout:"fixed",
+                            minWidth: HR_METRIC_W + HR_TOTAL_W + slotData.length * HR_SLOT_MIN}}>
               <thead>
                 <tr style={{background:bgDeep}}>
-                  <th style={{padding:"6px 8px",textAlign:"left",fontWeight:900,fontSize:11,
-                    color:textSub,borderRight:`1px solid ${border}`,width:85}}>METRIC</th>
+                  <th style={{padding:"3px 5px",textAlign:"left",fontWeight:800,fontSize:9,lineHeight:1.1,
+                    color:textSub,borderRight:`1px solid ${border}`,width:HR_METRIC_W,...hrPin("left", bgDeep)}}>HOUR SLOT</th>
+                  {/* 2026-11-22 — the running hour: the whole column is tinted
+                      (hrCurBg) instead of a "▶ NOW" tag under its label */}
                   {slotData.map(s => (
-                    <th key={s.label} style={{padding:"6px 4px",textAlign:"center",fontWeight:800,fontSize:11,
+                    <th key={s.label} style={{padding:"3px 2px",textAlign:"center",fontWeight:s.isCurrent?800:700,fontSize:9.5,lineHeight:1.15,
                       color:s.isFuture?textMut:text,borderRight:`1px solid ${border}`,
-                      opacity:s.isFuture?0.4:1}}>
-                      {s.label}
-                      {s.isCurrent && <div style={{fontSize:8,color:STATUS_CLR["RUNNING"],fontWeight:900}}>▶ NOW</div>}
+                      ...(s.isCurrent ? { background: hrCurHd, ...hrCurFrame(true, false) } : {}),
+                      opacity:s.isFuture?0.4:1}}
+                      title={s.isCurrent ? "Running hour" : s.ot ? s.label : undefined}>
+                      {s.ot
+                        ? <div style={{whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>
+                            <span style={{color:STATUS_CLR["QUALITY ISSUE"]}}>OT</span> {s.label.replace(/^OT\s*/, "")}
+                          </div>
+                        : s.label}
                     </th>
                   ))}
-                  <th style={{padding:"6px 8px",textAlign:"center",fontWeight:900,fontSize:11,
-                    color:STATUS_CLR["QUALITY ISSUE"],width:85}}>TOTAL</th>
+                  <th style={{padding:"3px 4px",textAlign:"center",fontWeight:800,fontSize:9.5,
+                    color:STATUS_CLR["QUALITY ISSUE"],width:HR_TOTAL_W,...hrPin("right", bgDeep)}}>TOTAL</th>
                 </tr>
               </thead>
               <tbody>
                 {/* PLAN row — reads directly from collector (rt[prefix_plan]) */}
                 <tr style={{borderTop:`1px solid ${border}`}}>
-                  <td style={{padding:"8px 8px",fontWeight:800,fontSize:11,color:textMut,borderRight:`1px solid ${border}`}}>PLAN</td>
+                  <td style={{...hrLbl,color:textMut,...hrPin("left", bgCard)}}>PLAN</td>
                   {slotData.map((s,i) => (
-                    <td key={i} style={{padding:"8px 4px",textAlign:"center",fontFamily:"monospace",fontSize:16,fontWeight:800,
+                    <td key={i} style={{...hrCell,fontFamily:"monospace",fontSize:13,fontWeight:800,
                       color:s.isFuture?"rgba(100,100,100,0.3)":s.planDB>0?STATUS_CLR["SETUP"]:textMut,
-                      borderRight:`1px solid ${border}`}}>
+                      borderRight:`1px solid ${border}`, ...(s.isCurrent ? { background: hrCurBg, ...hrCurFrame(false, false) } : {})}}>
                       {s.planDB}
                     </td>
                   ))}
-                  <td style={{padding:"8px",textAlign:"center",fontFamily:"monospace",fontSize:18,fontWeight:900,
-                    color:STATUS_CLR["QUALITY ISSUE"]}}>{tPlan}</td>
+                  <td style={{...hrCell,borderRight:"none",fontFamily:"monospace",fontSize:15,fontWeight:900,
+                    color:STATUS_CLR["QUALITY ISSUE"],...hrPin("right", bgCard)}}>{tPlan}</td>
                 </tr>
                 {/* OK/NG combined row */}
                 <tr style={{borderTop:`1px solid ${border}`}}>
-                  <td style={{padding:"2px 8px",fontWeight:800,fontSize:10,color:textMut,borderRight:`1px solid ${border}`}}>
+                  <td style={{...hrLbl,fontSize:9,color:textMut,...hrPin("left", bgCard)}}>
                     <span style={{color:STATUS_CLR["RUNNING"]}}>OK</span>/<span style={{color:STATUS_CLR["BREAKDOWN"]}}>Alarm</span>
                   </td>
                   {slotData.map((s,i) => (
-                    <td key={i} style={{padding:"2px 4px",textAlign:"center",borderRight:`1px solid ${border}`}}>
-                      <div style={{fontFamily:"monospace",fontSize:13,fontWeight:800,lineHeight:1.1}}>
+                    <td key={i} style={s.isCurrent ? {...hrCell, background:hrCurBg, ...hrCurFrame(false, false)} : hrCell}>
+                      <div style={{fontFamily:"monospace",fontSize:11,fontWeight:800,lineHeight:1.1,whiteSpace:"nowrap"}}>
                         <span style={{color:s.isFuture?"rgba(100,100,100,0.3)":s.okDB>0?STATUS_CLR["RUNNING"]:textMut}}>{s.okDB}</span>
-                        <span style={{color:textMut,margin:"0 2px"}}>/</span>
+                        <span style={{color:textMut,margin:"0 1px"}}>/</span>
                         {/* 2026-05-21 — NG cell clickable: opens modal
                             with table of all NG parts in this slot. */}
                         <span
                           onClick={(s.ngDB > 0 && !s.isFuture)
-                                    ? () => setNgListModal({ slot: s.label, date: rtRef.current?.record_date || new Date().toISOString().slice(0,10) })
+                                    ? () => setNgListModal({ slot: s.label.replace(/^OT\s*/, ""), date: rtRef.current?.record_date || new Date().toISOString().slice(0,10) })
                                     : undefined}
                           style={{
                             color: s.isFuture ? "rgba(100,100,100,0.3)"
@@ -5624,35 +6617,35 @@ export default function ControlBoardView() {
                       </div>
                     </td>
                   ))}
-                  <td style={{padding:"2px 8px",textAlign:"center"}}>
-                    <div style={{fontFamily:"monospace",fontSize:14,fontWeight:900,lineHeight:1.1}}>
+                  <td style={{...hrCell,borderRight:"none",...hrPin("right", bgCard)}}>
+                    <div style={{fontFamily:"monospace",fontSize:12,fontWeight:900,lineHeight:1.1,whiteSpace:"nowrap"}}>
                       <span style={{color:okShown>0?STATUS_CLR["RUNNING"]:textMut}}>{okShown}</span>
-                      <span style={{color:textMut,margin:"0 2px"}}>/</span>
+                      <span style={{color:textMut,margin:"0 1px"}}>/</span>
                       <span style={{color:ngShown>0?STATUS_CLR["BREAKDOWN"]:textMut}}>{ngShown}</span>
                     </div>
                   </td>
                 </tr>
                 {/* TOTAL (OK+NG) row */}
                 <tr style={{borderTop:`2px solid ${border}`,background:bgDeep}}>
-                  <td style={{padding:"5px 8px",fontWeight:800,fontSize:11,color:textSub,borderRight:`1px solid ${border}`}}>ACTUAL</td>
+                  <td style={{...hrLbl,color:textSub,...hrPin("left", bgDeep)}}>ACTUAL</td>
                   {slotData.map((s,i) => (
-                    <td key={i} style={{padding:"5px 4px",textAlign:"center",borderRight:`1px solid ${border}`}}>
-                      <div style={{fontFamily:"monospace",fontSize:16,fontWeight:800,
+                    <td key={i} style={s.isCurrent ? {...hrCell, background:hrCurBg, ...hrCurFrame(false, true)} : hrCell}>
+                      <div style={{fontFamily:"monospace",fontSize:13,fontWeight:800,lineHeight:1.15,
                         color:s.isFuture?"rgba(100,100,100,0.3)":s.actualDB>0?STATUS_CLR["RUNNING"]:textMut}}>
                         {s.actualDB}
                       </div>
                       {!s.isFuture && (
-                        <div style={{fontFamily:"monospace",fontSize:10,marginTop:1,fontWeight:700,
+                        <div style={{fontFamily:"monospace",fontSize:9,marginTop:0,fontWeight:700,lineHeight:1.15,
                           color:s.variance>0?STATUS_CLR["RUNNING"]:s.variance<0?STATUS_CLR["BREAKDOWN"]:textMut}}>
                           ({s.variance>0?"+":""}{s.variance})
                         </div>
                       )}
                     </td>
                   ))}
-                  <td style={{padding:"5px 8px",textAlign:"center"}}>
-                    <div style={{fontFamily:"monospace",fontSize:18,fontWeight:900,
+                  <td style={{...hrCell,borderRight:"none",...hrPin("right", bgDeep)}}>
+                    <div style={{fontFamily:"monospace",fontSize:15,fontWeight:900,lineHeight:1.15,
                       color:actualShown>0?STATUS_CLR["RUNNING"]:textMut}}>{actualShown}</div>
-                    <div style={{fontFamily:"monospace",fontSize:11,marginTop:1,fontWeight:800,
+                    <div style={{fontFamily:"monospace",fontSize:10,marginTop:0,fontWeight:800,lineHeight:1.15,
                       color:tVar>0?STATUS_CLR["RUNNING"]:tVar<0?STATUS_CLR["BREAKDOWN"]:textMut}}>
                       ({tVar>0?"+":""}{tVar})
                     </div>
@@ -5664,13 +6657,14 @@ export default function ControlBoardView() {
         </div>
 
         {/* ── 6. BOARD DOCUMENTS (Control Board View) ── */}
-        <ControlBoardViewDocs lineId={lineId} lineName={line?.line_name} zoneId={line?.zone_id}
+        <ControlBoardViewDocs lineId={lineId} lineName={line?.line_name} zoneId={line?.feature_zone ?? line?.zone_id}
+                              lineZoneId={line?.zone_id}
                               recordDate={rt?.record_date} shiftName={rt?.shift_name}
                               idealCt={Number(rt?.cycle_time_plan) || 15}
                               taktSec={(rt?.planned_takt_seconds != null && Number(rt.planned_takt_seconds) > 0)
                                 ? Number(rt.planned_takt_seconds)
                                 : (Number(rt?.takt_seconds) || Number(rt?.cycle_time_plan) || 15)}
-                              narrow={vpW < 700} rotated={needsRotation}
+                              narrow={vpW < 700} rotated={needsRotation} onFit={setDocsFit}
                               style={{ gridColumn: "1 / -1", gridRow: 6 }} />
 
       </div>
@@ -6222,7 +7216,7 @@ export default function ControlBoardView() {
               {!videoExpanded && (
                 <FsCycleCommentsPanel
                   lineId={lineId}
-                  machineName={videoModal._machine_name || "Final Inspection"}
+                  machineName={videoModal._machine_name || machines.find(m => !m.parent_plc_id)?.machine_name || "Final Inspection"}
                   /* 2026-06-05 — Key = cycle_seq + the cycle's DATE.  cycle_seq
                      resets every day, so `cycle_<seq>` alone made today's cycle
                      #N show a PAST day's cycle #N notes.  Adding the ts-date
@@ -6303,6 +7297,24 @@ export default function ControlBoardView() {
         />
       )}
 
+      {bdCalls && (
+        <BreakdownCallsModal
+          lineId={lineId}
+          lineName={line?.line_name}
+          date={bdCalls.date}
+          shift={bdCalls.shift}
+          end={bdCalls.end}
+          onClose={() => setBdCalls(null)}
+          border={border}
+          bgDeep={bgDeep}
+          text={text}
+          textSub={textSub}
+          textMut={textMut}
+          D={D}
+          overlayPosStyle={overlayPosStyle}
+        />
+      )}
+
       {ngListModal && (
         <NgListModal
           lineId={lineId}
@@ -6332,8 +7344,9 @@ export default function ControlBoardView() {
           style={{
             ...overlayPosStyle, zIndex:9999,
             background:"rgba(0,0,0,.65)", backdropFilter:"blur(3px)",
-            display:"flex", alignItems:"center", justifyContent:"center",
-            padding:20, animation:"fadeIn .15s ease",
+            // 2026-12-26 (operator, panel 30.20): at the top of the screen, just below the status bar
+            display:"flex", alignItems:"flex-start", justifyContent:"center",
+            padding:20, paddingTop:"calc(var(--cap-sat, 0px) * var(--mes-zinv, 1) + 14px)", animation:"fadeIn .15s ease",
           }}
         >
           <div onClick={e => e.stopPropagation()}
@@ -6351,9 +7364,17 @@ export default function ControlBoardView() {
                   Hourly Loss Breakup
                 </div>
                 <div style={{fontSize:18,fontWeight:800,color:text,fontFamily:"'Barlow Condensed',sans-serif"}}>
-                  {line?.line_name} · {rt?.shift_name||"—"} Shift · {rt?.record_date||""}
+                  {line?.line_name} · {rt?.shift_name||"—"} Shift · {fmtDate(rt?.record_date)}
                 </div>
               </div>
+              {/* 2026-12-10 (operator) — every breakdown call of the shift with its slip */}
+              <button onClick={openBdCalls}
+                      style={{marginLeft:"auto",marginRight:10,background:STATUS_CLR["BREAKDOWN"],border:"none",
+                              color:"#fff",fontSize:12,fontWeight:800,padding:"6px 12px",borderRadius:6,
+                              cursor:"pointer",letterSpacing:".03em"}}
+                      title="Every breakdown call of the shift: its time, lost time, and slip">
+                Breakdown calls &amp; slips
+              </button>
               <button onClick={() => setLossModalOpen(false)}
                       style={{background:"transparent",border:`1px solid ${border}`,
                               color:textSub,fontSize:18,padding:"4px 12px",
@@ -6372,25 +7393,28 @@ export default function ControlBoardView() {
                 No hourly slots configured or no status events for this shift yet.
               </div>
             ) : (
-              <div style={{flex:1, overflowY:"auto", overflowX:"auto"}}>
-                <table style={{width:"100%",borderCollapse:"collapse",fontSize:12}}>
+              <div ref={lossWrapRef} style={{flex:1, overflowY:"auto", overflowX:"auto"}}>
+                <table ref={lossTblRef} style={{width:"100%",borderCollapse:"collapse",fontSize:12}}>
                   <thead>
                     <tr style={{borderBottom:`2px solid ${border}`}}>
-                      <th style={{padding:"8px 12px",textAlign:"left",fontSize:9,fontWeight:800,
-                                  letterSpacing:".08em",color:textMut,textTransform:"uppercase",position:"sticky",left:0,background:bgCard,zIndex:1}}>
+                      <th style={{padding:"8px 8px",textAlign:"left",fontSize:9,fontWeight:800,verticalAlign:"bottom",
+                                  letterSpacing:".06em",color:textMut,textTransform:"uppercase",position:"sticky",left:0,background:bgCard,zIndex:1}}>
                         Slot
                       </th>
                       {LOSSES.map(c => (
-                        <th key={c.key} style={{padding:"8px 10px",textAlign:"right",fontSize:9,fontWeight:800,
-                                                letterSpacing:".08em",color:c.color,textTransform:"uppercase",whiteSpace:"nowrap"}}>
-                          <span style={{display:"inline-flex",alignItems:"center",gap:4,justifyContent:"flex-end"}}>
-                            <span style={{width:6,height:6,borderRadius:2,background:c.color,display:"inline-block"}}/>
-                            {c.label}
+                        <th key={c.key} style={{padding:"8px 6px",textAlign:"right",fontSize:9,fontWeight:800,lineHeight:1.25,
+                                                letterSpacing:".06em",color:c.color,textTransform:"uppercase",verticalAlign:"bottom"}}>
+                          {/* a narrow screen wraps "Change Over" / "Speed Loss" onto two lines; the dot stays with the first word */}
+                          <span style={{whiteSpace:"nowrap"}}>
+                            <span style={{width:6,height:6,borderRadius:2,background:c.color,display:"inline-block",
+                                          marginRight:4,verticalAlign:"1px"}}/>
+                            {c.label.split(" ")[0]}
                           </span>
+                          {c.label.includes(" ") ? " " + c.label.split(" ").slice(1).join(" ") : ""}
                         </th>
                       ))}
-                      <th style={{padding:"8px 12px",textAlign:"right",fontSize:9,fontWeight:800,
-                                  letterSpacing:".08em",color:textMut,textTransform:"uppercase",whiteSpace:"nowrap"}}>
+                      <th style={{padding:"8px 8px",textAlign:"right",fontSize:9,fontWeight:800,verticalAlign:"bottom",
+                                  letterSpacing:".06em",color:textMut,textTransform:"uppercase",whiteSpace:"nowrap"}}>
                         Total
                       </th>
                     </tr>
@@ -6402,7 +7426,7 @@ export default function ControlBoardView() {
                             line below slot_label.  slot_label already encodes
                             the range (e.g. "08:30-09:30") so the second line
                             was visual noise. */}
-                        <td style={{padding:"8px 12px",fontWeight:700,color:text,whiteSpace:"nowrap",
+                        <td style={{padding:"8px 8px",fontWeight:700,color:text,whiteSpace:"nowrap",
                                     position:"sticky",left:0,background:bgCard}}>
                           {s.slot_label}
                         </td>
@@ -6423,7 +7447,7 @@ export default function ControlBoardView() {
                                             })
                                           : undefined}
                                 title={clickable ? "Click to add/edit remark for this loss" : ""}
-                                style={{padding:"8px 10px",textAlign:"right",
+                                style={{padding:"8px 6px",textAlign:"right",whiteSpace:"nowrap",
                                          fontFamily:"monospace",
                                          color:sec>0?c.color:textMut,
                                          fontWeight:sec>0?700:400,
@@ -6434,7 +7458,7 @@ export default function ControlBoardView() {
                             </td>
                           );
                         })}
-                        <td style={{padding:"8px 12px",textAlign:"right",
+                        <td style={{padding:"8px 8px",textAlign:"right",whiteSpace:"nowrap",
                                     fontFamily:"monospace",fontWeight:800,
                                     color:s.total_loss>0?STATUS_CLR["BREAKDOWN"]:textMut}}>
                           {s.total_loss>0 ? fmtSec(s.total_loss) : "—"}
@@ -6443,21 +7467,21 @@ export default function ControlBoardView() {
                     ))}
                     {/* Totals row — should match the panel's shift values */}
                     <tr style={{borderTop:`2px solid ${border}`,background:D?"#0a1322":"#f1f5f9"}}>
-                      <td style={{padding:"10px 12px",fontWeight:800,color:text,whiteSpace:"nowrap",
+                      <td style={{padding:"10px 8px",fontWeight:800,color:text,whiteSpace:"nowrap",
                                   position:"sticky",left:0,background:D?"#0a1322":"#f1f5f9"}}>
                         TOTAL
                       </td>
                       {LOSSES.map(c => {
                         const sec = lossBreakup.totals?.[`loss_${c.key}`] || 0;
                         return (
-                          <td key={c.key} style={{padding:"10px 10px",textAlign:"right",
+                          <td key={c.key} style={{padding:"10px 6px",textAlign:"right",whiteSpace:"nowrap",
                                                    fontFamily:"monospace",fontWeight:800,
                                                    color:sec>0?c.color:textMut}}>
                             {sec>0 ? fmtSec(sec) : "—"}
                           </td>
                         );
                       })}
-                      <td style={{padding:"10px 12px",textAlign:"right",
+                      <td style={{padding:"10px 8px",textAlign:"right",whiteSpace:"nowrap",
                                   fontFamily:"monospace",fontWeight:900,fontSize:13,
                                   color:STATUS_CLR["BREAKDOWN"]}}>
                         {fmtSec(lossBreakup.totals?.total_loss || 0)}
@@ -8253,6 +9277,199 @@ function NgListModal({ lineId, idealCt, date, slotLabel, onClose, onPlayVideo, b
 }
 
 // ─────────────────────────────────────────────────────────────────
+// BreakdownCallsModal — 2026-12-10 (operator: "control board me losses dikhata hai, us no par
+// click karne par breakdown window with each call and slip generated or not, tabular format,
+// full detail").  Every Maintenance / Toolroom andon call of the shift in one table: its window,
+// how long it was open, the time the line lost to it, and its breakdown slip — or why there is
+// none (Maintenance_DX makes a slip only for a call open >= its Slip Threshold).  Read-only,
+// GET /api/andon/shift-calls; refreshed every 30 s while open.
+// ─────────────────────────────────────────────────────────────────
+function BreakdownCallsModal({ lineId, lineName, date, shift, end, onClose, border, bgDeep, text, textSub, textMut, D, overlayPosStyle }) {
+  const [d, setD] = useState(null);
+  const [err, setErr] = useState("");
+  const [slipView, setSlipView] = useState(null);
+  useEffect(() => {
+    if (!lineId || !date || !shift) return;
+    let stop = false;
+    const qs = new URLSearchParams({ line_id: String(lineId), date, shift, loss_type: "breakdown" });
+    if (end) qs.set("end", end);
+    const load = () => {
+      const t = sessionStorage.getItem("mes_token");
+      fetch(`/api/andon/shift-calls?${qs.toString()}`, { headers: t ? { Authorization: `Bearer ${t}` } : {} })
+        .then(r => r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`)))
+        .then(x => { if (!stop) { setD(x); setErr(""); } })
+        .catch(e => { if (!stop) setErr(e.message || String(e)); });
+    };
+    load();
+    const iv = setInterval(load, 30000);
+    return () => { stop = true; clearInterval(iv); };
+  }, [lineId, date, shift, end]);
+  const dur = (sec) => {
+    const t = Math.max(0, Math.round(sec || 0)), h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), s = t % 60;
+    return h ? `${h}h ${String(m).padStart(2, "0")}m` : m ? `${m}m ${String(s).padStart(2, "0")}s` : `${s}s`;
+  };
+  const clk = (iso) => (iso ? String(iso).slice(11, 19) : "");
+  const dmy = (iso) => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso || "")); return m ? `${m[3]}-${m[2]}-${m[1]}` : (iso || ""); };
+  const calls = (d && d.calls) || [];
+  const sm = (d && d.summary) || {};
+  const thr = (d && d.slip_threshold_min) || {};
+  const thrTxt = thr.Maintenance != null && thr.Toolroom != null && thr.Maintenance !== thr.Toolroom
+    ? `Maintenance ${thr.Maintenance} min, Toolroom ${thr.Toolroom} min` : `${thr.Maintenance ?? 5} min`;
+  const GREEN = "#16a34a", AMBER = "#d97706", BLUE = "#2563eb";
+  const th = { padding: "7px 8px", textAlign: "left", fontSize: 10, fontWeight: 800, letterSpacing: ".05em",
+               textTransform: "uppercase", color: textMut, whiteSpace: "nowrap", position: "sticky", top: 0,
+               background: bgDeep, borderBottom: `2px solid ${border}`, zIndex: 1 };
+  const td = { padding: "7px 8px", borderBottom: `1px solid ${border}`, verticalAlign: "top", fontSize: 12.5 };
+  const chip = (label, val, color) => (
+    <div style={{ border: `1px solid ${border}`, borderRadius: 8, padding: "6px 10px", minWidth: 92 }}>
+      <div style={{ fontSize: 9.5, fontWeight: 800, letterSpacing: ".06em", textTransform: "uppercase", color: textMut }}>{label}</div>
+      <div style={{ fontSize: 16, fontWeight: 800, color: color || text, fontFamily: "'Barlow Condensed',sans-serif" }}>{val}</div>
+    </div>
+  );
+  const slipCell = (c) => {
+    const s = c.slip;
+    if (c.slip_state === "yes" && s) {
+      const sc = s.stage === "COMPLETED" ? GREEN : AMBER;
+      return (
+        <div style={{ display: "flex", flexDirection: "column", gap: 3, alignItems: "flex-start" }}>
+          <span style={{ fontWeight: 800, color: GREEN }}>Yes · Slip #{s.id}</span>
+          <span style={{ fontSize: 11, fontWeight: 700, color: sc }}>{s.stage_label}</span>
+          <button onClick={() => setSlipView({ src: s.src, id: s.id, stage: s.stage, stage_label: s.stage_label, dept: s.dept })}
+                  style={{ padding: "2px 9px", fontSize: 11, fontWeight: 800, cursor: "pointer", background: BLUE,
+                           color: "#fff", border: "none", borderRadius: 5 }}>View slip</button>
+        </div>
+      );
+    }
+    if (c.slip_state === "open")
+      return <span style={{ fontWeight: 700, color: BLUE }}>Call still open — slip at {c.slip_threshold_min} min</span>;
+    if (c.slip_state === "missing")
+      return <span style={{ fontWeight: 700, color: AMBER }}>No slip found (open {dur(c.full_s)})</span>;
+    return (
+      <span style={{ fontWeight: 700, color: textSub }}>
+        No<span style={{ fontWeight: 500, color: textMut }}> — closed in {dur(c.full_s)} (under {c.slip_threshold_min} min)</span>
+      </span>
+    );
+  };
+  const detail = (c) => {
+    const s = c.slip;
+    const rows = s ? [["Problem", s.problem], ["Observed", s.observed], ["Action", s.action]] : [["Remark", c.remark], ["Action", c.action]];
+    const shown = rows.filter(([, v]) => (v || "").trim());
+    if (!shown.length) return <span style={{ color: textMut }}>—</span>;
+    return shown.map(([k, v]) => (
+      <div key={k} style={{ lineHeight: 1.35 }}><span style={{ color: textMut, fontWeight: 700 }}>{k}: </span>{v}</div>
+    ));
+  };
+  return (
+    <div onClick={onClose}
+         style={{ ...overlayPosStyle, zIndex: 10001, background: "rgba(0,0,0,.7)", backdropFilter: "blur(4px)",
+                  display: "flex", alignItems: "center", justifyContent: "center", padding: 16, animation: "fadeIn .15s ease" }}>
+      <div onClick={e => e.stopPropagation()}
+           style={{ background: bgDeep, color: text, border: `1px solid ${border}`, borderRadius: 12, padding: 16,
+                    width: "min(1500px, 98vw)", maxHeight: "90vh", display: "flex", flexDirection: "column",
+                    fontFamily: "'Barlow',sans-serif", boxShadow: "0 20px 60px rgba(0,0,0,.6)" }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 12, marginBottom: 10 }}>
+          <div>
+            <div style={{ fontSize: 10, color: textMut, fontWeight: 800, letterSpacing: ".08em", textTransform: "uppercase" }}>
+              Breakdown calls &amp; slips
+            </div>
+            <div style={{ fontSize: 18, fontWeight: 800, color: STATUS_CLR["BREAKDOWN"], fontFamily: "'Barlow Condensed',sans-serif" }}>
+              {lineName || d?.line_name || ""} · {shift} Shift · {dmy(date)}
+            </div>
+            {d && <div style={{ fontSize: 11, color: textSub, marginTop: 2 }}>Shift window {clk(d.start).slice(0, 5)} – {clk(d.end).slice(0, 5)}</div>}
+          </div>
+          <button onClick={onClose} title="Close"
+                  style={{ background: "transparent", border: `1px solid ${border}`, color: textSub, padding: "4px 12px",
+                           borderRadius: 6, fontSize: 18, fontWeight: 700, cursor: "pointer", lineHeight: 1 }}>×</button>
+        </div>
+        {err && !d && <div style={{ padding: 24, color: "#ef4444" }}>Could not load the calls ({err}).</div>}
+        {!d && !err && <div style={{ padding: 32, textAlign: "center", color: textMut, fontStyle: "italic" }}>Loading calls…</div>}
+        {d && !d.covered && <div style={{ padding: 24, color: textMut }}>This line has no andon box, so there are no andon calls to list.</div>}
+        {d && d.covered && (
+          <>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 8 }}>
+              {chip("Breakdown calls", sm.calls ?? 0, STATUS_CLR["BREAKDOWN"])}
+              {(sm.by_type || []).map(g => chip(g.type, `${g.count} · ${dur(g.lost_s)}`, STATUS_CLR[g.status]))}
+              {chip("With slip", sm.with_slip ?? 0, GREEN)}
+              {chip("No slip", (sm.calls || 0) - (sm.with_slip || 0), (sm.calls || 0) - (sm.with_slip || 0) ? AMBER : textSub)}
+              {chip("Calls open for", dur(sm.open_s))}
+              {chip("Line lost", fmtSec(sm.lost_s), STATUS_CLR["BREAKDOWN"])}
+            </div>
+            <div style={{ fontSize: 11, color: textMut, marginBottom: 8, lineHeight: 1.45 }}>
+              A breakdown slip is made only when a call stays open for {thrTxt} or more (Maintenance Slip Threshold).
+              Line lost = the time the line made no parts while the call was open (breaks excluded; overlapping calls counted once). It adds up to the Breakdown figure.
+            </div>
+            {calls.length === 0 ? (
+              <div style={{ padding: 24, textAlign: "center", color: textMut }}>No breakdown call in this shift.</div>
+            ) : (
+              <div style={{ flex: 1, minHeight: 0, overflow: "auto", border: `1px solid ${border}`, borderRadius: 8 }}>
+                <table style={{ width: "100%", borderCollapse: "collapse" }}>
+                  <thead>
+                    <tr>
+                      {["#", "Hour", "Call window", "Open for", "Line lost", "Department", "Machine", "Fault",
+                        "Breakdown slip", "Problem / remark / action", "Attended by"].map(h => (
+                        <th key={h} style={{ ...th, ...(h === "Open for" || h === "Line lost" ? { textAlign: "right" } : {}) }}>{h}</th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {calls.map((c, i) => {
+                      const col = STATUS_CLR[c.status] || "#94a3b8";
+                      return (
+                        <tr key={`${c.type}|${c.machine}|${c.start}`}>
+                          <td style={{ ...td, fontWeight: 800 }}>{i + 1}</td>
+                          <td style={{ ...td, whiteSpace: "nowrap" }}>{c.start_slot || "—"}</td>
+                          <td style={{ ...td, fontFamily: "monospace", whiteSpace: "nowrap" }}>
+                            {clk(c.start)} – {c.ongoing ? <span style={{ color: BLUE, fontWeight: 800 }}>open</span> : clk(c.end)}
+                          </td>
+                          <td style={{ ...td, textAlign: "right", fontFamily: "monospace", whiteSpace: "nowrap" }}>{dur(c.full_s)}</td>
+                          <td style={{ ...td, textAlign: "right", fontFamily: "monospace", whiteSpace: "nowrap", fontWeight: 800,
+                                       color: c.lost_s > 0 ? STATUS_CLR["BREAKDOWN"] : textMut }}>{dur(c.lost_s)}</td>
+                          <td style={{ ...td, whiteSpace: "nowrap" }}>
+                            <span style={{ display: "inline-block", width: 8, height: 8, borderRadius: 2, background: col, marginRight: 6 }} />
+                            <b style={{ color: col }}>{c.type}</b>
+                          </td>
+                          <td style={{ ...td, whiteSpace: "nowrap" }}>
+                            {c.machine || "—"}
+                            {c.slip && c.slip.machine_no && c.slip.machine_no !== c.machine &&
+                              <div style={{ fontSize: 11, color: textMut }}>slip: {c.slip.machine_no}</div>}
+                          </td>
+                          <td style={{ ...td, color: c.fault ? text : textMut }}>{c.fault || "—"}</td>
+                          <td style={{ ...td, minWidth: 170 }}>{slipCell(c)}</td>
+                          <td style={{ ...td, minWidth: 220, maxWidth: 380 }}>{detail(c)}</td>
+                          <td style={{ ...td, whiteSpace: "nowrap" }}>{(c.slip && c.slip.attended_by) || c.attended_by || <span style={{ color: textMut }}>—</span>}</td>
+                        </tr>
+                      );
+                    })}
+                    <tr style={{ background: D ? "#0a1322" : "#f1f5f9" }}>
+                      <td style={{ ...td, fontWeight: 800 }} colSpan={3}>TOTAL · {calls.length} call{calls.length === 1 ? "" : "s"}</td>
+                      <td style={{ ...td, textAlign: "right", fontFamily: "monospace", fontWeight: 800 }}>{dur(sm.open_s)}</td>
+                      <td style={{ ...td, textAlign: "right", fontFamily: "monospace", fontWeight: 900, color: STATUS_CLR["BREAKDOWN"] }}>{fmtSec(sm.lost_s)}</td>
+                      <td style={{ ...td, fontWeight: 700 }} colSpan={3}></td>
+                      <td style={{ ...td, fontWeight: 800 }} colSpan={3}>
+                        <span style={{ color: GREEN }}>{sm.with_slip || 0} with slip</span>
+                        <span style={{ color: textMut }}> · </span>
+                        <span style={{ color: (sm.calls || 0) - (sm.with_slip || 0) ? AMBER : textSub }}>{(sm.calls || 0) - (sm.with_slip || 0)} without</span>
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </>
+        )}
+      </div>
+      {slipView && (
+        <div onClick={e => e.stopPropagation()}>
+          <Suspense fallback={null}>
+            <BreakdownSlipPaper row={slipView} showRetro onClose={() => setSlipView(null)} />
+          </Suspense>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────
 // LossRemarkModal
 // Per-cell remark editor for Hourly Loss Breakup.  Production clicks
 // a non-zero loss time cell (e.g. "00:06:46" under BREAKDOWN at
@@ -8290,7 +9507,7 @@ function LossRemarkModal({ lineId, payload, onClose, onSwitchSlot, border, bgDee
       .then(d => {
         if (stop) return;
         setAndon(d);
-        const dr = {}, fb = {}, at = {}, mc = {}, sb = {}, ac = {};
+        const dr = {}, fb = {}, at = {}, mc = {}, sb = {}, ac = {}, ct = {};
         ((d && d.calls) || []).forEach(c => {
           const k = `${c.type}|${c.machine}|${c.start}`;
           // 2026-10-21 — Department is fixed (operator): a breakdown call is its
@@ -8300,8 +9517,9 @@ function LossRemarkModal({ lineId, payload, onClose, onSwitchSlot, border, bgDee
           fb[k] = loss_type === "others" ? "Production" : bdDeptOf(c.type);
           at[k] = c.attended_by || "";
           mc[k] = c.bd_machine || ""; sb[k] = c.sub_dept || ""; ac[k] = c.action || "";
+          ct[k] = c.category || "";                              // 2026-12-11 Poka Yoke / Normal Call
         });
-        setCallDraft(dr); setCallFb(fb); setCallAt(at); setCallMc(mc); setCallSub(sb); setCallAct(ac);
+        setCallDraft(dr); setCallFb(fb); setCallAt(at); setCallMc(mc); setCallSub(sb); setCallAct(ac); setCallCat(ct);
       })
       .catch(() => { if (!stop) setAndon(null); });
     return () => { stop = true; };
@@ -8314,6 +9532,9 @@ function LossRemarkModal({ lineId, payload, onClose, onSwitchSlot, border, bgDee
   // 2026-10-28 — breakdown row with Sub Department "Production": the action the
   // line's own people took (saved to andon_remarks_history.action).
   const [callAct,     setCallAct]     = useState({});
+  // 2026-12-11 (operator) — Category of each call: Poka Yoke / Normal Call (a Poka Yoke one is also kept in
+  // energydb py_call_records by the server)
+  const [callCat,     setCallCat]     = useState({});
   const [callSaving,  setCallSaving]  = useState(false);
   const [callSavedAt, setCallSavedAt] = useState(null);
   const [slipView,    setSlipView]    = useState(null);   // slip opened with "View slip"
@@ -8340,8 +9561,15 @@ function LossRemarkModal({ lineId, payload, onClose, onSwitchSlot, border, bgDee
   const rowChanged = (c) => { const [r, f, a, m] = t4(c);
     return r !== (c.remark || "") || f !== (c.filled_by || "") || a !== (c.attended_by || "")
         || m !== (c.bd_machine || "") || (callSub[callKey(c)] || "") !== (c.sub_dept || "")
-        || actOf(c) !== (c.action || ""); };
-  const minorMissing = minorRows.filter(c => t4(c).some(v => !v) || (isProd(c) && !actOf(c))).length;
+        || actOf(c) !== (c.action || "") || (callCat[callKey(c)] || "") !== (c.category || ""); };
+  // 2026-12-19 (operator): an Others call whose Remarks is a plant event (Open House Meeting / Health Checkup / Blood
+  // Donation Camp, the API's event_options) needs no Machine No. and no Category
+  const evOpts = (isOth && andon && Array.isArray(andon.event_options)) ? andon.event_options : [];
+  const isEvRow = (c) => !!evMatch(evOpts, callDraft[callKey(c)]);
+  // 25-Dec (operator): an event row needs only the event — the whole line stops (no Attended by either)
+  const minorMissing = minorRows.filter(c => (isEvRow(c) ? t4(c).slice(0, 1) : t4(c)).some(v => !v)
+                                             || (isProd(c) && !actOf(c))
+                                             || (!isEvRow(c) && !(callCat[callKey(c)] || ""))).length;
   const callChanged = callMode && (isTbl
     ? minorRows.some(rowChanged)
     : (andon.calls || []).some(
@@ -8398,7 +9626,7 @@ function LossRemarkModal({ lineId, payload, onClose, onSwitchSlot, border, bgDee
               return { type: c.type, machine: c.machine, start: c.start, remark: r,
                        filled_by: f, attended_by: a, bd_machine: m,
                        sub_dept: isOth ? (callSub[callKey(c)] || "") : (isProd(c) ? "Production" : ""),
-                       action: actOf(c) }; })
+                       action: actOf(c), category: callCat[callKey(c)] || "" }; })
         : (andon.calls || [])
         .filter(c => (callDraft[callKey(c)] || "").trim()
                      && (callDraft[callKey(c)] || "").trim() !== (c.remark || ""))
@@ -8510,8 +9738,9 @@ function LossRemarkModal({ lineId, payload, onClose, onSwitchSlot, border, bgDee
       style={{
         ...overlayPosStyle, zIndex: 10000,
         background: "rgba(0,0,0,.7)", backdropFilter: "blur(4px)",
-        display: "flex", alignItems: "center", justifyContent: "center",
-        padding: 20, animation: "fadeIn .15s ease",
+        // 2026-12-26 (operator, panel 30.20): at the top of the screen, like the Hourly Loss Breakup
+        display: "flex", alignItems: "flex-start", justifyContent: "center",
+        padding: 20, paddingTop: "calc(var(--cap-sat, 0px) * var(--mes-zinv, 1) + 14px)", animation: "fadeIn .15s ease",
       }}
     >
       <div onClick={e => e.stopPropagation()}
@@ -8520,7 +9749,8 @@ function LossRemarkModal({ lineId, payload, onClose, onSwitchSlot, border, bgDee
              border: `1px solid ${border}`, borderRadius: 10,
              // 2026-10-28 — wider when a row is Production (its Action Taken
              // column would otherwise squeeze Remarks and Action, operator)
-             padding: 16, width: (isBd && callMode)
+             // 2026-12-19 — the Others table as wide as the breakdown one (its Remarks pick list was off-screen)
+             padding: 16, width: (isTbl && callMode)
                ? (minorRows.some(c => isProd(c)) ? "min(1500px, 98vw)" : "min(1180px, 97vw)")
                : "min(560px, 92vw)",
              maxHeight: "85vh", display: "flex", flexDirection: "column",
@@ -8532,7 +9762,7 @@ function LossRemarkModal({ lineId, payload, onClose, onSwitchSlot, border, bgDee
           <div>
             <div style={{ fontSize: 10, color: textMut, fontWeight: 700,
                            letterSpacing: ".08em", textTransform: "uppercase" }}>
-              Loss Remark · {date}
+              Loss Remark · {fmtDate(date)}
             </div>
             <div style={{ fontSize: 16, fontWeight: 800,
                            color: loss_color || "#ef4444", marginTop: 2 }}>
@@ -8580,6 +9810,8 @@ function LossRemarkModal({ lineId, payload, onClose, onSwitchSlot, border, bgDee
                   <BdSlipAndMinor
                     mode={isOth ? "others" : "breakdown"} callSub={callSub} setCallSub={setCallSub}
                     callAct={callAct} setCallAct={setCallAct}
+                    callCat={callCat} setCallCat={setCallCat}
+                    eventOptions={evOpts}
                     prodOk={(andon.calls || []).some(c => "action" in c)}
                     /* the line's Shift-Allocation leader first, then the zone's leaders
                        (/leaders/for-line falls back to EVERY leader when none is
@@ -8789,7 +10021,7 @@ function LossRemarkModal({ lineId, payload, onClose, onSwitchSlot, border, bgDee
         // own click scope: closing the slip must not close the remark card too
         <div onClick={e => e.stopPropagation()}>
           <Suspense fallback={null}>
-            <BreakdownSlipPaper row={slipView} onClose={() => setSlipView(null)} />
+            <BreakdownSlipPaper row={slipView} showRetro onClose={() => setSlipView(null)} />
           </Suspense>
         </div>
       )}
@@ -8814,19 +10046,31 @@ function LossRemarkModal({ lineId, payload, onClose, onSwitchSlot, border, bgDee
 // own department is the default.
 function bdDeptOf(type) { return /tool/i.test(type || "") ? "Tool Room" : "Maintenance"; }
 
+// 2026-12-19 — the event of `opts` that `v` names (case and spaces aside), else "" (the API's others_event rule)
+const evMatch = (opts, v) => {
+  const q = String(v || "").trim().replace(/\s+/g, " ").toLowerCase();
+  return (q && (opts || []).find(e => String(e).toLowerCase() === q)) || "";
+};
+
 // NameCombo (2026-10-21) — a name picker that opens as a vertical list on every
 // screen.  The Attended-by field was an <input list> + <datalist>, which the
 // Android panels show as a one-line keyboard suggestion strip at the bottom of
 // the screen (operator).  Typing filters the list; any typed name is kept.  The
 // list is position:fixed so the table's scroll box can't clip it, and opens
 // upward when there is no room below.
-function NameCombo({ value, onChange, options, placeholder, style, onKeyDown, maxLength }) {
+// 2026-12-19 — allOnOpen: a tap opens the WHOLE list (the Others Remarks pick list on a row that already has
+// text); typing then filters it as usual.
+function NameCombo({ value, onChange, options, placeholder, style, onKeyDown, maxLength, allOnOpen = false }) {
   const inRef = useRef(null);
   const listRef = useRef(null);
   const [open, setOpen] = useState(false);
   const [pos, setPos] = useState(null);
+  const [typed, setTyped] = useState(false);
   const q = String(value || "").trim().toLowerCase();
-  const list = (options || []).filter(n => n && (!q || String(n).toLowerCase().includes(q)));
+  const fq = allOnOpen && !typed ? "" : q;
+  const list = (options || []).filter(n => n && (!fq || String(n).toLowerCase().includes(fq)));
+  const nRef = useRef(0);
+  nRef.current = list.length;
   const place = (n) => {
     const el = inRef.current;
     if (!el) return;
@@ -8839,7 +10083,16 @@ function NameCombo({ value, onChange, options, placeholder, style, onKeyDown, ma
   };
   useEffect(() => {
     if (!open) return;
-    const close = (e) => { if (!listRef.current || !listRef.current.contains(e.target)) setOpen(false); };
+    const close = (e) => {
+      if (listRef.current && listRef.current.contains(e.target)) return;
+      // 2026-12-19 — the input's own table scrolled (a tap on a half-hidden box scrolls it into view): the list
+      // follows the box instead of closing, so one tap opens it
+      const t = e.target;
+      if (t && t !== document && typeof t.contains === "function" && inRef.current && t.contains(inRef.current)) {
+        place(nRef.current); return;
+      }
+      setOpen(false);
+    };
     const closeNow = () => setOpen(false);
     window.addEventListener("scroll", close, true);
     window.addEventListener("resize", closeNow);
@@ -8849,11 +10102,11 @@ function NameCombo({ value, onChange, options, placeholder, style, onKeyDown, ma
     <>
       <input ref={inRef} value={value || ""} maxLength={maxLength} placeholder={placeholder}
         style={style} autoComplete="off"
-        onFocus={() => { place(list.length); setOpen(true); }}
-        onClick={() => { place(list.length); setOpen(true); }}
+        onFocus={() => { setTyped(false); place(allOnOpen ? (options || []).length : list.length); setOpen(true); }}
+        onClick={() => { setTyped(false); place(allOnOpen ? (options || []).length : list.length); setOpen(true); }}
         onBlur={() => setTimeout(() => setOpen(false), 150)}
         onKeyDown={e => { if (e.key === "Escape") setOpen(false); if (onKeyDown) onKeyDown(e); }}
-        onChange={e => { onChange(e.target.value); place(list.length); setOpen(true); }} />
+        onChange={e => { setTyped(true); onChange(e.target.value); place(list.length); setOpen(true); }} />
       {open && pos && list.length > 0 && createPortal(
         <div ref={listRef}
           style={{ position: "fixed", left: pos.left, top: pos.top, width: pos.width, maxHeight: pos.maxH,
@@ -8879,17 +10132,18 @@ function BdSlipAndMinor({ calls, callKey, dur, clk, callDraft, setCallDraft,
                           attendees, onViewSlip, onSave, onOpenSlot, mode = "breakdown",
                           callSub = {}, setCallSub = () => {},
                           callAct = {}, setCallAct = () => {}, prodOk = false,
-                          prodLeaders = [], prodDefault = "",
+                          callCat = {}, setCallCat = () => {},
+                          prodLeaders = [], prodDefault = "", eventOptions = [],
                           border, text, textSub, textMut }) {
   const oth = mode === "others";
+  // 2026-12-19: the plant event a row's Remarks names ("" = an ordinary Others remark)
+  const evOf = (k) => (oth ? evMatch(eventOptions, callDraft[k]) : "");
   // 2026-10-28 — breakdown rows: optional Sub Department "Production" -> the
   // line leaders attend and an Action column appears (operator).
   const prodRow = (k) => !oth && (callSub[k] || "") === "Production";
   const num = new Map(calls.map((c, i) => [callKey(c), i + 1]));
   const slipCalls = calls.filter(c => c.slip);
   const minor = calls.filter(c => !c.slip);
-  const showAct = !oth && minor.some(c => prodRow(callKey(c)));
-  const restCols = 6 + (showAct ? 1 : 0);        // columns after Total Time
   const full = (cl) => cl.end ? Math.round((Date.parse(cl.end) - Date.parse(cl.start)) / 1000) : cl.open_s;
   const durTxt = (cl) => `${dur(cl.open_s)}${full(cl) - cl.open_s > 1 ? ` of ${dur(full(cl))}` : ""}`;
   const STAGE = { COMPLETED: "#22c55e", PENDING_MAINTENANCE: "#f59e0b", PENDING_PRODUCTION: "#ef4444" };
@@ -8900,10 +10154,10 @@ function BdSlipAndMinor({ calls, callKey, dur, clk, callDraft, setCallDraft,
   };
   const miss = (v) => !(v || "").trim();
   const onKey = (e) => { if ((e.ctrlKey || e.metaKey) && e.key === "Enter") { e.preventDefault(); onSave(); } };
-  const th = { textAlign: "left", padding: "5px 6px", fontSize: 10, fontWeight: 800, color: textSub,
-               letterSpacing: ".05em", textTransform: "uppercase", borderBottom: `1px solid ${border}`,
-               whiteSpace: "nowrap" };
-  const td = { padding: "5px 6px", verticalAlign: "top", borderBottom: `1px solid ${border}` };
+  // 25-Dec: a call's fields are labelled boxes in a wrapping grid (no table, no sideways slider)
+  const lab = { fontSize: 10, fontWeight: 800, color: textSub, letterSpacing: ".05em", textTransform: "uppercase",
+                marginBottom: 2, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" };
+  const fld = { minWidth: 0 };
 
   return (
     <>
@@ -8964,153 +10218,187 @@ function BdSlipAndMinor({ calls, callKey, dur, clk, callDraft, setCallDraft,
                         marginBottom: 4, textTransform: "uppercase" }}>
             {oth ? "Other loss calls" : "Minor stoppages (no slip)"}
           </div>
-          <div style={{ overflowX: "auto" }}>
-            <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12, minWidth: showAct ? 1400 : 980 }}>
-              <thead>
-                <tr>
-                  <th style={th}>#</th>
-                  <th style={th}>Start Time</th>
-                  <th style={th}>End Time</th>
-                  <th style={th}>Total Time</th>
-                  <th style={{ ...th, width: 135 }}>Machine No.</th>
-                  <th style={{ ...th, width: 170 }}>Machine Name</th>
-                  <th style={{ ...th, width: 110 }}>Department</th>
-                  <th style={{ ...th, width: 130 }}>Sub Department</th>
-                  <th style={{ ...th, width: 160 }}>Attended by</th>
-                  <th style={{ ...th, minWidth: 240 }}>Remarks / Problem</th>
-                  {showAct && <th style={{ ...th, minWidth: 240 }}>Action Taken</th>}
-                </tr>
-              </thead>
-              <tbody>
-                {minor.map(cl => {
-                  const k = callKey(cl);
-                  const by = cl.remark_by ? `Saved by ${cl.remark_by}${cl.remark_at ? " · " + new Date(cl.remark_at)
-                    .toLocaleString("en-GB", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }) : ""}` : undefined;
-                  const red = (v) => (cl.ongoing || !miss(v)) ? {} : { borderColor: "rgba(245,158,11,.7)" };
-                  // Machine Name follows the picked number (machine master; the MES
-                  // fallback list has the name as its number).
-                  const mPick = machines.find(m => m.machine_no === (callMc[k] || ""));
-                  const mName = mPick ? (mPick.machine_name || mPick.machine_no) : "";
-                  // 2026-10-21 — fixed: the button's own department; Others = Production
-                  const dept = oth ? "Production" : bdDeptOf(cl.type);
-                  return (
-                    <tr key={k} title={by}>
-                      <td style={{ ...td, whiteSpace: "nowrap", color: text, fontWeight: 800 }}>{num.get(k)}</td>
-                      <td style={{ ...td, whiteSpace: "nowrap", fontFamily: "monospace", color: text }}>{clk(cl.start)}</td>
-                      <td style={{ ...td, whiteSpace: "nowrap", fontFamily: "monospace", color: cl.ongoing ? "#f59e0b" : text }}>
-                        {cl.ongoing ? "open" : clk(cl.end)}
-                      </td>
-                      <td style={{ ...td, whiteSpace: "nowrap", color: text }}>
-                        {dur(full(cl))}
-                        {full(cl) - cl.open_s > 1 && (
-                          <div style={{ fontSize: 10, color: textMut }}>{dur(cl.open_s)} in this slot</div>
-                        )}
-                      </td>
-                      {cl.starts_here === false ? (
-                        // carried over from an earlier hour: remarked in the hour it started
-                        <td colSpan={restCols} style={{ ...td, color: textMut }}>
-                          <span style={{ fontStyle: "italic" }}>
-                            Started in the {cl.start_slot || "previous"} hour — fill it there.
-                          </span>
-                          {cl.start_slot && onOpenSlot && (
-                            <button type="button" onClick={() => onOpenSlot(cl.start_slot)}
-                              style={{ marginLeft: 8, padding: "3px 10px", fontSize: 11, fontWeight: 700,
-                                       border: "1px solid #3b82f6", borderRadius: 5, background: "transparent",
-                                       color: "#60a5fa", cursor: "pointer" }}>
-                              Open {cl.start_slot} →
-                            </button>
-                          )}
-                          {(cl.bd_machine || cl.remark) && (
-                            <div style={{ color: textSub, marginTop: 2 }}>
-                              {[cl.bd_machine, cl.filled_by, cl.attended_by, cl.remark].filter(Boolean).join(" · ")}
-                            </div>
-                          )}
-                        </td>
-                      ) : cl.ongoing ? (
-                        <td colSpan={restCols} style={{ ...td, color: textMut, fontStyle: "italic" }}>
-                          Call still open — fill once it is closed.
-                        </td>
-                      ) : (
-                        <>
-                          <td style={td}>
-                            {machines.length ? (
-                              <select value={callMc[k] || ""} style={{ ...inp, ...red(callMc[k]) }}
-                                onChange={e => { const v = e.target.value; setCallMc(d => ({ ...d, [k]: v })); }}>
-                                <option value="">Select…</option>
-                                {machines.map(m => (
-                                  <option key={m.machine_no} value={m.machine_no}>{m.machine_no}</option>
-                                ))}
-                                {callMc[k] && !machines.some(m => m.machine_no === callMc[k])
-                                  && <option value={callMc[k]}>{callMc[k]}</option>}
-                              </select>
-                            ) : (
-                              <input value={callMc[k] || ""} maxLength={80} placeholder="Machine No."
-                                style={{ ...inp, ...red(callMc[k]) }} onKeyDown={onKey}
-                                onChange={e => { const v = e.target.value; setCallMc(d => ({ ...d, [k]: v })); }} />
-                            )}
-                          </td>
-                          <td style={{ ...td, color: mName ? text : textMut, fontSize: 12, lineHeight: 1.3 }}>
-                            <div style={{ padding: "5px 0" }}>{mName || "—"}</div>
-                          </td>
-                          <td style={{ ...td, color: text, fontWeight: 700 }}>
-                            <div style={{ padding: "5px 0" }}>{dept}</div>
-                          </td>
-                          <td style={td}>
-                            {oth ? (
-                              <select value={callSub[k] || ""} style={inp}
-                                onChange={e => { const v = e.target.value; setCallSub(d => ({ ...d, [k]: v })); }}>
-                                <option value="">— (optional)</option>
-                                <option value="Maintenance">Maintenance</option>
-                                <option value="Tool Room">Tool Room</option>
-                              </select>
-                            ) : (
-                              <select value={callSub[k] || ""} style={inp}
-                                onChange={e => { const v = e.target.value; setCallSub(d => ({ ...d, [k]: v }));
-                                  // Production: the line's allocated leader fills an empty Attended by
-                                  if (v === "Production" && prodDefault && !(callAt[k] || "").trim())
-                                    setCallAt(d => ({ ...d, [k]: prodDefault })); }}>
-                                <option value="">— (optional)</option>
-                                {/* only once the API stores Production + Action (it then
-                                    returns an `action` field on every call) */}
-                                {(prodOk || callSub[k] === "Production")
-                                  && <option value="Production">Production</option>}
-                              </select>
-                            )}
-                          </td>
-                          <td style={td}>
-                            <NameCombo
-                              options={prodRow(k) ? prodLeaders : dept === "Production" ? leaders
-                                       : dept === "Tool Room" ? (toolAttendees || []) : attendees}
-                              value={callAt[k] || ""} maxLength={160}
-                              placeholder={(dept === "Production" || prodRow(k)) ? "Line leader" : "Name"}
-                              style={{ ...inp, ...red(callAt[k]) }} onKeyDown={onKey}
-                              onChange={v => setCallAt(d => ({ ...d, [k]: v }))} />
-                          </td>
-                          <td style={td}>
-                            <input value={callDraft[k] || ""} maxLength={2000}
-                              placeholder="What happened / what was done" style={{ ...inp, ...red(callDraft[k]) }}
-                              onKeyDown={onKey}
-                              onChange={e => { const v = e.target.value; setCallDraft(d => ({ ...d, [k]: v })); }} />
-                          </td>
-                          {showAct && (
-                            <td style={td}>
-                              {prodRow(k) ? (
-                                <input value={callAct[k] || ""} maxLength={2000}
-                                  placeholder="Action taken" style={{ ...inp, ...red(callAct[k]) }}
-                                  onKeyDown={onKey}
-                                  onChange={e => { const v = e.target.value; setCallAct(d => ({ ...d, [k]: v })); }} />
-                              ) : (
-                                <div style={{ padding: "5px 0", color: textMut }}>—</div>
-                              )}
-                            </td>
-                          )}
-                        </>
+          {/* 2026-12-25 (operator: "slider hai jo kabhi kabhi work nahi karta double line kar de ya koi aur better way"):
+              each call is a block — its times on one line, its fields in a grid below that wraps to the width
+              (two lines on a portrait panel, one on a wide screen), so there is no sideways slider */}
+          {/* 25-Dec: Remarks takes 3 grid columns (event dropdown + text box on one line); 2 on a phone */}
+          <style>{`.lr-rem { grid-column: span 3; } @media (max-width: 560px) { .lr-rem { grid-column: span 2; } }`}</style>
+          <div data-lr-calls style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+            {minor.map(cl => {
+              const k = callKey(cl);
+              const by = cl.remark_by ? `Saved by ${cl.remark_by}${cl.remark_at ? " · " + new Date(cl.remark_at)
+                .toLocaleString("en-GB", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }) : ""}` : undefined;
+              const red = (v) => (cl.ongoing || !miss(v)) ? {} : { borderColor: "rgba(245,158,11,.7)" };
+              // Machine Name follows the picked number (machine master; the MES
+              // fallback list has the name as its number).
+              const mPick = machines.find(m => m.machine_no === (callMc[k] || ""));
+              const mName = mPick ? (mPick.machine_name || mPick.machine_no) : "";
+              // 2026-10-21 — fixed: the button's own department; Others = Production
+              const dept = oth ? "Production" : bdDeptOf(cl.type);
+              return (
+                <div key={k} data-lr-call title={by}
+                  style={{ border: `1px solid ${border}`, borderRadius: 8, padding: "7px 10px 9px",
+                           background: "rgba(255,255,255,0.02)" }}>
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: "3px 16px", alignItems: "baseline",
+                                fontSize: 12, color: text, marginBottom: 6 }}>
+                    <span style={{ fontWeight: 800 }}>#{num.get(k)}</span>
+                    <span><span style={lab}>Start </span><b style={{ fontFamily: "monospace" }}>{clk(cl.start)}</b></span>
+                    <span><span style={lab}>End </span>
+                      <b style={{ fontFamily: "monospace", color: cl.ongoing ? "#f59e0b" : text }}>{cl.ongoing ? "open" : clk(cl.end)}</b></span>
+                    <span><span style={lab}>Total </span><b>{dur(full(cl))}</b>
+                      {full(cl) - cl.open_s > 1 && <span style={{ fontSize: 10, color: textMut }}> ({dur(cl.open_s)} in this slot)</span>}</span>
+                    <span><span style={lab}>Department </span><b>{dept}</b></span>
+                  </div>
+                  {cl.starts_here === false ? (
+                    // carried over from an earlier hour: remarked in the hour it started
+                    <div style={{ fontSize: 12, color: textMut }}>
+                      <span style={{ fontStyle: "italic" }}>
+                        Started in the {cl.start_slot || "previous"} hour — fill it there.
+                      </span>
+                      {cl.start_slot && onOpenSlot && (
+                        <button type="button" onClick={() => onOpenSlot(cl.start_slot)}
+                          style={{ marginLeft: 8, padding: "3px 10px", fontSize: 11, fontWeight: 700,
+                                   border: "1px solid #3b82f6", borderRadius: 5, background: "transparent",
+                                   color: "#60a5fa", cursor: "pointer" }}>
+                          Open {cl.start_slot} →
+                        </button>
                       )}
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+                      {(cl.bd_machine || cl.remark) && (
+                        <div style={{ color: textSub, marginTop: 2 }}>
+                          {[cl.category, cl.bd_machine, cl.filled_by, cl.attended_by, cl.remark].filter(Boolean).join(" · ")}
+                        </div>
+                      )}
+                    </div>
+                  ) : cl.ongoing ? (
+                    <div style={{ fontSize: 12, color: textMut, fontStyle: "italic" }}>
+                      Call still open — fill once it is closed.
+                    </div>
+                  ) : (
+                    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(120px, 1fr))", gap: "6px 10px" }}>
+                      <div style={fld}>
+                        <div style={lab}>Category</div>
+                        {/* 2026-12-11 (operator): Poka Yoke / Normal Call */}
+                        <select data-lr-cat value={callCat[k] || ""} style={{ ...inp, ...red(evOf(k) || callCat[k]) }}
+                          onChange={e => { const v = e.target.value; setCallCat(d => ({ ...d, [k]: v })); }}>
+                          <option value="">{evOf(k) ? "Not needed" : "Select…"}</option>
+                          <option value="Poka Yoke">Poka Yoke</option>
+                          <option value="Normal Call">Normal Call</option>
+                        </select>
+                      </div>
+                      <div style={fld}>
+                        <div style={lab}>Machine No.</div>
+                        {machines.length ? (
+                          <select value={callMc[k] || ""} style={{ ...inp, ...red(evOf(k) || callMc[k]) }}
+                            onChange={e => { const v = e.target.value; setCallMc(d => ({ ...d, [k]: v })); }}>
+                            <option value="">{evOf(k) ? "Not needed" : "Select…"}</option>
+                            {machines.map(m => (
+                              <option key={m.machine_no} value={m.machine_no}>{m.machine_no}</option>
+                            ))}
+                            {callMc[k] && !machines.some(m => m.machine_no === callMc[k])
+                              && <option value={callMc[k]}>{callMc[k]}</option>}
+                          </select>
+                        ) : (
+                          <input value={callMc[k] || ""} maxLength={80} placeholder={evOf(k) ? "Not needed" : "Machine No."}
+                            style={{ ...inp, ...red(evOf(k) || callMc[k]) }} onKeyDown={onKey}
+                            onChange={e => { const v = e.target.value; setCallMc(d => ({ ...d, [k]: v })); }} />
+                        )}
+                      </div>
+                      <div style={fld}>
+                        <div style={lab}>Machine Name</div>
+                        <div style={{ padding: "5px 0", fontSize: 12, lineHeight: 1.3, color: mName ? text : textMut,
+                                      overflowWrap: "anywhere" }}>{mName || "—"}</div>
+                      </div>
+                      <div style={fld}>
+                        <div style={lab}>Sub Department</div>
+                        {oth ? (
+                          <select value={callSub[k] || ""} style={inp}
+                            onChange={e => { const v = e.target.value; setCallSub(d => ({ ...d, [k]: v })); }}>
+                            <option value="">— (optional)</option>
+                            <option value="Maintenance">Maintenance</option>
+                            <option value="Tool Room">Tool Room</option>
+                          </select>
+                        ) : (
+                          <select value={callSub[k] || ""} style={inp}
+                            onChange={e => { const v = e.target.value; setCallSub(d => ({ ...d, [k]: v }));
+                              // Production: the line's allocated leader fills an empty Attended by
+                              if (v === "Production" && prodDefault && !(callAt[k] || "").trim())
+                                setCallAt(d => ({ ...d, [k]: prodDefault })); }}>
+                            <option value="">— (optional)</option>
+                            {/* only once the API stores Production + Action (it then
+                                returns an `action` field on every call) */}
+                            {(prodOk || callSub[k] === "Production")
+                              && <option value="Production">Production</option>}
+                          </select>
+                        )}
+                      </div>
+                      <div style={fld}>
+                        <div style={lab}>Attended by</div>
+                        <NameCombo
+                        options={prodRow(k) ? prodLeaders : dept === "Production" ? leaders
+                                 : dept === "Tool Room" ? (toolAttendees || []) : attendees}
+                        value={callAt[k] || ""} maxLength={160}
+                        placeholder={evOf(k) ? "Not needed" : (dept === "Production" || prodRow(k)) ? "Line leader" : "Name"}
+                        style={{ ...inp, ...red(evOf(k) || callAt[k]) }} onKeyDown={onKey}
+                        onChange={v => setCallAt(d => ({ ...d, [k]: v }))} />
+                      </div>
+                      <div className="lr-rem" style={fld}>
+                        <div style={lab}>Remarks / Problem</div>
+                        {oth && eventOptions.length ? (
+                          <>
+                            {/* 2026-12-19 (operator): pick a plant event, or type any other remark.
+                                25-Dec (operator: "tap karte hi list open ho jati hai user ko pta nahi chalta type kahan
+                                karu"): the event is its own dropdown, the remark its own plain text box below it */}
+                            {/* 25-Dec (operator): the dropdown (narrow) and the text box on one line; "Planned event";
+                                picking an event clears the fields before it (Category, Machine No., Sub Department,
+                                Attended by) - an event needs none of them */}
+                            <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                              <select data-lr-evpick value={evOf(k)}
+                                style={{ ...inp, ...(evOf(k) ? { flex: "1 1 auto", minWidth: 0, fontWeight: 700, borderColor: "#22c55e" }
+                                                           : { flex: "0 0 128px", width: 128, minWidth: 0, ...red(callDraft[k]) }) }}
+                                onChange={e => { const v = e.target.value;
+                                  setCallDraft(d => ({ ...d, [k]: v }));
+                                  if (v) {
+                                    setCallCat(d => ({ ...d, [k]: "" })); setCallMc(d => ({ ...d, [k]: "" }));
+                                    setCallSub(d => ({ ...d, [k]: "" })); setCallAt(d => ({ ...d, [k]: "" }));
+                                  } }}>
+                                <option value="">Planned event…</option>
+                                {eventOptions.map(ev => <option key={ev} value={ev}>{ev}</option>)}
+                              </select>
+                              {!evOf(k) && (
+                                <input data-lr-remark value={callDraft[k] || ""} maxLength={2000}
+                                  placeholder="or type the remark here"
+                                  style={{ ...inp, flex: "1 1 auto", minWidth: 0, ...red(callDraft[k]) }}
+                                  onKeyDown={onKey}
+                                  onChange={e => { const v = e.target.value; setCallDraft(d => ({ ...d, [k]: v })); }} />
+                              )}
+                            </div>
+                            {evOf(k) && (
+                              <div data-lr-event style={{ fontSize: 10, fontWeight: 700, color: "#22c55e", marginTop: 3 }}>
+                                Whole line stopped · other fields not needed · Hourly Sheet row 32 · out of Track Record time
+                              </div>
+                            )}
+                          </>
+                        ) : (
+                          <input value={callDraft[k] || ""} maxLength={2000}
+                            placeholder="What happened / what was done" style={{ ...inp, ...red(callDraft[k]) }}
+                            onKeyDown={onKey}
+                            onChange={e => { const v = e.target.value; setCallDraft(d => ({ ...d, [k]: v })); }} />
+                        )}
+                      </div>
+                      {prodRow(k) && (
+                        <div style={{ ...fld, gridColumn: "span 2" }}>
+                          <div style={lab}>Action Taken</div>
+                          <input value={callAct[k] || ""} maxLength={2000}
+                          placeholder="Action taken" style={{ ...inp, ...red(callAct[k]) }}
+                          onKeyDown={onKey}
+                          onChange={e => { const v = e.target.value; setCallAct(d => ({ ...d, [k]: v })); }} />
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
           </div>
         </div>
       )}

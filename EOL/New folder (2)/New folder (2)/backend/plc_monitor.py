@@ -72,6 +72,60 @@ def _resolve_videos_root(base_dir: str) -> str:
     return fallback
 
 
+# 2026-12-08 — CLIP STORE ON ANOTHER DISK (operator: "Change the location in another disk which is free
+# space" → sdb; old clips stay on sdc until they expire).  The save path (sdc) holds the camera recordings
+# AND the cycle clips; it was 91 % full and 100 % busy.  With video_config.json "clip_store_path" set, a
+# copy-mode cycle clip is WRITTEN under <clip_store_path>/<Line>/ and its usual names (videos/<Line>/<part>.mp4
+# and the Zone/Line/... tree) become symlinks to it — every reader keeps using the same paths.  Remove the key
+# (or make the folder unwritable) and new clips go back to the save path within 30 s, no restart.
+_CLIP_STORE = {"t": 0.0, "path": ""}
+_CLIP_STORE_LOCK = threading.Lock()
+
+
+def _clip_store_root(base_dir: str) -> str:
+    now = time.time()
+    with _CLIP_STORE_LOCK:
+        if now - _CLIP_STORE["t"] < 30:
+            return _CLIP_STORE["path"]
+        _CLIP_STORE["t"] = now
+    p = ""
+    try:
+        import json as _json
+        with open(os.path.join(base_dir, "video_config.json"), "r") as f:
+            p = str((_json.load(f) or {}).get("clip_store_path") or "").strip()
+        if p:
+            os.makedirs(p, exist_ok=True)
+            if not os.access(p, os.W_OK):
+                print(f"[CLIP-STORE] {p} not writable — clips stay on the save path")
+                p = ""
+    except Exception as exc:
+        if p:
+            print(f"[CLIP-STORE] {p} not usable ({exc}) — clips stay on the save path")
+        p = ""
+    with _CLIP_STORE_LOCK:
+        if p != _CLIP_STORE["path"]:
+            print(f"[CLIP-STORE] cycle clips now written to: {p or 'the save path'}", flush=True)
+        _CLIP_STORE["path"] = p
+    return p
+
+
+def _place_link(real: str, name: str) -> bool:
+    """Make `name` a symlink to `real`, replacing a file or link already there (atomic rename)."""
+    tmp = f"{name}.lnk{os.getpid()}_{threading.get_ident()}"
+    try:
+        os.symlink(real, tmp)
+        os.replace(tmp, name)
+        return True
+    except OSError as exc:
+        try:
+            if os.path.lexists(tmp):
+                os.remove(tmp)
+        except OSError:
+            pass
+        print(f"[CLIP-STORE] link {name} -> {real} failed: {exc}")
+        return False
+
+
 def _resolve_retention_seconds(base_dir: str) -> int:
     """Video retention window in SECONDS, read live from video_config.json.
     Prefers `retention_hours`; falls back to legacy `retention_days` (×24);
@@ -210,6 +264,13 @@ ORPHAN_MIN_AGE_S = float(os.environ.get("CAM_ORPHAN_MIN_AGE_S", "60"))
 #                          the rotation used to undo the cameras that had just
 #                          come back.
 SEGMENT_MIN = float(os.environ.get("TS_SEGMENT_MIN", "0") or 0)
+# 2026-12-06 — copy-mode clips (see _extract_cycle).  Off unless CLIP_COPY_MODE=1.
+CLIP_COPY_MODE = os.environ.get("CLIP_COPY_MODE", "0") == "1"
+CLIP_MIN_FREE_GB = float(os.environ.get("CLIP_MIN_FREE_GB", "300") or 300)
+# 2026-12-10 — CYCLE CLIP CAP (operator: "no shift running me before shift ki video rakh, whole 6 hours nahi,
+# sirf 30 min").  A cycle longer than this keeps only its LAST CLIP_MAX_CYCLE_S seconds (the part just before the
+# pulse); see _extract_cycle.  0 = no cap (the 14-May rule).
+CLIP_MAX_CYCLE_S = float(os.environ.get("CLIP_MAX_CYCLE_S", "1800") or 0)
 # 2026-10-07 — TS DELETE WINDOW (operator: "ts jab shift nahi run hai tab delete
 # hogi").  A footage file past the TS_KEEP_HOURS hold is deleted only inside this
 # daily window ("HH:MM-HH:MM", may cross midnight), when no shift is running.  The
@@ -909,7 +970,9 @@ class PlcMonitor:
         # unbounded threads were piling up and cascading into timeouts
         # where no video made it to disk.  2 in flight keeps the encoder
         # responsive and the Flask / RTSP feeds smooth.
-        self._extract_sem = threading.Semaphore(8)   # 2026-07-31: 2->8 (64-core box)
+        self._extract_sem = threading.Semaphore(int(os.environ.get("EXTRACT_SLOTS", "8") or 8))   # 2026-07-31: 2->8 (64-core box); 2026-12-06 env
+        # 2026-12-06 — copy-mode clips: (machine_id, cycle) -> {ng, target} set when the cycle ends
+        self._kind_hint: dict = {}
 
         # Auto-discovered set of camera_ids that belong to a sub-machine
         # in the EOL admin (Phase2 mes_plc_configs.nf2_camera_id).
@@ -1717,7 +1780,8 @@ class PlcMonitor:
     # ─── Trigger binding (rising edge handler) ────────────────────────────────
 
     def _trigger_binding(self, binding: Dict,
-                          edge_dt: Optional[datetime] = None) -> None:
+                          edge_dt: Optional[datetime] = None,
+                          end_bit: Optional[str] = None) -> None:
         """When MES sends an edge webhook it carries the PLC-accurate
         timestamp (`epoch_ms`/`iso`).  The /api/plc-edge handler converts
         that to a datetime and passes it in here so cycle duration math
@@ -1817,6 +1881,16 @@ class PlcMonitor:
                 extract_per_cycle = not is_sub_cam
 
             # Extract cycle video + write CSV in background
+            # 2026-12-06 — remember how this cycle ended (OK/NG bit) and its target, for the clip's kind
+            try:
+                _ngb = str(binding.get("ng_bit") or "").strip()
+                self._kind_hint[(machine_id, current_cycle)] = {
+                    "ng": bool(end_bit and _ngb and str(end_bit).strip() == _ngb),
+                    "target": binding.get("target_time")}
+                if len(self._kind_hint) > 20000:
+                    self._kind_hint.clear()
+            except Exception:
+                pass
             t = threading.Thread(
                 target=self._finalize_cycle,
                 args=(worker, current_cycle, start_dt, end_dt,
@@ -2966,6 +3040,21 @@ class PlcMonitor:
             print(f"[PLC] TS file missing: {ts_file}")
             return ""
 
+        # 2026-12-10 — CYCLE CLIP CAP (see CLIP_MAX_CYCLE_S).  The first cycle after a stop ran from the last pulse
+        # before the stop (03:15 / 06:20) to the first pulse of the next shift: 2-5 h clips (YMC_SS 5 h 20 min,
+        # 6.7 GB).  Cut for ~100 machines at 08:30-08:56 they read ~35 GB off the recording disk, kept it 100 %
+        # busy, froze the recorders' writes and got them stall-killed (cameras hung for minutes: 1,571 Seat
+        # Slider cycles without video on 9/10-Dec).  Such a cycle now keeps only its last CLIP_MAX_CYCLE_S.
+        if CLIP_MAX_CYCLE_S > 0:
+            _raw0 = (end_dt - start_dt).total_seconds()
+            if _raw0 > CLIP_MAX_CYCLE_S:
+                _cut = _raw0 - CLIP_MAX_CYCLE_S
+                start_dt = end_dt - timedelta(seconds=CLIP_MAX_CYCLE_S)
+                if ts_cycle_start is not None:
+                    ts_cycle_start = ts_cycle_start + _cut
+                print(f"[PLC] #{cycle_number} clip capped: cycle {_raw0:.0f}s -> last {CLIP_MAX_CYCLE_S:.0f}s "
+                      f"(CLIP_MAX_CYCLE_S)", flush=True)
+
         # Seconds into the TS where the cycle starts.
         if ts_cycle_start is not None:
             ss = max(0.0, ts_cycle_start)
@@ -3139,6 +3228,21 @@ class PlcMonitor:
             # Best effort — if probe fails, fall through to normal write
             print(f"[CHATTER-GUARD] probe failed: {_cg_exc}")
 
+        # 2026-12-08 — clip store on another disk (see _clip_store_root): the clip (and its temp file) is
+        # written there; file_abs / structured_abs become symlinks to it after the rename below.
+        real_abs = None
+        if CLIP_COPY_MODE:
+            _store = _clip_store_root(self.base_dir)
+            if _store:
+                try:
+                    _sdir = os.path.join(_store, _line_dir)
+                    os.makedirs(_sdir, exist_ok=True)
+                    real_abs = os.path.join(_sdir, os.path.basename(file_abs))
+                    tmp_abs = os.path.join(_sdir, os.path.basename(tmp_abs))
+                except OSError as _se:      # (tmp_abs is set last, so it is still the save-path one here)
+                    print(f"[CLIP-STORE] {_store} not usable ({_se}) — #{cycle_number} saved on the save path")
+                    real_abs = None
+
         ffmpeg = _get_ffmpeg()
         # 2026-05-16 — Switched first-pass from `-c copy` to RE-ENCODE.
         # Operator reported "video plays 1 sec then stops" for cycles
@@ -3272,6 +3376,34 @@ class PlcMonitor:
             "-movflags", "+faststart",
             tmp_abs,
         ]
+        # 2026-12-06 — COPY MODE (CLIP_COPY_MODE=1): cut the clip out of the recording without
+        # re-encoding (~0.3 s CPU instead of 2-14 s), full length, original quality.  The clip starts at
+        # the camera keyframe at or before the cycle start (<= 1 s early).  If the copy is not good, the
+        # existing re-encode retry below runs unchanged.
+        if CLIP_COPY_MODE:
+            try:
+                import shutil as _sh_g
+                if _sh_g.disk_usage(os.path.dirname(tmp_abs)).free < CLIP_MIN_FREE_GB * 1024 ** 3:
+                    print(f"[PLC] #{cycle_number} clip NOT saved — disk guard: under {CLIP_MIN_FREE_GB:g} GB free")
+                    if _concat_lst:
+                        try: os.remove(_concat_lst)
+                        except OSError: pass
+                    return ""
+            except OSError:
+                pass
+            if _concat_lst:
+                with open(_concat_lst, "w", encoding="utf-8") as _fh:
+                    for _i, (_s, _p) in enumerate(_seg_list):
+                        _fh.write("file '%s'\n" % _p.replace("'", "'\\''"))
+                        if _i == 0:
+                            _fh.write("inpoint %.3f\n" % ss)
+                cmd = [ffmpeg, "-y", "-fflags", "+genpts+discardcorrupt", *_concat_in, "-i", _eff_src,
+                       "-t", f"{duration:.3f}", "-map", "0:v:0", "-c", "copy",
+                       "-avoid_negative_ts", "make_zero", "-movflags", "+faststart", tmp_abs]
+            else:
+                cmd = [ffmpeg, "-y", "-fflags", "+genpts+discardcorrupt", "-ss", f"{ss:.3f}", "-i", _eff_src,
+                       "-t", f"{duration:.3f}", "-map", "0:v:0", "-c", "copy",
+                       "-avoid_negative_ts", "make_zero", "-movflags", "+faststart", tmp_abs]
         snap_ts = ts_file   # nothing to clean up — extraction is single-stage
         # Subprocess timeout scales with clip length.  First pass is
         # stream-copy at input-seek (~150 ms regardless of duration).
@@ -3459,6 +3591,13 @@ class PlcMonitor:
             # -ss for the last few seconds.  The frame-accurate positioning is
             # unchanged because the output seek still does the fine work; it
             # just no longer has the whole file to chew through first.
+            if CLIP_COPY_MODE and _concat_lst:
+                try:
+                    with open(_concat_lst, "w", encoding="utf-8") as _fh:
+                        for _s, _p in _seg_list:
+                            _fh.write("file '%s'\n" % _p.replace("'", "'\\''"))
+                except OSError:
+                    pass
             _SEEK_PAD = 6.0
             if _eff_ss > _SEEK_PAD * 2:
                 _pre_ss, _post_ss = _eff_ss - _SEEK_PAD, _SEEK_PAD
@@ -3545,7 +3684,7 @@ class PlcMonitor:
                 last_exc = None
                 for _ in range(5):
                     try:
-                        os.replace(tmp_abs, file_abs)
+                        os.replace(tmp_abs, real_abs or file_abs)
                         last_exc = None
                         break
                     except OSError as _e:
@@ -3554,7 +3693,7 @@ class PlcMonitor:
                 if last_exc is not None:
                     raise last_exc
             except OSError as exc:
-                print(f"[PLC] Rename {tmp_abs} -> {file_abs} failed: {exc}")
+                print(f"[PLC] Rename {tmp_abs} -> {real_abs or file_abs} failed: {exc}")
                 for _ in range(5):
                     try:
                         os.remove(tmp_abs)
@@ -3562,14 +3701,46 @@ class PlcMonitor:
                     except OSError:
                         time.sleep(0.3)
                 return ""
+            # 2026-12-08 — clip store: the usual name becomes a symlink to the clip on the store disk.  If
+            # the link cannot be made, the clip is moved to its usual place (as before the store).
+            if real_abs and not _place_link(real_abs, file_abs):
+                try:
+                    import shutil as _sh_m
+                    _sh_m.move(real_abs, file_abs)
+                    print(f"[CLIP-STORE] #{cycle_number} moved back to {file_abs}")
+                except OSError as _me:
+                    print(f"[CLIP-STORE] #{cycle_number} could not be placed at {file_abs}: {_me}")
+                real_abs = None
             # Copy to structured folder if configured
             if structured_abs:
                 try:
                     import shutil
-                    shutil.copy2(file_abs, structured_abs)
-                    print(f"[PLC] Structured copy: {structured_abs}")
+                    _linked = False
+                    if real_abs:
+                        _linked = _place_link(real_abs, structured_abs)   # 2026-12-08 — clip store
+                    elif CLIP_COPY_MODE:
+                        # 2026-12-06 — same file, second name: no second copy on disk
+                        try:
+                            if os.path.exists(structured_abs):
+                                os.remove(structured_abs)
+                            os.link(file_abs, structured_abs)
+                            _linked = True
+                        except OSError:
+                            _linked = False
+                    if not _linked and not real_abs:     # (store: never a second full copy on the save path)
+                        shutil.copy2(file_abs, structured_abs)
+                    print(f"[PLC] Structured {'link' if _linked else 'copy' if not real_abs else 'NOT linked'}: "
+                          f"{structured_abs}")
                 except Exception as exc:
                     print(f"[PLC] Structured copy failed: {exc}")
+            if CLIP_COPY_MODE:
+                try:
+                    _h = self._kind_hint.pop((machine_id, cycle_number), {}) or {}
+                    import clip_retention as _cr
+                    _cr.record(self.base_dir, file_abs, structured_abs, raw_duration, _h.get("ng"),
+                               _h.get("target"), end_dt.timestamp(), size_actual, machine_id)
+                except Exception as _rexc:
+                    print(f"[PLC] clip kind not recorded for #{cycle_number}: {_rexc}")
             print(f"[PLC] Cycle video extracted: {file_rel} ({size_kb} KB)")
             return file_rel
 

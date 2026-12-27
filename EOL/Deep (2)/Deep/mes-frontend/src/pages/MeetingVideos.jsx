@@ -9,6 +9,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api/client";
 import { useAuth } from "../context/AuthContext";
 import PageTopbar from "../components/PageTopbar";
+import { isOverCt } from "../utils/ctTolerance";   // 2026-12-18: red only above ideal + 0.1 s
 
 const REFRESH_MS = 20000;
 const DAY = 86400000;
@@ -32,7 +33,8 @@ const daysLeft = (iso) => {
   return d <= 1 ? "Removed within a day" : `${d} days left`;
 };
 const ctText = (v) => (v == null ? "—" : `${Number(v).toFixed(2)} s`);
-const overCt = (v) => v.ct != null && v.ideal_ct != null && Number(v.ideal_ct) > 0 && Number(v.ct) > Number(v.ideal_ct);
+// 2026-12-18 — the same over-target rule as every CT graph: CT > ideal + 0.1 s from 18-12 (by the clip's own day)
+const overCt = (v) => v.ideal_ct != null && Number(v.ideal_ct) > 0 && isOverCt(v.ct, v.ideal_ct, v.rec_date || v.cycle_ts || v.added_at);
 const label = (v) => v.machine_label || (v.kind === "line" ? "Final Inspection" : "Machine");
 const cycNo = (v) => v.cycle_no ?? v.cycle_seq;
 // 2026-11-13 — the default name always stays; a name typed when saving follows it
@@ -291,7 +293,7 @@ export default function MeetingVideos() {
                         <button onClick={(e) => { e.stopPropagation(); pick(v); }} style={cardBtn(accent, true)}>▶ Show</button>
                       )}
                       {v.can_remove && (
-                        <button onClick={(e) => { e.stopPropagation(); remove(v); }} disabled={busy === v.id}
+                        <button data-delete onClick={(e) => { e.stopPropagation(); remove(v); }} disabled={busy === v.id}
                                 style={cardBtn(C.ng, false)}>Remove</button>
                       )}
                     </div>

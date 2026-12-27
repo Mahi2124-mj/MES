@@ -297,7 +297,7 @@ function Shell({ z, onClose, onBack, titleBar, printTitle, token, children }) {
                         overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{titleBar}</div>
           {pdf.note && <span style={{ color: /not saved/.test(pdf.note) ? "#fca5a5" : "#86efac", fontSize: 12,
                                       fontWeight: 600 }}>{pdf.note}</span>}
-          <button onClick={savePdf} disabled={pdf.busy}
+          <button data-export onClick={savePdf} disabled={pdf.busy}
                   style={{ ...btn, background: "#1e40af", borderColor: "#1e40af", color: "#fff",
                            opacity: pdf.busy ? 0.6 : 1, cursor: pdf.busy ? "wait" : "pointer" }}>
             {pdf.busy ? "Saving PDF…" : "Save PDF"}</button>

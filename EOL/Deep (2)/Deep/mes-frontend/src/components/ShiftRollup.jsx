@@ -20,6 +20,7 @@
 import { Fragment, useEffect, useMemo, useState, useCallback } from "react";
 import { api } from "../api/client";
 import { useAuth } from "../context/AuthContext";
+import DateInput from "./DateInput";
 
 const card = { background: "#fff", border: "1px solid #e2e8f0", borderRadius: 14, padding: "16px 18px", marginBottom: 16, boxShadow: "0 1px 3px rgba(0,0,0,.04)" };
 const th = { textAlign: "left", padding: "7px 10px", fontSize: 11, fontWeight: 700, color: "#64748b", textTransform: "uppercase", letterSpacing: ".04em", borderBottom: "1px solid #e2e8f0", whiteSpace: "nowrap" };
@@ -355,9 +356,9 @@ export default function ShiftRollup() {
         <div style={{ fontSize: 15, fontWeight: 800, marginBottom: 10 }}>Historical · compiled</div>
         <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center", marginBottom: 12 }}>
           <label style={{ fontSize: 12, fontWeight: 700, color: "#64748b" }}>From</label>
-          <input type="date" value={hf} max={ht} onChange={e => setHf(e.target.value)} style={inp} />
+          <DateInput value={hf} max={ht} onChange={e => setHf(e.target.value)} style={inp} />
           <label style={{ fontSize: 12, fontWeight: 700, color: "#64748b" }}>To</label>
-          <input type="date" value={ht} min={hf} onChange={e => setHt(e.target.value)} style={inp} />
+          <DateInput value={ht} min={hf} onChange={e => setHt(e.target.value)} style={inp} />
           <select value={hshift} onChange={e => setHshift(e.target.value)} style={inp}>
             <option value="ALL">All shifts</option>
             <option value="A">Shift A</option>
@@ -365,8 +366,8 @@ export default function ShiftRollup() {
           </select>
           <button onClick={loadHist} disabled={hloading} style={btn}>{hloading ? "Loading…" : "Load"}</button>
           <div style={{ flex: 1 }} />
-          <button onClick={() => download("xlsx")} style={btnG}>⬇ Excel</button>
-          <button onClick={() => download("pdf")} style={btnG}>⬇ PDF</button>
+          <button data-export onClick={() => download("xlsx")} style={btnG}>⬇ Excel</button>
+          <button data-export onClick={() => download("pdf")} style={btnG}>⬇ PDF</button>
         </div>
         {err && <div style={{ color: "#b91c1c", fontSize: 12.5, marginBottom: 8 }}>{err}</div>}
 

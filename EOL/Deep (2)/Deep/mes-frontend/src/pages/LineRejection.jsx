@@ -13,6 +13,8 @@ import { api } from "../api/client";
 import { useAuth } from "../context/AuthContext";
 import PageTopbar from "../components/PageTopbar";
 import { RejectionReport, Badge, Photo, GROUPS, OPEN_ST, REWORK_ST, fmtDT } from "../components/RejectionSummary";
+import DateInput from "../components/DateInput";
+import ZoneSelect from "../components/ZoneSelect";   // 25-Dec-2026: one zone = picked + fixed
 
 const pad2     = (n) => String(n).padStart(2, "0");
 const localYmd = (d) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
@@ -241,14 +243,14 @@ export default function LineRejection({ embedded = false }) {
           </div>
           <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "flex-end" }}>
             <div style={field}><label style={lbl}>FROM</label>
-              <input type="date" value={from} max={to} onChange={e => setFrom(e.target.value)} style={inp} /></div>
+              <DateInput value={from} max={to} onChange={e => setFrom(e.target.value)} style={inp} /></div>
             <div style={field}><label style={lbl}>TO</label>
-              <input type="date" value={to} min={from} onChange={e => setTo(e.target.value)} style={inp} /></div>
+              <DateInput value={to} min={from} onChange={e => setTo(e.target.value)} style={inp} /></div>
             <div style={field}><label style={lbl}>ZONE</label>
-              <select value={zone} onChange={e => { setZone(e.target.value); setLine(""); }} style={inp}>
+              <ZoneSelect value={zone} onChange={e => { setZone(e.target.value); setLine(""); }} style={inp}>
                 <option value="">All zones</option>
                 {meta.zones.map(z => <option key={z.id} value={z.id}>{z.name}</option>)}
-              </select></div>
+              </ZoneSelect></div>
             <div style={field}><label style={lbl}>LINE</label>
               <select value={line} onChange={e => setLine(e.target.value)} style={inp} disabled={!zone}>
                 <option value="">{zone ? "All lines" : "Select zone"}</option>

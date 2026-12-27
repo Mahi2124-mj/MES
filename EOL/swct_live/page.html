@@ -1,0 +1,912 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SWCT · YNC-SS Seat Track</title>
+<style>
+  :root { --bg:#f5f7fb; --card:#fff; --ink:#0f172a; --ink2:#334155; --mut:#64748b; --line:#e2e8f0; --head:#f8fafc; --navy:#1F3A5F;
+          --ok:#15803d; --okb:#dcfce7; --slow:#b91c1c; --slowb:#fee2e2; --fast:#1d4ed8; --fastb:#dbeafe; --na:#94a3b8; --cur:#fef9c3; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 13px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif; color: var(--ink); background: var(--bg); }
+  .wrap { padding: 10px 14px 24px; max-width: 1800px; margin: 0 auto; }
+  .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .sp { flex: 1; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 12px; margin-bottom: 12px; }
+  .ttl { font-size: 13.5px; font-weight: 700; color: var(--navy); margin: 0 0 8px; }
+  .mut { color: var(--mut); } .b { font-weight: 700; }
+  button, select { font: inherit; border: 1px solid var(--line); background: #fff; border-radius: 7px; padding: 4px 10px; cursor: pointer; color: var(--ink); }
+  button:hover { background: #f1f5f9; } button.on { background: var(--navy); color: #fff; border-color: var(--navy); }
+  .dot { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--ink2); padding: 2px 8px; border: 1px solid var(--line); border-radius: 999px; background: #fff; }
+  .dot::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--na); }
+  .dot.g::before { background: #22c55e; } .dot.r::before { background: #ef4444; }
+  .tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--line); margin: 6px 0 12px; }
+  .tabs button { border: 0; border-bottom: 3px solid transparent; border-radius: 0; background: none; padding: 7px 14px; font-weight: 700; color: var(--mut); }
+  .tabs button.on { color: var(--navy); border-bottom-color: var(--navy); background: none; }
+  table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+  th, td { border-bottom: 1px solid var(--line); padding: 5px 7px; text-align: right; white-space: nowrap; }
+  th { background: var(--head); color: #475569; font-weight: 700; font-size: 12px; }
+  td.l, th.l { text-align: left; } th.c, td.c { text-align: center; }
+  tr.grp td { background: #eef2f7; font-weight: 700; color: var(--navy); text-align: left; font-size: 12px; padding: 4px 7px; }
+  tr.sub td { color: var(--mut); font-size: 12px; } tr.sub td.l { padding-left: 24px; }
+  tr.tot td { font-weight: 700; border-top: 2px solid var(--line); }
+  .c-ok { color: var(--ok); } .c-slow { color: var(--slow); font-weight: 700; } .c-fast { color: var(--fast); } .c-na { color: var(--na); }
+  .tag { display: inline-block; padding: 1px 7px; border-radius: 999px; font-size: 11px; font-weight: 700; }
+  .tag.ok { background: var(--okb); color: var(--ok); } .tag.slow { background: var(--slowb); color: var(--slow); } .tag.fast { background: var(--fastb); color: var(--fast); }
+  .scroll { overflow: auto; border: 1px solid var(--line); border-radius: 8px; } .scroll table th, .scroll table td { border-bottom-color: #edf1f6; }
+  .date { font-weight: 700; min-width: 96px; text-align: center; }
+  /* player */
+  .pgrid { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(360px, 1fr); gap: 12px; align-items: start; }
+  @media (max-width: 1100px) { .pgrid { grid-template-columns: minmax(0, 1fr); } }
+  .info td, .info th { text-align: center; } .info td { font-size: 14px; font-weight: 700; }
+  .vwrap { position: relative; background: #0f172a; border-radius: 8px; overflow: hidden; aspect-ratio: 1408/576; }
+  .vwrap video { position: absolute; inset: 0; width: 100%; height: 100%; background: #0f172a; }
+  .vwrap video.hide { visibility: hidden; }
+  @media (max-width: 600px) { .vover { font-size: 11px; flex-wrap: wrap; gap: 2px 8px; } .wrap { padding: 8px; } }
+  .vover { position: absolute; left: 0; right: 0; top: 0; padding: 5px 10px; background: rgba(15,23,42,.72); color: #fff; font-size: 13px; pointer-events: none; z-index: 2; display: flex; gap: 12px; }
+  .vover b { color: #fde68a; }
+  .vmsg { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: #e2e8f0; font-size: 14px; z-index: 1; }
+  .camlab { display: flex; justify-content: space-between; font-size: 11.5px; color: var(--mut); margin-top: 3px; }
+  .tline { position: relative; height: 24px; margin-top: 6px; background: #f1f5f9; border-radius: 6px; overflow: hidden; cursor: pointer; }
+  .tline div.sg { position: absolute; top: 0; bottom: 0; border-right: 1px solid #fff; font-size: 10.5px; color: #fff; overflow: hidden; padding-top: 4px; text-align: center; }
+  .sg.ok { background: #22c55e; } .sg.slow { background: #ef4444; } .sg.fast { background: #3b82f6; } .sg.na { background: #94a3b8; }
+  .tline .ph { position: absolute; top: 0; bottom: 0; width: 2px; background: #0f172a; z-index: 2; }
+  #els tr.el { cursor: pointer; } #els tr.el:hover td { background: #f8fafc; } #els tr.cur td { background: var(--cur); }
+  tr.playing td { background: var(--cur); }
+  .pb { border: 0; background: none; color: #2563eb; font-weight: 700; cursor: pointer; padding: 0 4px; }
+  #cyc thead th { position: sticky; z-index: 1; } #cyc thead tr:nth-child(1) th { top: 0; height: 26px; } #cyc thead tr:nth-child(2) th { top: 26px; height: 26px; } #cyc thead tr:nth-child(3) th { top: 52px; height: 24px; font-weight: 500; }
+  #cyc th.gh { text-align: center; color: var(--navy); border-left: 1px solid var(--line); } #cyc td.bl, #cyc th.bl { border-left: 1px solid var(--line); }
+  /* pareto */
+  .kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-bottom: 12px; }
+  @media (max-width: 900px) { .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  .kpi { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+  .kpi .k { font-size: 12px; color: var(--mut); } .kpi .v { font-size: 22px; font-weight: 800; color: var(--navy); } .kpi .s { font-size: 12px; color: var(--mut); }
+  .prow { display: grid; grid-template-columns: 34px minmax(170px, 270px) minmax(0, 1fr) 70px 64px 64px; gap: 8px; align-items: center; padding: 3px 4px; cursor: pointer; border-radius: 6px; font-variant-numeric: tabular-nums; }
+  .prow:hover { background: #f8fafc; } .prow.hd { cursor: default; font-size: 12px; color: #475569; font-weight: 700; background: var(--head); }
+  .prow .n { text-align: right; } .ptrack { height: 16px; position: relative; } .pbar { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 0 4px 4px 0; min-width: 2px; }
+  .pbar.vital { background: var(--navy); } .pbar.rest { background: #b6c2d1; }
+  .pcut { border-top: 2px dashed #94a3b8; margin: 4px 0; padding-top: 2px; font-size: 11.5px; color: var(--mut); }
+  .lg { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--mut); } .lg i { width: 12px; height: 10px; border-radius: 2px; display: inline-block; }
+  @media (max-width: 760px) { .prow { grid-template-columns: 26px minmax(0, 1fr) 60px 52px; } .prow .ptrack, .prow .hide-s { display: none; } }
+  #ptip { position: fixed; z-index: 50; pointer-events: none; background: #0f172a; color: #fff; border-radius: 8px; padding: 7px 10px; font-size: 12px; display: none; max-width: 320px; }
+  .g2 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; } @media (max-width: 1100px) { .g2 { grid-template-columns: minmax(0, 1fr); } }
+  .wl { display: flex; flex-wrap: wrap; gap: 6px; padding: 6px 0; } .wl button { font-size: 12px; padding: 3px 8px; }
+  .login { max-width: 340px; margin: 60px auto; } .login input { width: 100%; padding: 8px; margin: 4px 0 10px; border: 1px solid var(--line); border-radius: 8px; font: inherit; }
+  .err { color: var(--slow); margin: 6px 0; }
+  td.w { white-space: normal; min-width: 150px; }
+  /* pareto chart (4-Dec-2026) */
+  .g2c { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; } @media (max-width: 1100px) { .g2c { grid-template-columns: minmax(0, 1fr); } }
+  .svgbox { min-height: 40px; } .svgbox svg { display: block; font-family: inherit; }
+  .svgbox .ax { font-size: 11px; fill: #64748b; } .svgbox .lb { font-size: 11.5px; fill: #1f2933; } .svgbox .lb.sm { font-size: 10px; }
+  .svgbox .vl { font-size: 12px; font-weight: 700; fill: #0f172a; } .svgbox .vs { font-size: 10.5px; fill: #1f2933; }
+  .note { font-size: 11.5px; color: var(--mut); margin: 2px 2px 0; }
+  /* Final inspection player (7-Dec-2026) */
+  .fgrid { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(320px, 1fr); gap: 12px; align-items: start; }
+  #fv { cursor: zoom-in; }
+  @media (max-width: 1000px) { .fgrid { grid-template-columns: minmax(0, 1fr); } }
+  #fels tr.el { cursor: pointer; } #fels tr.el:hover td { background: #f8fafc; } #fels tr.cur td { background: var(--cur); }
+  #fcyc tr.playing td { background: var(--cur); }
+</style>
+</head>
+<body>
+<div id="login" class="card login" style="display:none">
+  <div class="ttl">Sign in with your MES login</div>
+  <label>Username<input id="u" autocomplete="username"></label>
+  <label>Password<input id="p" type="password" autocomplete="current-password"></label>
+  <div id="lerr" class="err"></div>
+  <button id="lbtn">Sign in</button>
+</div>
+
+<div id="app" class="wrap" style="display:none">
+  <div class="row">
+    <span class="b" style="color:var(--navy)" id="hT">YNC-SS · Seat Track</span><span class="mut" id="hS">SWCT process P3 · cameras SS-04 / SS-05</span>
+    <span class="sp"></span>
+    <span id="st04" class="dot">SS-04</span><span id="st05" class="dot">SS-05</span><span id="stplc" class="dot">PLC</span><span id="stfin" class="dot" style="display:none">Final camera</span>
+  </div>
+  <div class="tabs"><button data-tab="player" class="on">Cycle player</button><button data-tab="pareto">Pareto</button><button data-tab="chart">Pareto chart</button><button data-tab="final">Final inspection</button></div>
+
+  <!-- ───────────── Cycle player ───────────── -->
+  <div id="view-player">
+    <div class="card" id="player">
+      <div class="row" style="margin-bottom:8px">
+        <button id="vprev">◀ Previous</button><button id="vnext">Next ▶</button>
+        <button id="follow" class="on" title="Play each cycle as soon as it is ready (one cycle behind the line)">Follow line</button>
+        <span class="sp"></span>
+        <button id="play">❚❚ Pause</button><button id="replay">↺ Replay</button>
+        <span class="mut">Speed</span><button data-rate="0.5">0.5×</button><button data-rate="1" class="on">1×</button><button data-rate="2">2×</button>
+      </div>
+      <div class="scroll"><table class="info" id="info"></table></div>
+      <div class="pgrid" style="margin-top:10px">
+        <div>
+          <div class="vwrap">
+            <video id="vA" muted playsinline preload="auto"></video>
+            <video id="vB" class="hide" muted playsinline preload="auto"></video>
+            <div id="vover" class="vover" style="display:none"></div>
+            <div id="vmsg" class="vmsg">Loading…</div>
+          </div>
+          <div class="camlab"><span>SS-04 · Seat Track-1</span><span id="vtime"></span><span>SS-05 · Seat Track-2</span></div>
+          <div id="tline" class="tline" title="Click to jump"></div>
+        </div>
+        <div class="scroll"><table id="els"></table></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="row" style="margin-bottom:8px">
+        <span class="ttl" style="margin:0">Cycles</span>
+        <button id="prev">◀</button><span class="date" id="dlabel"></span><button id="next">▶</button><button id="today">Today</button>
+        <select id="shift"><option value="">All shifts</option></select>
+        <span class="mut" id="count"></span>
+        <span class="sp"></span>
+        <span class="tag ok">OK ±10 %</span><span class="tag slow">Slower</span><span class="tag fast">Faster</span>
+      </div>
+      <div class="scroll" style="max-height:560px"><table id="cyc"></table></div>
+    </div>
+  </div>
+
+  <!-- ───────────── Pareto ───────────── -->
+  <div id="pctl" class="row" style="margin-bottom:10px;display:none">
+      <select id="pper"><option value="day">Day</option><option value="7">Last 7 days</option><option value="30">Last 30 days</option></select>
+      <button id="pprev">◀</button><span class="date" id="pdlabel"></span><button id="pnext">▶</button><button id="ptoday">Today</button>
+      <select id="pshift"><option value="">All shifts</option></select>
+      <select id="pmax" title="Longer cycles are stops (breakdown, break, waiting) and are excluded">
+        <option value="40">Exclude cycles &gt; 40 s</option><option value="45" selected>Exclude cycles &gt; 45 s</option><option value="60">Exclude cycles &gt; 60 s</option><option value="600">Include all cycles</option></select>
+  </div>
+  <div id="view-pareto" style="display:none">
+    <div class="kpis" id="pkpi"></div>
+    <div class="card">
+      <div class="row" style="margin-bottom:6px"><span class="ttl" style="margin:0">Loss per cycle vs SWCT (s)</span><span class="sp"></span>
+        <span class="lg"><i style="background:var(--navy)"></i>Top 80 % of loss</span><span class="lg"><i style="background:#b6c2d1"></i>Others</span></div>
+      <div id="pchart"></div>
+    </div>
+    <div class="card">
+      <div class="ttl">Element detail</div>
+      <div class="scroll"><table id="ptab"></table></div>
+    </div>
+    <div class="g2">
+      <div class="card"><div class="ttl">To verify — much faster than SWCT</div><div class="scroll"><table id="pfast"></table></div></div>
+      <div class="card"><div class="ttl">Machine idle — waiting for operator</div><div class="scroll"><table id="pmach"></table></div></div>
+      <div class="card"><div class="ttl">Excluded long cycles (stops)</div><div class="scroll" style="max-height:260px"><table id="plong"></table></div></div>
+    </div>
+  </div>
+
+  <!-- ───────────── Pareto chart (4-Dec-2026) ───────────── -->
+  <div id="view-chart" style="display:none">
+    <div class="kpis" id="ckpi"></div>
+    <div class="card">
+      <div class="row" style="margin-bottom:4px"><span class="ttl" style="margin:0">Where the time is lost — loss per cycle vs SWCT, biggest first</span><span class="sp"></span>
+        <span class="lg"><i style="background:var(--navy)"></i>Vital few (top 80 %)</span><span class="lg"><i style="background:#b6c2d1"></i>Others</span></div>
+      <div class="svgbox" id="cpar"></div>
+    </div>
+    <div class="g2c">
+      <div class="card">
+        <div class="row" style="margin-bottom:4px"><span class="ttl" style="margin:0">Actual vs SWCT per element</span><span class="sp"></span>
+          <span class="lg"><svg width="12" height="12"><circle cx="6" cy="6" r="4.5" fill="#fff" stroke="#64748b" stroke-width="2"/></svg>SWCT</span>
+          <span class="lg"><svg width="12" height="12"><circle cx="6" cy="6" r="5" fill="#1F3A5F"/></svg>Actual (typical)</span></div>
+        <div class="svgbox" id="cdum"></div>
+      </div>
+      <div class="card">
+        <div class="row" style="margin-bottom:4px"><span class="ttl" style="margin:0" id="cshT">Loss per cycle by shift</span><span class="sp"></span><span id="cshL"></span></div>
+        <div class="svgbox" id="cshf"></div>
+      </div>
+    </div>
+    <div class="note">Loss = time above the SWCT standard per cycle; elements done faster count 0. Walking and stand work at ST-2 are shown together. Stops are cycles longer than the limit above and are kept out.</div>
+  </div>
+
+  <!-- ───────────── Final inspection (7-Dec-2026 · service swct-final on 127.0.0.1:7491, passed through as api/final/*) ───────────── -->
+  <div id="view-final" style="display:none">
+    <div class="row" style="margin-bottom:10px">
+      <button id="fprev">◀</button><span class="date" id="fdlabel"></span><button id="fnext">▶</button><button id="ftoday">Today</button>
+      <select id="fshift"><option value="">All shifts</option></select>
+      <select id="fmax" title="Longer cycles are stops (breakdown, break, waiting for parts) and are left out of the figures">
+        <option value="20">Exclude cycles &gt; 20 s</option><option value="25" selected>Exclude cycles &gt; 25 s</option><option value="30">Exclude cycles &gt; 30 s</option></select>
+      <span class="sp"></span><span id="fstat" class="mut"></span>
+    </div>
+    <div class="card" id="fplayer">
+      <div class="row" style="margin-bottom:8px">
+        <button id="fvprev">◀ Previous</button><button id="fvnext">Next ▶</button>
+        <button id="ffollow" class="on" title="Play each new cycle as soon as its video is ready">Follow line</button>
+        <span class="sp"></span>
+        <button id="fplay">❚❚ Pause</button><button id="freplay">↺ Replay</button>
+        <span class="mut">Speed</span><button data-frate="0.5">0.5×</button><button data-frate="1" class="on">1×</button><button data-frate="2">2×</button>
+      </div>
+      <div class="scroll"><table class="info" id="finfo"></table></div>
+      <div class="fgrid" style="margin-top:10px">
+        <div>
+          <div class="vwrap" style="aspect-ratio:800/656">
+            <video id="fv" muted playsinline preload="auto"></video>
+            <div id="fvover" class="vover" style="display:none"></div>
+            <div id="fvmsg" class="vmsg">Loading…</div>
+          </div>
+          <div class="camlab"><span>YNC_SS_FINAL</span><span id="fvtime"></span><span>FG bin bottom · machine centre</span></div>
+          <div id="ftline" class="tline" title="Click to jump"></div>
+        </div>
+        <div class="scroll"><table id="fels"></table></div>
+      </div>
+    </div>
+    <div class="kpis" id="fkpi"></div>
+    <div class="card">
+      <div class="ttl">Steps vs SWCT · typical cycle (median of the cycles timed)</div>
+      <div class="scroll"><table id="ftab"></table></div>
+      <div class="note">Steps are in the order the operator does them, from one part into the FG bin to the next; they add up to the operator cycle. SWCT has no separate figure for the check/marking and the FG-bin/pick steps, so their sum is compared with E1 + E4. The button press happens behind the clear cover and is inside "Unload + load + press button". Timed from the YNC_SS_FINAL camera and the line's PLC cycle end.</div>
+    </div>
+    <div class="card">
+      <div class="row" style="margin-bottom:8px"><span class="ttl" style="margin:0">Cycles</span><span class="mut" id="fcount"></span><span class="sp"></span>
+        <span class="tag ok">OK ±10 %</span><span class="tag slow">Slower</span><span class="tag fast">Faster</span></div>
+      <div class="scroll" style="max-height:520px"><table id="fcyc"></table></div>
+    </div>
+  </div>
+</div>
+<div id="ptip"></div>
+
+<script>
+"use strict";
+let TOKEN = sessionStorage.getItem("swct_token") || "";
+let META = null, DAY = prodDay(new Date()), SHIFT = "", CYC = [];
+let FOLLOW = true, RATE = 1, VC = null, NEXT = null, timers = [], waitTimer = null;
+const $ = (id) => document.getElementById(id);
+const pad = (n) => String(n).padStart(2, "0");
+function prodDay(d) { const x = new Date(d); if (x.getHours() * 60 + x.getMinutes() < 510) x.setDate(x.getDate() - 1); return x; }
+const iso = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const dmy = (d) => `${pad(d.getDate())}-${pad(d.getMonth() + 1)}-${d.getFullYear()}`;
+const hms = (t) => { const d = new Date(t * 1000); return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`; };
+const f1 = (v) => (v === null || v === undefined || Number.isNaN(v)) ? "—" : Number(v).toFixed(1);
+const f2 = (v) => (v === null || v === undefined || Number.isNaN(v)) ? "—" : Number(v).toFixed(2);
+const sgn = (v) => (v === null || v === undefined || Number.isNaN(v)) ? "" : (v > 0 ? "+" : "") + f1(v);
+const isToday = () => iso(DAY) === iso(prodDay(new Date()));
+const STN = { "ST-1": "Seat Track-1", "ST-2": "Seat Track-2", walk: "Walking", both: "Both" };
+function verdict(v, std) {
+  if (v === null || v === undefined || std === null || std === undefined) return "na";
+  if (std === 0) return v <= 0.5 ? "ok" : "slow";
+  const d = v - std; if (Math.abs(d) <= Math.max(0.3, 0.1 * std)) return "ok";
+  return d > 0 ? "slow" : "fast";
+}
+const num = (k) => k.replace(/^S/, "");
+
+// ── login: the MES page hands its login over; opened on its own it asks ──
+// 4-Dec: every link is RELATIVE (api/…, clip/…): the page is served both at http://<host>:7490/ and,
+// inside the MES, at <MES address>/swct/ (serve_prod.py proxy), where a leading-slash api link would hit the MES API.
+const rel = (u) => String(u || "").replace(/^\//, "");
+async function api(path) {
+  const r = await fetch(path, { headers: { Authorization: "Bearer " + TOKEN }, cache: "no-store" });
+  if (r.status === 401) { TOKEN = ""; sessionStorage.removeItem("swct_token"); showLogin(); throw new Error("login"); }
+  if (!r.ok) throw new Error(r.status);
+  return r;
+}
+function showLogin() { if (window.parent !== window) window.parent.postMessage({ type: "swct-need-token" }, "*");
+  $("app").style.display = "none"; $("login").style.display = ""; }
+window.addEventListener("message", (e) => {
+  if (e.source !== window.parent || !e.data || e.data.type !== "mes-token" || !e.data.token) return;
+  if (e.data.token !== TOKEN) { TOKEN = e.data.token; sessionStorage.setItem("swct_token", TOKEN); start(); }
+});
+$("lbtn").onclick = async () => {
+  $("lerr").textContent = "";
+  const body = new URLSearchParams({ username: $("u").value.trim(), password: $("p").value });
+  try {
+    const r = await fetch("api/login", { method: "POST", body, headers: { "Content-Type": "application/x-www-form-urlencoded" } });
+    const d = await r.json();
+    if (!r.ok || !d.access_token) { $("lerr").textContent = "Wrong username or password."; return; }
+    TOKEN = d.access_token; sessionStorage.setItem("swct_token", TOKEN); $("p").value = ""; start();
+  } catch { $("lerr").textContent = "MES not reachable."; }
+};
+
+// ── status ──
+function dot(el, text, ok, title) { el.textContent = text; el.className = "dot " + (ok ? "g" : "r"); el.title = title || ""; }
+async function tickStatus() {
+  try {
+    const L = await (await api("api/live")).json(); const now = L.now;
+    for (const cam of ["04", "05"]) {
+      const s = L.status && L.status[cam]; const ok = s && now - s.t <= 30 && s.lag_s <= 60;
+      dot($("st" + cam), `SS-${cam}`, ok, ok ? "Recording read" : "No video");
+    }
+    const lp = Math.max(L.last_plc["ST-1"] || 0, L.last_plc["ST-2"] || 0);
+    dot($("stplc"), lp ? `PLC · last cycle ${Math.round(now - lp)} s` : "PLC · no cycle", lp && now - lp < 120);
+  } catch (e) { if (e.message !== "login") dot($("stplc"), "Service not reachable", false); }
+}
+
+// ── player: two video slots; the next cycle is preloaded and swapped in when the current one ends ──
+const vids = [$("vA"), $("vB")];
+let act = 0;
+const V = () => vids[act];
+const W2 = () => vids[1 - act];
+async function detail(e1) { return (await api(`api/cycle?e1=${e1.toFixed(2)}`)).json(); }
+function setRate() { for (const v of vids) v.playbackRate = RATE; }
+async function openCycle(e1, seekKey) {
+  clearTimeout(waitTimer);
+  let d; try { d = await detail(e1); } catch { return; }
+  VC = d; renderCycle(); markPlaying();
+  if (!d.video) {
+    V().pause(); $("vmsg").style.display = "";
+    $("vmsg").textContent = d.preparing ? "Preparing video…" : "Video not available (recordings are kept about 1.5 days)";
+    if (d.preparing) waitTimer = setTimeout(() => { if (VC && VC.e1 === d.e1) openCycle(e1, seekKey); }, 2500);
+    return;
+  }
+  NEXT = null;
+  const v = V(); v.src = rel(d.video.url); setRate(); v.play().catch(() => {});
+  if (seekKey) v.addEventListener("loadedmetadata", () => {
+    const s = VC.segments.find((x) => x.key === seekKey);
+    if (s && s.t0 != null) v.currentTime = Math.max(0, s.t0 - VC.video.start - 0.5);
+  }, { once: true });
+  $("vmsg").style.display = "none";
+  prepareNext();
+}
+async function prepareNext() {
+  if (!VC || !VC.video) return;
+  const i = CYC.findIndex((c) => Math.abs(c.e1 - VC.e1) < 0.01);
+  const n = i >= 0 ? CYC[i + 1] : null;
+  if (!n || !n.video) { NEXT = null; return; }
+  if (NEXT && Math.abs(NEXT.e1 - n.e1) < 0.01) return;
+  try { const d = await detail(n.e1); if (!d.video) return; NEXT = d; const w = W2(); w.src = rel(d.video.url); w.load(); } catch {}
+}
+async function onEnded(ev) {
+  if (ev.target !== V()) return;
+  if (!FOLLOW) { $("play").textContent = "▶ Play"; return; }
+  await refreshCycles();
+  const ready = CYC.filter((c) => c.video && c.e1 > VC.e1 + 0.01);
+  if (ready.length > 2) { openCycle(ready[ready.length - 1].e1); return; }       // fell behind: back to one cycle behind
+  if (!NEXT) await prepareNext();
+  if (NEXT) {
+    const old = V(); act = 1 - act; const v = V();
+    VC = NEXT; NEXT = null; setRate(); v.currentTime = 0;
+    v.classList.remove("hide"); old.classList.add("hide"); old.pause();
+    v.play().catch(() => {});
+    renderCycle(); markPlaying(); prepareNext();
+  } else {
+    $("vmsg").style.display = ""; $("vmsg").textContent = "Waiting for the next cycle…";
+    waitTimer = setTimeout(() => onEnded({ target: V() }), 2500);
+  }
+}
+for (const v of vids) {
+  v.addEventListener("ended", onEnded); v.addEventListener("timeupdate", onTime); v.addEventListener("seeked", onTime);
+  v.addEventListener("play", () => { if (v === V()) { $("play").textContent = "❚❚ Pause"; $("vmsg").style.display = "none"; } });
+  v.addEventListener("pause", () => { if (v === V() && !v.ended) $("play").textContent = "▶ Play"; });
+}
+(function raf() { if (!V().paused) onTime(); requestAnimationFrame(raf); })();
+$("play").onclick = () => { const v = V(); if (v.paused) v.play().catch(() => {}); else v.pause(); };
+$("replay").onclick = () => { const v = V(); v.currentTime = 0; v.play().catch(() => {}); };
+for (const b of document.querySelectorAll("button[data-rate]")) b.onclick = () => {
+  RATE = +b.dataset.rate; setRate(); for (const x of document.querySelectorAll("button[data-rate]")) x.classList.toggle("on", x === b);
+};
+function setFollow(on) { FOLLOW = on; $("follow").classList.toggle("on", on); }
+$("follow").onclick = () => { setFollow(!FOLLOW); if (FOLLOW) playLatest(); };
+function step(dir) {
+  if (!VC || !CYC.length) return; setFollow(false);
+  const i = CYC.findIndex((c) => Math.abs(c.e1 - VC.e1) < 0.01); const j = i + dir;
+  if (j >= 0 && j < CYC.length) openCycle(CYC[j].e1);
+}
+$("vprev").onclick = () => step(-1); $("vnext").onclick = () => step(1);
+function playLatest() {
+  const withVid = CYC.filter((c) => c.video);
+  const best = [...withVid].reverse().find((c) => c.complete) || withVid[withVid.length - 1];   // latest fully timed cycle
+  if (best) openCycle(best.e1);
+  else { $("vmsg").style.display = ""; $("vmsg").textContent = "Waiting for the first cycle…"; }
+}
+const mainSegs = () => (VC ? VC.segments.filter((s) => !s.sub && s.t0 != null && s.t1 != null) : []);
+const segV = (s) => verdict(s.actual, s.std);
+const model = (c) => c.model ? c.model + (c.product_no ? ` (${c.product_no})` : "") : "—";
+function renderCycle() {
+  const d = VC; if (!d) return;
+  const cv = verdict(d.steps.cycle, META.std_cycle);
+  const t = new Date((d.t || d.e1) * 1000);
+  $("info").innerHTML = `<tr><th>Cycle</th><th>Date</th><th>Time</th><th>Shift</th><th>Model</th><th>Cycle time (s)</th><th>SWCT (s)</th><th>Diff (s)</th><th>Ball guides ST-1 / ST-2</th></tr>`
+    + `<tr><td>${d.no}</td><td>${dmy(t)}</td><td>${hms(d.t || d.e1)}</td><td>${d.shift || "—"}</td><td>${model(d)}</td>`
+    + `<td class="c-${cv}">${f1(d.steps.cycle)}</td><td>${f1(META.std_cycle)}</td><td class="c-${cv}">${sgn(d.steps.cycle != null ? d.steps.cycle - META.std_cycle : null)}</td>`
+    + `<td>${d.steps.n_bg1 ?? "—"} / ${d.steps.n_bg2 ?? "—"}</td></tr>`;
+  let h = `<tr><th>#</th><th class="l">Element</th><th class="l">SWCT</th><th>Spec (s)</th><th>Actual (s)</th><th>Diff (s)</th></tr>`; let where = "";
+  for (const s of d.segments) {
+    if (!s.sub && s.where !== where) { where = s.where; h += `<tr class="grp"><td colspan="6">${STN[where] || where}</td></tr>`; }
+    const v = segV(s);
+    h += `<tr class="el ${s.sub ? "sub" : ""}" data-k="${s.key}" title="Play from here"><td>${s.sub || s.key.startsWith("W") ? "" : num(s.key)}</td><td class="l">${s.name}</td><td class="l mut">${s.swct || ""}</td>`
+      + `<td>${s.std != null ? f1(s.std) : ""}</td><td class="c-${v}"><b>${f1(s.actual)}</b></td><td class="c-${v}">${s.std != null && s.actual != null ? sgn(s.actual - s.std) : ""}</td></tr>`;
+    if (s.key === "S3" && d.steps.n_bg1) h += `<tr class="sub"><td></td><td class="l">${d.steps.n_bg1} pcs · ${f1(d.steps.per_bg1)} s each</td><td></td><td></td><td></td><td></td></tr>`;
+    if (s.key === "S9" && d.steps.n_bg2) h += `<tr class="sub"><td></td><td class="l">${d.steps.n_bg2} pcs · ${f1(d.steps.per_bg2)} s each</td><td></td><td></td><td></td><td></td></tr>`;
+  }
+  h += `<tr class="grp"><td colspan="6">Machines</td></tr>`;
+  for (const m of d.machines) { const mv = verdict(m.actual, m.std); h += `<tr><td></td><td class="l">${m.name} (start → done)</td><td class="l mut">auto</td><td>${f1(m.std)}</td><td class="c-${mv}"><b>${f1(m.actual)}</b></td><td class="c-${mv}">${m.actual != null ? sgn(m.actual - m.std) : ""}</td></tr>`; }
+  h += `<tr><td></td><td class="l">ST-1 machine idle</td><td class="l mut">loss</td><td>0.0</td><td class="c-${verdict(d.steps.idle_m1, 0)}"><b>${f1(d.steps.idle_m1)}</b></td><td></td></tr>`
+    + `<tr><td></td><td class="l">ST-2 machine idle</td><td class="l mut">loss</td><td>0.0</td><td class="c-${verdict(d.steps.idle_m2, 0)}"><b>${f1(d.steps.idle_m2)}</b></td><td></td></tr>`
+    + `<tr class="tot"><td></td><td class="l">Cycle total</td><td class="l mut">E1–E16</td><td>${f1(META.std_cycle)}</td><td class="c-${cv}">${f1(d.steps.cycle)}</td><td class="c-${cv}">${sgn(d.steps.cycle != null ? d.steps.cycle - META.std_cycle : null)}</td></tr>`;
+  $("els").innerHTML = h;
+  for (const tr of $("els").querySelectorAll("tr.el")) tr.onclick = () => {
+    const s = VC.segments.find((x) => x.key === tr.dataset.k); if (!s || s.t0 == null || !VC.video) return;
+    const v = V(); v.currentTime = Math.max(0, s.t0 - VC.video.start - 0.2); v.play().catch(() => {});
+  };
+  const segs = mainSegs(); const tl = $("tline");
+  if (segs.length && d.window) {
+    const a = d.window[0], z = d.window[1], span = Math.max(1, z - a);
+    tl.innerHTML = segs.map((s) => `<div class="sg ${segV(s)}" title="${num(s.key)}. ${s.name}: ${f1(s.actual)} s (spec ${f1(s.std)} s)" style="left:${((s.t0 - a) / span) * 100}%;width:${Math.max(0.3, ((s.t1 - s.t0) / span) * 100)}%">${s.key.startsWith("W") ? "" : num(s.key)}</div>`).join("") + `<div class="ph" id="ph"></div>`;
+    tl.onclick = (e) => { if (!VC.video) return; const r = tl.getBoundingClientRect(); V().currentTime = Math.max(0, a + ((e.clientX - r.left) / r.width) * span - VC.video.start); };
+  } else tl.innerHTML = "";
+}
+function onTime() {
+  if (!VC || !VC.video) return;
+  const v = V(); const w = VC.video.start + v.currentTime;
+  const cur = mainSegs().find((s) => w >= s.t0 && w < s.t1);
+  for (const tr of $("els").querySelectorAll("tr.el")) tr.classList.toggle("cur", !!cur && tr.dataset.k === cur.key);
+  const run = VC.machines.filter((m) => m.t0 != null && m.t1 != null && w >= m.t0 && w < m.t1).map((m) => `${m.name} running ${f1(w - m.t0)} s`);
+  const ov = $("vover"); ov.style.display = "";
+  ov.innerHTML = (cur ? `<span><b>${cur.key.startsWith("W") ? "" : num(cur.key) + ". "}${cur.name}</b> · ${STN[cur.where] || ""}</span><span>${f1(w - cur.t0)} s</span><span>actual ${f1(cur.actual)} s · spec ${f1(cur.std)} s</span>` : `<span>Cycle ${VC.no}</span>`)
+    + `<span class="sp"></span>` + run.map((r) => `<span>${r}</span>`).join("");
+  const ph = $("ph"); if (ph && VC.window) { const a = VC.window[0], z = VC.window[1]; ph.style.left = `${Math.min(100, Math.max(0, ((w - a) / Math.max(1, z - a)) * 100))}%`; }
+  $("vtime").textContent = `${hms(w)} · ${f1(v.currentTime)} / ${f1(v.duration || 0)} s`;
+}
+function markPlaying() { for (const tr of $("cyc").querySelectorAll("tr[data-e1]")) tr.classList.toggle("playing", !!VC && Math.abs(+tr.dataset.e1 - VC.e1) < 0.01); }
+
+// ── cycle list (grouped header: station → element → SWCT spec) ──
+function stepStd(k) { const s = META.steps.find((x) => x[0] === k); return s ? s[3] : null; }
+function renderCycles() {
+  const st = META.steps;
+  const groups = []; for (const s of st) { const g = s[4]; if (groups.length && groups[groups.length - 1][0] === g) groups[groups.length - 1][1]++; else groups.push([g, 1]); }
+  let h = `<thead><tr><th colspan="6"></th>` + groups.map(([g, n]) => `<th class="gh" colspan="${n}">${STN[g]}</th>`).join("")
+    + `<th class="gh" colspan="2">Ball guides</th><th class="gh" colspan="2">Machine (s)</th><th class="gh" colspan="2">Machine idle (s)</th></tr>`;
+  h += `<tr><th></th><th>#</th><th class="l">Time</th><th class="l">Shift</th><th class="l">Model</th><th>Cycle (s)</th>`
+    + st.map((s, i) => `<th class="${i === 0 || st[i - 1][4] !== s[4] ? "bl" : ""}" title="${s[2]}">${num(s[0])}. ${s[1]}</th>`).join("")
+    + `<th class="bl">ST-1</th><th>ST-2</th><th class="bl">ST-1</th><th>ST-2</th><th class="bl">ST-1</th><th>ST-2</th></tr>`;
+  h += `<tr><th colspan="5" class="l mut">SWCT spec (s)</th><th class="mut">${f1(META.std_cycle)}</th>` + st.map((s, i) => `<th class="mut ${i === 0 || st[i - 1][4] !== s[4] ? "bl" : ""}">${f1(s[3])}</th>`).join("")
+    + `<th class="bl"></th><th></th><th class="bl mut">${f1(META.std_auto)}</th><th class="mut">${f1(META.std_auto)}</th><th class="bl mut">0.0</th><th class="mut">0.0</th></tr></thead><tbody>`;
+  for (const c of [...CYC].reverse()) {
+    const s = c.steps; const cell = (v, std, bl) => `<td class="c-${verdict(v, std)} ${bl ? "bl" : ""}">${f1(v)}</td>`;
+    h += `<tr data-e1="${c.e1}"><td>${c.video ? `<button class="pb" data-e1="${c.e1}" title="Play">▶</button>` : '<span class="mut" title="Preparing video">…</span>'}</td><td>${c.no}</td><td class="l">${hms(c.t || c.e1)}</td><td class="l">${c.shift || ""}</td><td class="l">${model(c)}</td>${cell(s.cycle, META.std_cycle)}`
+      + st.map((x, i) => cell(s[x[0]], x[3], i === 0 || st[i - 1][4] !== x[4])).join("")
+      + `<td class="bl">${s.n_bg1 ?? "—"}</td><td>${s.n_bg2 ?? "—"}</td>${cell(s.auto1, META.std_auto, 1)}${cell(s.auto2, META.std_auto)}${cell(s.idle_m1, 0, 1)}${cell(s.idle_m2, 0)}</tr>`;
+  }
+  $("cyc").innerHTML = h + "</tbody>";
+  for (const b of $("cyc").querySelectorAll("button.pb")) b.onclick = () => { setFollow(false); openCycle(+b.dataset.e1); $("player").scrollIntoView({ behavior: "smooth" }); };
+  markPlaying();
+}
+async function refreshCycles() {
+  try {
+    const d = await (await api(`api/cycles?date=${iso(DAY)}&shift=${encodeURIComponent(SHIFT)}`)).json();
+    const sel = $("shift"); const have = [...sel.options].map((o) => o.value);
+    for (const s of d.shifts) if (!have.includes(s)) sel.add(new Option(`Shift ${s}`, s));
+    CYC = d.cycles;
+    $("count").textContent = `${CYC.length} cycles`;
+    renderCycles();
+  } catch {}
+}
+function setDay(d) {
+  DAY = d; $("dlabel").textContent = dmy(DAY); $("shift").innerHTML = '<option value="">All shifts</option>'; SHIFT = "";
+  refreshCycles().then(() => { if (!isToday()) setFollow(false); const c = CYC.filter((x) => x.video && x.complete).pop() || CYC.filter((x) => x.video).pop() || CYC[CYC.length - 1]; if (c) openCycle(c.e1); });
+}
+$("prev").onclick = () => { const d = new Date(DAY); d.setDate(d.getDate() - 1); setDay(d); };
+$("next").onclick = () => { const d = new Date(DAY); d.setDate(d.getDate() + 1); setDay(d); };
+$("today").onclick = () => { setFollow(true); setDay(prodDay(new Date())); };
+$("shift").onchange = (e) => { SHIFT = e.target.value; refreshCycles(); };
+
+// ── tabs ──
+let TAB = "player";
+function showTab(t) {
+  TAB = t;
+  $("view-player").style.display = t === "player" ? "" : "none";
+  $("view-pareto").style.display = t === "pareto" ? "" : "none";
+  $("view-chart").style.display = t === "chart" ? "" : "none";
+  $("view-final").style.display = t === "final" ? "" : "none";
+  $("pctl").style.display = (t === "player" || t === "final") ? "none" : "";
+  $("pshift").style.display = t === "chart" ? "none" : "";
+  $("hT").textContent = t === "final" ? "YNC-SS · Final inspection" : "YNC-SS · Seat Track";
+  $("hS").textContent = t === "final" ? "SWCT process P9 · camera YNC_SS_FINAL + line PLC" : "SWCT process P3 · cameras SS-04 / SS-05";
+  for (const id of ["st04", "st05", "stplc"]) $(id).style.display = t === "final" ? "none" : "";
+  $("stfin").style.display = t === "final" ? "" : "none";
+  for (const b of document.querySelectorAll(".tabs button")) b.classList.toggle("on", b.dataset.tab === t);
+  if (t !== "final") FV().pause();
+  if (t === "final") { V().pause(); loadFinal(); }
+  else if (t !== "player") { V().pause(); loadPareto(); } else if (!VC) playLatest(); else if (VC.video) V().play().catch(() => {});
+  try { history.replaceState(null, "", t === "player" ? location.pathname : "#" + t); } catch {}
+}
+for (const b of document.querySelectorAll(".tabs button")) b.onclick = () => showTab(b.dataset.tab);
+function playAt(e1, key) { showTab("player"); setFollow(false); openCycle(e1, key); $("player").scrollIntoView({ behavior: "smooth" }); }
+
+// ── Pareto ──
+let PDAY = prodDay(new Date()), PPER = "day", PSHIFT = "", PMAX = 45, PDATA = null, POPEN = null;
+const REMARK = {
+  S2: "Unload and load in one move",
+  S5: "Done during machine time",
+  S7: "Not seen at Seat Track-2",
+  S8: "Unload and load in one move",
+  S10: "Button hidden by the arm; time is inside element 9",
+  S11: "Done after start, during machine time",
+};
+function prange() { const b = new Date(PDAY), a = new Date(PDAY); if (PPER !== "day") a.setDate(a.getDate() - (+PPER - 1)); return [a, b]; }
+async function loadPareto() {
+  const [a, b] = prange();
+  $("pdlabel").textContent = PPER === "day" ? dmy(b) : `${dmy(a)} – ${dmy(b)}`;
+  if (TAB === "chart") return loadChart(a, b);
+  try { PDATA = await (await api(`api/pareto?from=${iso(a)}&to=${iso(b)}&shift=${encodeURIComponent(PSHIFT)}&max_cycle=${PMAX}`)).json(); renderPareto(); } catch {}
+}
+const elName = (x) => `${x.key.startsWith("S") ? num(x.key) + ". " : ""}${x.name}`;
+function renderPareto() {
+  const d = PDATA; if (!d) return;
+  const sel = $("pshift"); const have = [...sel.options].map((o) => o.value);
+  for (const s of d.shifts || []) if (!have.includes(s)) sel.add(new Option(`Shift ${s}`, s));
+  const els = d.elements.filter((x) => x.loss_per_cycle > 0.005);
+  const top3 = els.slice(0, 3).reduce((t, x) => t + x.loss_per_cycle, 0);
+  const nc = d.avg_cycle ? d.avg_cycle - top3 : null;
+  const pph = (c) => (c ? Math.round(7200 / c) : "—");
+  const kpi = (k, v, s) => `<div class="kpi"><div class="k">${k}</div><div class="v">${v}</div><div class="s">${s}</div></div>`;
+  $("pkpi").innerHTML = !d.normal ? kpi("Cycles", "—", "No timed cycles in this period") :
+    kpi("Cycles analysed", d.normal, `${d.long} long cycles excluded`)
+    + kpi("Typical cycle", `${f1(d.median_cycle)} s`, `SWCT ${f1(d.std_cycle)} s`)
+    + kpi("Loss per cycle", `${f1(d.loss_per_cycle)} s`, "Elements slower than SWCT")
+    + kpi("Top 3 at SWCT", `${f1(nc)} s`, `≈ ${pph(nc)} parts/h (now ${pph(d.avg_cycle)})`);
+  const max = Math.max(0.01, ...els.map((x) => x.loss_per_cycle));
+  let h = `<div class="prow hd"><span class="n">#</span><span>Element</span><span class="hide-s"></span><span class="n">Loss (s)</span><span class="n">Share</span><span class="n hide-s">Cum.</span></div>`;
+  let cut = false, prev = 0;
+  els.forEach((x, i) => {
+    const vital = prev < 80;
+    if (!vital && !cut) { h += `<div class="pcut">Top ${i} elements = ${f1(prev)} % of the loss</div>`; cut = true; }
+    h += `<div class="prow" data-k="${x.key}"><span class="n">${i + 1}</span><span><b>${elName(x)}</b> <span class="mut">· ${STN[x.where] || ""}</span></span>`
+      + `<div class="ptrack"><div class="pbar ${vital ? "vital" : "rest"}" style="width:${(x.loss_per_cycle / max) * 100}%"></div></div>`
+      + `<span class="n b">${f2(x.loss_per_cycle)}</span><span class="n">${f1(x.share)} %</span><span class="n hide-s">${f1(x.cum)} %</span></div>`;
+    prev = x.cum;
+  });
+  $("pchart").innerHTML = els.length ? h : `<div class="mut">No element slower than SWCT in this period.</div>`;
+  for (const r of $("pchart").querySelectorAll(".prow[data-k]")) {
+    const x = d.elements.find((e) => e.key === r.dataset.k);
+    r.onmousemove = (ev) => { const t = $("ptip"); t.style.display = "block"; t.style.left = Math.min(ev.clientX + 14, innerWidth - 330) + "px"; t.style.top = ev.clientY + 14 + "px";
+      t.innerHTML = `<b>${elName(x)}</b> · ${STN[x.where] || ""} · ${x.swct}<br>Spec ${f1(x.std)} s · actual ${f1(x.median)} s<br>Loss ${f2(x.loss_per_cycle)} s per cycle · slower in ${f1(x.over_pct)} % of ${x.n} cycles`
+        + (x.bg_count ? `<br>${x.bg_count} pcs · ${f1(x.bg_each)} s each` : ""); };
+    r.onmouseleave = () => { $("ptip").style.display = "none"; };
+    r.onclick = () => { POPEN = x.key; renderPtable(); const row = $("ptab").querySelector(`tr[data-k="${x.key}"]`); if (row) row.scrollIntoView({ behavior: "smooth", block: "center" }); };
+  }
+  renderPtable();
+  $("pfast").innerHTML = `<tr><th class="l">Element</th><th>Spec (s)</th><th>Actual (s)</th><th class="l">Remark</th></tr>` + (d.faster.length ? d.faster.map((x) =>
+    `<tr><td class="l">${elName(x)}</td><td>${f1(x.std)}</td><td class="c-fast"><b>${f1(x.median)}</b></td><td class="l mut w">${REMARK[x.key] || "Check the step is done"}</td></tr>`).join("") : `<tr><td class="l mut" colspan="4">None</td></tr>`);
+  const m = d.machine_wait;
+  $("pmach").innerHTML = `<tr><th class="l">Machine</th><th>Typical (s)</th><th>Average (s)</th><th>Cycles</th></tr>`
+    + ["ST-1", "ST-2"].map((k) => m[k] ? `<tr><td class="l">${STN[k]}</td><td class="c-slow">${f1(m[k].median)}</td><td>${f1(m[k].per_cycle)}</td><td>${m[k].n}</td></tr>` : "").join("");
+  $("plong").innerHTML = `<tr><th></th><th>#</th><th class="l">Date</th><th class="l">Time</th><th>Cycle (s)</th></tr>` + (d.long_list.length ? d.long_list.map((x) =>
+    `<tr><td><button class="pb" data-e1="${x.e1}" title="Play">▶</button></td><td>${x.no ?? ""}</td><td class="l">${dmy(new Date(x.e1 * 1000))}</td><td class="l">${hms(x.e1)}</td><td>${f1(x.cycle)}</td></tr>`).join("") : `<tr><td class="l mut" colspan="5">None</td></tr>`);
+  for (const b of $("plong").querySelectorAll("button")) b.onclick = () => playAt(+b.dataset.e1);
+}
+function renderPtable() {
+  const d = PDATA; if (!d) return;
+  let h = `<tr><th>#</th><th class="l">Element</th><th class="l">Station</th><th class="l">SWCT</th><th>Spec (s)</th><th>Actual (s)</th><th>Loss / cycle (s)</th><th>Cycles slower</th><th>Share</th><th>Cum.</th><th class="l">Remark</th><th class="c">Worst cycles</th></tr>`;
+  d.elements.forEach((x, i) => {
+    const v = verdict(x.median, x.std);
+    const rem = [x.bg_count ? `${x.bg_count} pcs · ${f1(x.bg_each)} s each` : "", REMARK[x.key] || ""].filter(Boolean).join(" · ");
+    h += `<tr data-k="${x.key}"><td>${i + 1}</td><td class="l"><b>${elName(x)}</b></td><td class="l">${STN[x.where] || ""}</td><td class="l mut">${x.swct}</td><td>${f1(x.std)}</td>`
+      + `<td class="c-${v}"><b>${f1(x.median)}</b></td><td><b>${f2(x.loss_per_cycle)}</b></td><td>${f1(x.over_pct)} %</td><td>${f1(x.share)} %</td><td>${f1(x.cum)} %</td>`
+      + `<td class="l mut">${rem}</td><td class="c"><button class="pb" data-open="${x.key}">${POPEN === x.key ? "Hide" : "Show"}</button></td></tr>`;
+    if (POPEN === x.key) h += `<tr><td></td><td colspan="11" class="l"><div class="wl">` + x.worst.map((w) =>
+      `<button data-e1="${w.e1}" data-k="${x.key}" title="Play from this element">#${w.no ?? ""} · ${dmy(new Date(w.e1 * 1000))} ${hms(w.e1)} · ${f1(w.actual)} s ▶</button>`).join("") + `</div></td></tr>`;
+  });
+  $("ptab").innerHTML = h;
+  for (const b of $("ptab").querySelectorAll("button[data-open]")) b.onclick = () => { POPEN = POPEN === b.dataset.open ? null : b.dataset.open; renderPtable(); };
+  for (const b of $("ptab").querySelectorAll(".wl button")) b.onclick = () => playAt(+b.dataset.e1, b.dataset.k);
+}
+$("pper").onchange = (e) => { PPER = e.target.value; loadPareto(); };
+$("pshift").onchange = (e) => { PSHIFT = e.target.value; loadPareto(); };
+$("pmax").onchange = (e) => { PMAX = +e.target.value; loadPareto(); };
+$("pprev").onclick = () => { PDAY.setDate(PDAY.getDate() - 1); loadPareto(); };
+$("pnext").onclick = () => { PDAY.setDate(PDAY.getDate() + 1); loadPareto(); };
+$("ptoday").onclick = () => { PDAY = prodDay(new Date()); loadPareto(); };
+
+// ── Pareto chart: the same /api/pareto data drawn as graphs (whole period + each shift) ──
+let CDATA = null, CSEQ = 0, RZT = null;
+const SHORT = { S1: "Pick input part", S2: "Unload + load", S3: "Ball guides", S4: "Start button", S5: "WIP check +|pick part",
+  S6: "Walk +|parts on stand", S7: "Parts on stand", S8: "Unload + load", S9: "Ball guides", S10: "Start button",
+  S11: "Visual check,|stand + walk back", S12: "Walk to ST-1", WOP: "Operator waits|for machine" };
+const ROWN = { S5: "WIP check + pick part", S6: "Walk + parts on stand", S11: "Check, stand + walk", WOP: "Operator waits" };
+const TINY = { S1: "Pick part", S2: "Unload/load", S3: "Ball guides", S4: "Start button", S5: "WIP check", S6: "Walk + stand",
+  S8: "Unload/load", S9: "Ball guides", S10: "Start button", S11: "Check + walk", WOP: "Op. waits" };
+const STS = { "ST-1": "ST-1", "ST-2": "ST-2", walk: "Walk", both: "Both" };
+const CC = { navy: "#1F3A5F", light: "#b6c2d1", mut: "#64748b", grid: "#e3e8ef", axis: "#b8c2cc", red: "#C2410C", gray: "#9aa5b1" };
+const SHC = { A: "#A9BCD0", B: "#1F3A5F", C: "#5B7FA6" };
+const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+function niceStep(max, n) { const raw = Math.max(1e-6, max / n); const p = Math.pow(10, Math.floor(Math.log10(raw))); const m = raw / p;
+  return (m <= 1 ? 1 : m <= 2 ? 2 : m <= 2.5 ? 2.5 : m <= 5 ? 5 : 10) * p; }
+function barPath(x0, y0, w, yb) { const r = Math.max(0, Math.min(4, yb - y0, w / 2));
+  return `M${x0},${yb}V${y0 + r}Q${x0},${y0} ${x0 + r},${y0}H${x0 + w - r}Q${x0 + w},${y0} ${x0 + w},${y0 + r}V${yb}Z`; }
+function hits(box, html) {
+  for (const r of box.querySelectorAll("[data-i]")) {
+    const h = html(+r.dataset.i);
+    r.onmousemove = (ev) => { const t = $("ptip"); t.style.display = "block"; t.style.left = Math.min(ev.clientX + 14, innerWidth - 330) + "px";
+      t.style.top = Math.min(ev.clientY + 14, innerHeight - 110) + "px"; t.innerHTML = h; };
+    r.onmouseleave = () => { $("ptip").style.display = "none"; };
+  }
+}
+async function loadChart(a, b) {
+  const seq = ++CSEQ;
+  const q = (sh) => api(`api/pareto?from=${iso(a)}&to=${iso(b)}&shift=${encodeURIComponent(sh)}&max_cycle=${PMAX}`).then((r) => r.json());
+  try {
+    const all = await q("");
+    const shifts = (all.shifts || []).filter((x) => SHC[x]).slice(0, 3);
+    const per = await Promise.all(shifts.map((x) => q(x)));
+    if (seq !== CSEQ) return;
+    CDATA = { all, per: shifts.map((x, i) => ({ s: x, d: per[i] })) };
+    renderChart();
+  } catch {}
+}
+function renderChart() {
+  if (!CDATA || TAB !== "chart") return;
+  const d = CDATA.all, mw = d.machine_wait || {};
+  const kpi = (k, v, s) => `<div class="kpi"><div class="k">${k}</div><div class="v">${v}</div><div class="s">${s}</div></div>`;
+  $("ckpi").innerHTML = !d.normal ? kpi("Cycles", "—", "No timed cycles in this period") :
+    kpi("Typical cycle", `${f1(d.median_cycle)} s`, `SWCT ${f1(d.std_cycle)} s · ${d.normal} cycles`)
+    + kpi("Loss vs SWCT", `${f2(d.loss_per_cycle)} s`, "per cycle (slow elements)")
+    + kpi("Machines wait for operator", `${f1(mw["ST-1"] ? mw["ST-1"].median : null)} / ${f1(mw["ST-2"] ? mw["ST-2"].median : null)} s`, "ST-1 / ST-2 per cycle")
+    + kpi(`Stops (> ${PMAX} s)`, `${d.long}`, `${Math.round((d.long_time || 0) / 60)} min over SWCT`);
+  if (!d.normal) { for (const id of ["cpar", "cdum", "cshf"]) $(id).innerHTML = `<div class="mut">No timed cycles in this period.</div>`; $("cshL").innerHTML = ""; return; }
+  drawPareto($("cpar"), d); drawDumbbell($("cdum"), d); drawShift($("cshf"), d, CDATA.per);
+}
+function drawPareto(box, d) {
+  const els = d.elements.filter((x) => x.loss_per_cycle > 0.005);
+  if (!els.length) { box.innerHTML = `<div class="mut">No element slower than SWCT in this period.</div>`; return; }
+  const W = Math.max(320, box.clientWidth), H = 372, L = 40, R = 8, T = 50, B = 72;
+  const pw = W - L - R, ph = H - T - B, band = pw / els.length, bw = Math.min(76, band * 0.62);
+  const top = Math.max(...els.map((x) => x.loss_per_cycle)), step = niceStep(top, 4), ymax = Math.ceil((top * 1.1) / step) * step;
+  const y = (v) => T + ph - (v / ymax) * ph, yb = y(0);
+  let nv = 0, prev = 0; els.forEach((x, i) => { if (prev < 80) nv = i + 1; prev = x.cum; });
+  const mode = band < 84 ? "num" : band < 116 ? "sm" : "";
+  let s = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="Loss per cycle vs SWCT, biggest first">`;
+  for (let v = 0; v <= ymax + 1e-9; v += step)
+    s += `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="${v ? CC.grid : CC.axis}"/><text class="ax" x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${v.toFixed(step < 1 ? 1 : 0)}</text>`;
+  s += `<text class="ax" x="${L - 6}" y="16" text-anchor="end">Cum.</text>`;
+  els.forEach((x, i) => {
+    const cx = L + band * (i + 0.5), y0 = y(x.loss_per_cycle);
+    s += `<path d="${barPath(cx - bw / 2, Math.min(y0, yb - 1), bw, yb)}" fill="${i < nv ? CC.navy : CC.light}"/>`;
+    s += `<text class="vl" x="${cx}" y="${y0 - 6}" text-anchor="middle">${f2(x.loss_per_cycle)}${mode === "num" ? "" : " s"}</text>`;
+    s += `<text class="ax" x="${cx}" y="16" text-anchor="middle">${Math.round(x.cum)} %</text>`;
+    const lines = mode === "num" ? [x.key.startsWith("S") ? num(x.key) : "W"] : (SHORT[x.key] || x.name).split("|");
+    lines.forEach((t, k) => { s += `<text class="lb ${mode === "sm" ? "sm" : ""}" x="${cx}" y="${yb + 17 + k * 13}" text-anchor="middle">${esc(t)}</text>`; });
+    s += `<text class="ax" x="${cx}" y="${yb + 17 + lines.length * 13}" text-anchor="middle">${STS[x.where] || ""}</text>`;
+    s += `<rect data-i="${i}" x="${L + band * i}" y="${T - 12}" width="${band}" height="${yb - T + 12 + 56}" fill="transparent"/>`;
+  });
+  if (nv < els.length) {
+    const xc = L + band * nv;
+    s += `<line x1="${xc}" x2="${xc}" y1="${T - 22}" y2="${yb}" stroke="${CC.red}" stroke-width="1.5" stroke-dasharray="5 4"/>`
+      + `<text x="${xc + 6}" y="${T - 8}" fill="${CC.red}" font-size="12">← Vital few: ${Math.round(els[nv - 1].cum)} % of all loss</text>`;
+  }
+  box.innerHTML = s + "</svg>";
+  hits(box, (i) => { const x = els[i];
+    return `<b>${elName(x)}</b> · ${STN[x.where] || ""} · ${x.swct}<br>Loss ${f2(x.loss_per_cycle)} s per cycle · ${f1(x.share)} % of all loss (cum. ${f1(x.cum)} %)`
+      + `<br>SWCT ${f1(x.std)} s · actual ${f1(x.median)} s · slower in ${f1(x.over_pct)} % of ${x.n} cycles` + (x.bg_count ? `<br>${x.bg_count} pcs · ${f1(x.bg_each)} s each` : ""); });
+}
+function drawDumbbell(box, d) {
+  const els = d.elements.filter((x) => x.key !== "WOP" && x.median != null && x.std != null).sort((a, b) => (b.median - b.std) - (a.median - a.std));
+  if (!els.length) { box.innerHTML = ""; return; }
+  const W = Math.max(300, box.clientWidth), narrow = W < 520, row = 30, T = 6, B = 34;
+  const L = narrow ? 128 : 196, R = narrow ? 10 : 140, H = T + els.length * row + B, pw = W - L - R;
+  const xmax = Math.ceil(Math.max(...els.map((x) => Math.max(x.median, x.std))) + 0.5), step = xmax > 12 ? 4 : 2;
+  const X = (v) => L + (v / xmax) * pw;
+  let s = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="Actual vs SWCT per element">`;
+  for (let v = 0; v <= xmax; v += step)
+    s += `<line x1="${X(v)}" x2="${X(v)}" y1="${T}" y2="${H - B}" stroke="${v ? CC.grid : CC.axis}"/><text class="ax" x="${X(v)}" y="${H - B + 15}" text-anchor="middle">${v}</text>`;
+  s += `<text class="ax" x="${L + pw / 2}" y="${H - 3}" text-anchor="middle">Seconds (typical cycle)</text>`;
+  els.forEach((x, i) => {
+    const cy = T + row * (i + 0.5), dl = x.median - x.std, slow = verdict(x.median, x.std) === "slow";
+    const nm = (ROWN[x.key] || SHORT[x.key] || x.name).replace("|", " ");
+    s += `<text class="lb ${narrow ? "sm" : ""}" x="${L - 10}" y="${cy + 4}" text-anchor="end">${esc(narrow ? (TINY[x.key] || nm) : nm)} <tspan fill="${CC.mut}">(${STS[x.where] || ""})</tspan></text>`;
+    s += `<line x1="${X(x.std)}" x2="${X(x.median)}" y1="${cy}" y2="${cy}" stroke="${slow ? CC.red : CC.gray}" stroke-width="3" stroke-linecap="round"/>`;
+    s += `<circle cx="${X(x.std)}" cy="${cy}" r="5" fill="#fff" stroke="${CC.mut}" stroke-width="2"/><circle cx="${X(x.median)}" cy="${cy}" r="5.5" fill="${CC.navy}" stroke="#fff" stroke-width="1.5"/>`;
+    if (!narrow) s += `<text class="lb" x="${W - 4}" y="${cy + 4}" text-anchor="end"${slow ? ' font-weight="700"' : ""}>${f1(x.median)} vs ${f1(x.std)} s (${sgn(dl)})</text>`;
+    s += `<rect data-i="${i}" x="0" y="${cy - row / 2}" width="${W}" height="${row}" fill="transparent"/>`;
+  });
+  box.innerHTML = s + "</svg>";
+  hits(box, (i) => { const x = els[i];
+    return `<b>${elName(x)}</b> · ${STN[x.where] || ""}<br>SWCT ${f1(x.std)} s · actual ${f1(x.median)} s (${sgn(x.median - x.std)})<br>Slower than SWCT in ${f1(x.over_pct)} % of ${x.n} cycles`; });
+}
+function drawShift(box, d, per) {
+  per = per.filter((p) => p.d && p.d.normal);
+  $("cshT").textContent = per.length > 1 ? per.map((p) => `${p.s} shift`).join(" vs ") + " — loss per cycle" : "Loss per cycle by shift";
+  $("cshL").innerHTML = per.map((p) => `<span class="lg" style="margin-left:10px"><i style="background:${SHC[p.s]}"></i>${p.s} shift (${p.d.normal} cycles)</span>`).join("");
+  const keys = d.elements.filter((x) => x.loss_per_cycle > 0.005).slice(0, 6).map((x) => x.key);
+  if (!per.length || !keys.length) { box.innerHTML = `<div class="mut">No shift data in this period.</div>`; return; }
+  const val = (p, k) => { const e = p.d.elements.find((x) => x.key === k); return e ? e.loss_per_cycle : 0; };
+  const W = Math.max(300, box.clientWidth), H = 300, L = 40, R = 8, T = 18, B = 46, gap = 2, n = per.length;
+  const pw = W - L - R, ph = H - T - B, band = pw / keys.length, bw = Math.min(42, (band * 0.74 - gap * (n - 1)) / n);
+  const top = Math.max(0.01, ...per.flatMap((p) => keys.map((k) => val(p, k)))), step = niceStep(top, 4), ymax = Math.ceil((top * 1.12) / step) * step;
+  const y = (v) => T + ph - (v / ymax) * ph, yb = y(0);
+  let s = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="Loss per cycle by shift">`;
+  for (let v = 0; v <= ymax + 1e-9; v += step)
+    s += `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="${v ? CC.grid : CC.axis}"/><text class="ax" x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${v.toFixed(step < 1 ? 1 : 0)}</text>`;
+  keys.forEach((k, i) => {
+    const cx = L + band * (i + 0.5), x0 = cx - (n * bw + (n - 1) * gap) / 2, e = d.elements.find((x) => x.key === k);
+    per.forEach((p, j) => {
+      const v = val(p, k), bx = x0 + j * (bw + gap);
+      s += `<path d="${barPath(bx, Math.min(y(v), yb - 1), bw, yb)}" fill="${SHC[p.s]}"/>`;
+      if (bw >= 24) s += `<text class="vs" x="${bx + bw / 2}" y="${y(v) - 4}" text-anchor="middle">${f2(v)}</text>`;
+    });
+    s += `<text class="lb ${band < 90 ? "sm" : ""}" x="${cx}" y="${yb + 16}" text-anchor="middle">${esc(TINY[k] || e.name)}</text>`
+      + `<text class="ax" x="${cx}" y="${yb + 29}" text-anchor="middle">${STS[e.where] || ""}</text>`;
+    s += `<rect data-i="${i}" x="${L + band * i}" y="${T}" width="${band}" height="${ph + 34}" fill="transparent"/>`;
+  });
+  box.innerHTML = s + "</svg>";
+  hits(box, (i) => { const e = d.elements.find((x) => x.key === keys[i]);
+    return `<b>${elName(e)}</b> · ${STN[e.where] || ""}<br>` + per.map((p) => `${p.s} shift: ${f2(val(p, keys[i]))} s per cycle`).join("<br>"); });
+}
+addEventListener("resize", () => { clearTimeout(RZT); RZT = setTimeout(renderChart, 150); });
+
+// ── Final inspection (7-Dec-2026): service swct-final (127.0.0.1:7491), reached through SWCT Live as api/final/* ──
+let FDAY = prodDay(new Date()), FSHIFT = "", FMAX = 25, FMETA = null;
+const FORDER = ["F3", "F4", "F5", "F1", "F2"];
+const FTAG = { ok: "OK", slow: "Slower", fast: "Faster" };
+async function loadFinal() {
+  $("fdlabel").textContent = dmy(FDAY);
+  try {
+    if (!FMETA) FMETA = await (await api("api/final/meta")).json();
+    const [d, L] = await Promise.all([
+      api(`api/final/cycles?date=${iso(FDAY)}&shift=${encodeURIComponent(FSHIFT)}&max_loop=${FMAX}`).then((r) => r.json()),
+      api("api/final/live").then((r) => r.json()).catch(() => null)]);
+    renderFinal(d, L);
+  } catch (e) {
+    if (e.message === "login") return;
+    $("fkpi").innerHTML = ""; $("fcyc").innerHTML = "";
+    $("ftab").innerHTML = `<tr><td class="l">The SWCT Final service is not reachable.</td></tr>`;
+    dot($("stfin"), "Final camera · service not reachable", false);
+  }
+}
+function frow(name, el, std, v, cls) {
+  const vd = (std === null || std === undefined || v === null || v === undefined) ? "na" : verdict(v, std);
+  return `<tr class="${cls || ""}"><td class="l">${name}</td><td class="l mut">${el}</td><td>${std === null || std === undefined ? "—" : f1(std)}</td>` +
+    `<td class="b">${f1(v)}</td><td></td><td></td><td></td><td>${std === null || std === undefined || v === null ? "" : sgn(v - std)}</td>` +
+    `<td class="c">${FTAG[vd] ? `<span class="tag ${vd}">${FTAG[vd]}</span>` : ""}</td></tr>`;
+}
+function renderFinal(d, L) {
+  const sel = $("fshift");
+  sel.innerHTML = `<option value="">All shifts</option>` + (d.shifts || []).map((s) => `<option value="${esc(s)}">Shift ${esc(s)}</option>`).join("");
+  sel.value = FSHIFT;
+  if (L) {
+    const c = L.cam || {}, now = Date.now() / 1000, ok = !!(c.t && now - c.t <= 30 && c.lag_s <= 90);
+    dot($("stfin"), ok ? `Final camera · ${f1(c.fps)} fps` : "Final camera · no video", ok, ok ? `Reading ${c.file || ""}, ${f1(c.lag_s)} s behind` : "");
+    $("fstat").textContent = L.last_loop ? `Last cycle timed ${hms(L.last_loop)}` : "Waiting for the first cycle…";
+  }
+  const S = d.summary || {}, M = (k) => (S[k] ? S[k].median : null), A = (k) => (S[k] ? S[k].avg : null);
+  const loop = M("loop"), mach = M("machine");
+  $("fkpi").innerHTML = [
+    ["Cycles timed", String(d.n_used), `${d.n_complete} fully timed of ${d.n_all} seen · cycles over ${d.max_loop} s left out`],
+    ["Operator cycle (median)", loop === null ? "—" : f1(loop) + " s", `SWCT ${f1(FMETA.std_loop)} s${loop === null ? "" : " · " + sgn(loop - FMETA.std_loop) + " s"}`],
+    ["Machine time (median)", mach === null ? "—" : f1(mach) + " s", `SWCT auto ${f1(FMETA.std_auto)} s${mach === null ? "" : " · " + sgn(mach - FMETA.std_auto) + " s"}`],
+    ["Waiting for the machine", A("F5") === null ? "—" : f1(A("F5")) + " s", `average per cycle · machine waited for the operator ${f1(A("machine_idle"))} s`],
+  ].map(([k, v, s]) => `<div class="kpi"><div class="k">${k}</div><div class="v">${v}</div><div class="s">${s}</div></div>`).join("");
+  const st = Object.fromEntries(FMETA.steps.map((s) => [s.key, s]));
+  let h = `<tr><th class="l">Step (in order)</th><th class="l">SWCT element</th><th>SWCT (s)</th><th>Median</th><th>Average</th><th>Min</th><th>Max</th><th>Diff</th><th class="c">vs SWCT</th></tr>`;
+  for (const k of FORDER) {
+    const s = st[k], x = S[k] || {}, std = s.std;
+    const vd = (std === null || x.median === undefined) ? "na" : verdict(x.median, std);
+    h += `<tr><td class="l">${s.name}</td><td class="l mut">${s.swct}</td><td>${std === null ? "—" : f1(std)}</td><td class="b">${f1(x.median)}</td>` +
+      `<td>${f1(x.avg)}</td><td>${f1(x.min)}</td><td>${f1(x.max)}</td><td>${std === null || x.median === undefined ? "" : sgn(x.median - std)}</td>` +
+      `<td class="c">${FTAG[vd] ? `<span class="tag ${vd}">${FTAG[vd]}</span>` : ""}</td></tr>`;
+  }
+  const e14 = M("F3") !== null && M("F2") !== null ? M("F3") + M("F2") : null;
+  h += frow("Check + marking + FG bin + pick + walk", "E1 + E4 + walk", FMETA.std_e1e4, e14, "sub");
+  h += frow("Operator cycle", "Total manual + walk", FMETA.std_loop, loop, "tot");
+  h += frow("Machine time (button → cycle end)", "Auto", FMETA.std_auto, mach, "tot");
+  $("ftab").innerHTML = h;
+  const rows = (d.cycles || []).slice().reverse();
+  $("fcount").textContent = `${d.n_all} cycles seen · ${d.n_complete} fully timed`;
+  FROWS = d.cycles || [];
+  let c = `<thead><tr><th></th><th>#</th><th class="l">Time</th><th class="c">Shift</th>` + FORDER.map((k) => `<th title="${esc(st[k].name)}">${esc(st[k].name)}</th>`).join("") +
+    `<th>Cycle</th><th>Machine</th><th title="Machine finished before the operator came back">M/c waited</th><th class="l">Status</th></tr></thead><tbody>`;
+  for (const r of rows) {
+    const cells = FORDER.map((k) => {
+      const v = r[k], std = st[k].std;
+      const cl = !r.complete || std === null || v === null || v === undefined ? "" : "c-" + verdict(v, std);
+      return `<td class="${cl}">${r.complete ? f1(v) : "—"}</td>`;
+    }).join("");
+    const lc = r.complete && r.loop !== null ? "c-" + verdict(r.loop, FMETA.std_loop) : "";
+    const cls = [r.complete ? "" : "sub", FCUR && Math.abs(FCUR.g0 - r.g0) < 0.01 ? "playing" : ""].join(" ").trim();
+    c += `<tr data-g0="${r.g0}"${cls ? ` class="${cls}"` : ""}><td><button class="pb" data-g0="${r.g0}" title="Play this cycle">▶</button></td><td>${r.no}</td><td class="l">${hms(r.g0)}</td><td class="c">${esc(r.shift || "")}</td>${cells}` +
+      `<td class="${lc}">${f1(r.loop)}</td><td>${r.complete ? f1(r.machine) : "—"}</td><td>${r.complete && r.machine_idle ? f1(r.machine_idle) : ""}</td>` +
+      `<td class="l">${r.complete ? (r.loop > d.max_loop ? "Stop (left out)" : "Timed") : esc(r.reason || "Not timed")}</td></tr>`;
+  }
+  $("fcyc").innerHTML = c + (rows.length ? "" : `<tr><td class="l" colspan="14">No cycles yet for this day.</td></tr>`) + "</tbody>";
+  // player: open the latest cycle on first show; in Follow mode move on when the current one has played
+  const latest = rows.find((r) => r.complete) || rows[0];
+  if (latest && (!FCUR || (FFOLLOW && fEnded() && latest.g0 > FCUR.g0 + 0.01))) openFinal(latest.g0, true);
+  if (!rows.length && !FCUR) { $("fvmsg").style.display = ""; $("fvmsg").textContent = "No cycle videos for this day."; }
+}
+
+// ── Final cycle player (7-Dec-2026): one camera, clip = one FG-bin visit to the next ──
+let FCUR = null, FFOLLOW = true, FRATE = 1, FWAIT = null, FROWS = [];
+const FV = () => $("fv");
+const fEnded = () => !FCUR || !FCUR.video || FV().ended || FV().paused && FV().currentTime === 0;
+const FSEGCOL = { F3: "#64748b", F4: "#7c3aed", F5: "#f59e0b", F1: "#0ea5e9", F2: "#22c55e" };
+function fStepName(k) { return (FMETA && FMETA.steps.find((s) => s.key === k) || {}).name || k; }
+async function openFinal(g0, autoplay) {
+  clearTimeout(FWAIT);
+  let d;
+  try { d = await (await api(`api/final/cycle?g0=${g0}`)).json(); } catch { return; }
+  FCUR = d;
+  for (const tr of document.querySelectorAll("#fcyc tbody tr")) tr.classList.toggle("playing", Math.abs(+tr.dataset.g0 - d.g0) < 0.01);
+  renderFinalInfo(d);
+  const v = FV();
+  if (!d.video) {
+    $("fvmsg").style.display = ""; $("fvmsg").textContent = "Making the video for this cycle…";
+    $("fvover").style.display = "none";
+    v.removeAttribute("src"); v.load();
+    FWAIT = setTimeout(() => { if (FCUR && FCUR.g0 === d.g0) openFinal(d.g0, autoplay); }, 3000);
+    return;
+  }
+  $("fvmsg").style.display = "none";
+  v.src = rel(d.video.url); v.playbackRate = FRATE;
+  if (autoplay) v.play().catch(() => {});
+  $("fplay").textContent = autoplay ? "❚❚ Pause" : "▶ Play";
+}
+function renderFinalInfo(d) {
+  const s = d.steps || {}, std = FMETA ? FMETA.std_loop : 13;
+  const lv = s.loop === null || s.loop === undefined ? "na" : verdict(s.loop, std);
+  $("finfo").innerHTML = `<tr><th>Cycle</th><th>Date</th><th>Time</th><th>Shift</th><th>Part code</th><th>Operator cycle</th><th>SWCT</th><th>Machine time</th><th>Status</th></tr>` +
+    `<tr><td>${d.no}</td><td>${dmy(new Date(d.g0 * 1000))}</td><td>${hms(d.g0)}</td><td>${esc(d.shift || "")}</td><td style="font-size:12px">${esc(d.part_code || "—")}</td>` +
+    `<td class="c-${lv}">${f1(s.loop)} s</td><td>${f1(std)} s</td><td>${d.complete ? f1(s.machine) + " s" : "—"}</td>` +
+    `<td>${d.complete ? (d.by === "model" ? "Timed (model)" : "Timed (rules)") : esc(d.reason || "Not timed")}</td></tr>`;
+  const st = FMETA ? Object.fromEntries(FMETA.steps.map((x) => [x.key, x])) : {};
+  let h = `<tr><th class="l">Step</th><th>SWCT</th><th>Actual</th><th class="c"></th></tr>`;
+  for (const k of FORDER) {
+    const sp = st[k] ? st[k].std : null, v = s[k];
+    const vd = !d.complete || sp === null || sp === undefined ? "na" : verdict(v, sp);
+    const seg = (d.segments || []).find((x) => x.key === k);
+    h += `<tr class="el" data-k="${k}"${seg ? ` data-t="${seg.t0}"` : ""}><td class="l"><span style="display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:6px;background:${FSEGCOL[k]}"></span>${esc(fStepName(k))}</td>` +
+      `<td>${sp === null || sp === undefined ? "—" : f1(sp)}</td><td class="b c-${vd}">${d.complete ? f1(v) : "—"}</td><td class="c">${FTAG[vd] ? `<span class="tag ${vd}">${FTAG[vd]}</span>` : ""}</td></tr>`;
+  }
+  h += `<tr class="tot"><td class="l">Operator cycle</td><td>${f1(std)}</td><td class="c-${lv}">${f1(s.loop)}</td><td></td></tr>`;
+  if (d.complete && s.machine_idle) h += `<tr class="sub"><td class="l">Machine waited for the operator</td><td></td><td>${f1(s.machine_idle)}</td><td></td></tr>`;
+  $("fels").innerHTML = h;
+  for (const tr of document.querySelectorAll("#fels tr.el")) tr.onclick = () => { if (tr.dataset.t && FCUR && FCUR.video) { FV().currentTime = Math.max(0, +tr.dataset.t - FCUR.video.start); FV().play().catch(() => {}); } };
+  const tl = $("ftline");
+  if (!d.video) { tl.innerHTML = ""; return; }
+  const a = d.video.start, b = d.n0 + 0.5, span = Math.max(1, b - a);
+  tl.innerHTML = (d.segments || []).map((x) => `<div class="sg" style="left:${100 * (x.t0 - a) / span}%;width:${100 * (x.t1 - x.t0) / span}%;background:${FSEGCOL[x.key]}" title="${esc(fStepName(x.key))} ${f1(x.t1 - x.t0)} s">${x.t1 - x.t0 > 1.2 ? f1(x.t1 - x.t0) : ""}</div>`).join("") + `<div class="ph" id="fph"></div>`;
+  tl.onclick = (e) => { const r = tl.getBoundingClientRect(); FV().currentTime = span * (e.clientX - r.left) / r.width; };
+}
+FV().addEventListener("timeupdate", () => {
+  if (!FCUR || !FCUR.video) return;
+  const v = FV(), t = FCUR.video.start + v.currentTime, span = Math.max(1, FCUR.n0 + 0.5 - FCUR.video.start);
+  const ph = $("fph"); if (ph) ph.style.left = `${100 * v.currentTime / span}%`;
+  const seg = (FCUR.segments || []).find((x) => t >= x.t0 && t < x.t1);
+  for (const tr of document.querySelectorAll("#fels tr.el")) tr.classList.toggle("cur", !!seg && tr.dataset.k === seg.key);
+  $("fvtime").textContent = new Date(t * 1000).toTimeString().slice(0, 8);
+  const ov = $("fvover");
+  if (seg) { ov.style.display = ""; ov.innerHTML = `<span><b>${esc(fStepName(seg.key))}</b></span><span>${f1(t - seg.t0)} / ${f1(seg.t1 - seg.t0)} s</span>`; }
+  else ov.style.display = "none";
+});
+FV().addEventListener("ended", () => {
+  $("fplay").textContent = "▶ Play";
+  if (!FFOLLOW || !FCUR) return;
+  if (FCUR.next) openFinal(FCUR.next, true);
+  else FWAIT = setTimeout(async function poll() {          // newest cycle: wait for the next one
+    if (!FFOLLOW || !FCUR) return;
+    try { const d = await (await api(`api/final/cycle?g0=${FCUR.g0}`)).json(); if (d.next) return openFinal(d.next, true); } catch {}
+    FWAIT = setTimeout(poll, 4000);
+  }, 4000);
+});
+FV().title = "Double-click for full screen";
+FV().addEventListener("dblclick", () => { const v = FV(); (v.requestFullscreen || v.webkitRequestFullscreen || (() => {})).call(v); });
+$("fvprev").onclick = () => { if (FCUR && FCUR.prev) { setFFollow(false); openFinal(FCUR.prev, true); } };
+$("fvnext").onclick = () => { if (FCUR && FCUR.next) { setFFollow(false); openFinal(FCUR.next, true); } };
+function setFFollow(on) { FFOLLOW = on; $("ffollow").classList.toggle("on", on); }
+$("ffollow").onclick = () => { setFFollow(!FFOLLOW); if (FFOLLOW) { FDAY = prodDay(new Date()); FCUR = null; loadFinal(); } };
+$("fplay").onclick = () => { const v = FV(); if (v.paused) { v.play().catch(() => {}); $("fplay").textContent = "❚❚ Pause"; } else { v.pause(); $("fplay").textContent = "▶ Play"; } };
+$("freplay").onclick = () => { FV().currentTime = 0; FV().play().catch(() => {}); $("fplay").textContent = "❚❚ Pause"; };
+for (const b of document.querySelectorAll("[data-frate]")) b.onclick = () => {
+  FRATE = +b.dataset.frate; FV().playbackRate = FRATE;
+  for (const x of document.querySelectorAll("[data-frate]")) x.classList.toggle("on", x === b);
+};
+$("fcyc").addEventListener("click", (e) => {
+  const b = e.target.closest("button.pb"); if (!b) return;
+  setFFollow(false); openFinal(+b.dataset.g0, true); $("fplayer").scrollIntoView({ behavior: "smooth" });
+});
+$("fprev").onclick = () => { setFFollow(false); const n = new Date(FDAY); n.setDate(n.getDate() - 1); FDAY = n; loadFinal(); };
+$("fnext").onclick = () => { const n = new Date(FDAY); n.setDate(n.getDate() + 1); if (iso(n) <= iso(prodDay(new Date()))) { FDAY = n; loadFinal(); } };
+$("ftoday").onclick = () => { FDAY = prodDay(new Date()); loadFinal(); };
+$("fshift").onchange = (e) => { FSHIFT = e.target.value; loadFinal(); };
+$("fmax").onchange = (e) => { FMAX = +e.target.value; loadFinal(); };
+
+async function start() {
+  try { META = await (await api("api/meta")).json(); } catch { return; }
+  $("login").style.display = "none"; $("app").style.display = "";
+  $("dlabel").textContent = dmy(DAY);
+  timers.forEach(clearInterval); timers = [];
+  tickStatus(); await refreshCycles();
+  if (location.hash === "#pareto" || location.hash === "#chart" || location.hash === "#final") showTab(location.hash.slice(1)); else playLatest();
+  timers.push(setInterval(tickStatus, 5000));
+  timers.push(setInterval(() => { if (TAB === "final" && iso(FDAY) === iso(prodDay(new Date()))) loadFinal(); }, 30000));
+  timers.push(setInterval(async () => { if (TAB === "player" && isToday()) { await refreshCycles(); if (FOLLOW) prepareNext(); } }, 5000));
+  timers.push(setInterval(() => { if (TAB !== "player" && iso(PDAY) === iso(prodDay(new Date()))) loadPareto(); }, 60000));
+}
+if (TOKEN) start();
+else if (window.parent !== window) { window.parent.postMessage({ type: "swct-need-token" }, "*"); setTimeout(() => { if (!TOKEN) showLogin(); }, 3000); }
+else showLogin();
+</script>
+</body>
+</html>

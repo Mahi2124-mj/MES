@@ -54,6 +54,7 @@ from pydantic import BaseModel
 from database import get_conn, dict_cursor
 from auth import require_admin, get_current_user
 from ddl_once import once
+import maint_master
 
 
 def _skill_tag(n) -> str:
@@ -91,11 +92,11 @@ def _ensure_tables() -> None:
             )
         """)
         # 1) Section Incharge's process plan — auto-seeded from the
-        # line's machine master (mes_machines).  Each row maps 1:1 to a
+        # line's machines (mes_plc_configs since 8-Oct; before that the
+        # old mes_machines list, dropped 16-Nov).  Each row maps 1:1 to a
         # machine; Section Incharge only sets required_skill_level +
         # required_manpower_count + machines_covered.  process_name
-        # always mirrors mes_machines.machine_name so renaming a machine
-        # propagates without manual editing.
+        # always mirrors the machine name so a rename propagates.
         cur.execute("""
             CREATE TABLE IF NOT EXISTS mes_processes (
                 id                       SERIAL PRIMARY KEY,
@@ -124,6 +125,14 @@ def _ensure_tables() -> None:
         if not cur.fetchone():
             cur.execute("ALTER TABLE mes_processes ADD COLUMN IF NOT EXISTS plc_config_id INTEGER")
         cur.execute("CREATE UNIQUE INDEX IF NOT EXISTS uq_processes_line_plc ON mes_processes (line_id, plc_config_id) WHERE plc_config_id IS NOT NULL")
+        # 16-Nov-2026 — mes_machines was dropped.  Its machine_no was the
+        # tie-break of the column order (same display_order); old_master_no
+        # keeps that value for the rows that had it, so the order is unchanged.
+        cur.execute("""SELECT 1 FROM pg_attribute
+                        WHERE attrelid = 'mes_processes'::regclass
+                          AND attname = 'old_master_no' AND NOT attisdropped""")
+        if not cur.fetchone():
+            cur.execute("ALTER TABLE mes_processes ADD COLUMN IF NOT EXISTS old_master_no VARCHAR(60)")
         # 2) Operator skill column on existing master
         cur.execute("""
             ALTER TABLE mes_operators
@@ -261,89 +270,11 @@ def _send_mail(subject: str, html: str, to: List[str], cc: List[str]) -> None:
 #  Processes  (Section Incharge — derived from machine master)
 # ════════════════════════════════════════════════════════════════════
 #
-# Processes are NOT manually entered.  They are auto-seeded from
-# mes_machines for the line on every GET.  Section Incharge only edits:
-#   • required_skill_level
-#   • required_manpower_count
-#   • machines_covered
-#   • display_order
-#
-# process_name is always kept in sync with mes_machines.machine_name
-# so a rename in the machine master propagates here on the next GET.
-
-def _seed_processes_from_machines(line_id: int) -> None:
-    """For a given line, ensure every row in mes_machines (joined via
-    zone_name + line_name) has a matching mes_processes row.  Also
-    refreshes process_name if the machine got renamed.
-
-    Uses the same fuzzy (zone, line) resolver as routers/machines.py —
-    mes_lines uses short codes like 'YNC-SS' while mes_machines uses
-    full names like 'YNC Seat Slider', and the resolver handles the
-    nf2_line_name override + prefix match.
-    """
-    # Local import to avoid circular import at module load time
-    from routers.machines import _resolve_nf2_line  # noqa: WPS433
-
-    with get_conn() as conn:
-        zone_name, nf2_line = _resolve_nf2_line(conn, line_id)
-        if not zone_name or not nf2_line:
-            return
-
-        cur = dict_cursor(conn)
-        # Pull every active machine on this line, ordered by machine_no.
-        #
-        # 2026-08-14 — MATCH ON A NORMALISED NAME, not just a lower-cased one.
-        # The two tables spell the same thing differently: mes_zones says
-        # "SEAT SLIDER" and "Loop Pipe" while mes_machines says "SEAT_SLIDER"
-        # and "LOOP_PIPE"; line names are "YCA-SS" here and "YCA_SS" there.
-        # LOWER() alone therefore matched only the Recliner lines, where the
-        # single difference happened to be case — so 15 of 19 lines seeded no
-        # processes at all and the Processes / Skill page came up empty for
-        # everything except the handful that already had rows.
-        # Treating space, hyphen and slash as equivalent to underscore makes
-        # the join say what it always meant.
-        cur.execute("""
-            SELECT id, machine_no, machine_name
-              FROM mes_machines
-             WHERE LOWER(REPLACE(REPLACE(REPLACE(zone_name,' ','_'),'-','_'),'/','_'))
-                 = LOWER(REPLACE(REPLACE(REPLACE(%s,       ' ','_'),'-','_'),'/','_'))
-               AND LOWER(REPLACE(REPLACE(REPLACE(line_name,' ','_'),'-','_'),'/','_'))
-                 = LOWER(REPLACE(REPLACE(REPLACE(%s,       ' ','_'),'-','_'),'/','_'))
-               AND is_active = TRUE
-             ORDER BY machine_no
-        """, (zone_name, nf2_line))
-        machines = cur.fetchall()
-        if not machines:
-            return
-
-        # Existing rows keyed by machine_id
-        cur.execute("""SELECT id, machine_id, process_name, is_active
-                         FROM mes_processes
-                        WHERE line_id = %s AND machine_id IS NOT NULL""",
-                    (line_id,))
-        existing = {int(r["machine_id"]): r for r in cur.fetchall()}
-
-        cur2 = conn.cursor()
-        for idx, m in enumerate(machines):
-            mid   = int(m["id"])
-            mname = (m["machine_name"] or "").strip() or f"M-{m['machine_no']}"
-            if mid in existing:
-                # Refresh name + re-activate if previously soft-deleted
-                if existing[mid]["process_name"] != mname or not existing[mid]["is_active"]:
-                    cur2.execute("""UPDATE mes_processes
-                                       SET process_name=%s, is_active=TRUE, updated_at=NOW()
-                                     WHERE id=%s""",
-                                  (mname, existing[mid]["id"]))
-            else:
-                cur2.execute("""
-                    INSERT INTO mes_processes
-                        (line_id, machine_id, process_name,
-                         required_skill_level, required_manpower_count,
-                         machines_covered, display_order, is_active)
-                    VALUES (%s, %s, %s, 3, 1, 1, %s, TRUE)
-                """, (line_id, mid, mname, (idx + 1) * 10))
-        conn.commit()
-
+# Processes are NOT manually entered.  They are auto-seeded from the
+# line's machines (mes_plc_configs) on every GET — see below.  Section
+# Incharge only edits skill level, manpower count, machines covered and
+# display order.  (The old seeder from mes_machines was removed on
+# 16-Nov-2026 together with that table; it had not run since 8-Oct.)
 
 # ── 2026-10-08 — columns follow the MES machine editor ───────────────────
 # Operator: "shift allocation me jo machine line me hai hi nahi vo kyu aa rahi".
@@ -352,7 +283,7 @@ def _seed_processes_from_machines(line_id: int) -> None:
 # E-Ring / Advance Bending although the line has Ball Guide 1/2, Loop Pipe-2
 # had duplicates, recliners lacked ST #1 / ST #2.  Now the source is
 # mes_plc_configs — the machines the line actually runs with (the dashboards
-# use the same list).  _seed_processes_from_machines above is no longer called.
+# use the same list).
 #
 # First run per line ADOPTS the existing column that matches a machine by name,
 # so its skill / manpower / order and every past allocation stay with it.
@@ -477,7 +408,7 @@ def _seed_processes_from_plc_configs(line_id: int) -> Optional[dict]:
         for rid, _name, _why in plan["hide"]:
             w.execute("UPDATE mes_processes SET is_active=FALSE, updated_at=NOW() WHERE id=%s", (rid,))
         for rid, _name in plan["manual"]:
-            w.execute("UPDATE mes_processes SET machine_id=NULL, updated_at=NOW() WHERE id=%s", (rid,))
+            w.execute("UPDATE mes_processes SET machine_id=NULL, old_master_no=NULL, updated_at=NOW() WHERE id=%s", (rid,))
         for cid, name, order in plan["new"]:
             w.execute("""INSERT INTO mes_processes
                              (line_id, plc_config_id, process_name, required_skill_level,
@@ -511,21 +442,31 @@ def list_processes(line_id: Optional[int] = None, user=Depends(get_current_user)
             # Seeding failure shouldn't kill the GET — log and continue
             # with whatever's already in the table.
             print(f"[MANPOWER] seed from machines failed for line {line_id}: {exc}")
+    # 16-Nov-2026: machine_no now comes from the column's machine
+    # (mes_plc_configs) and machine_master_name from the maintenance master;
+    # the old mes_machines list is gone.  old_master_no keeps the old
+    # tie-break, so the column order is exactly what it was.
     with get_conn() as conn:
         cur = dict_cursor(conn)
         if line_id is not None:
-            cur.execute("""SELECT p.*, m.machine_no, m.machine_name AS machine_master_name
+            cur.execute("""SELECT p.*, COALESCE(NULLIF(TRIM(pc.machine_no), ''), p.old_master_no) AS machine_no
                              FROM mes_processes p
-                        LEFT JOIN mes_machines m ON m.id = p.machine_id
+                        LEFT JOIN mes_plc_configs pc ON pc.id = p.plc_config_id
                             WHERE p.line_id=%s
-                            ORDER BY p.display_order, m.machine_no, p.process_name""",
+                            ORDER BY p.display_order, p.old_master_no, p.process_name""",
                         (line_id,))
         else:
-            cur.execute("""SELECT p.*, m.machine_no, m.machine_name AS machine_master_name
+            cur.execute("""SELECT p.*, COALESCE(NULLIF(TRIM(pc.machine_no), ''), p.old_master_no) AS machine_no
                              FROM mes_processes p
-                        LEFT JOIN mes_machines m ON m.id = p.machine_id
+                        LEFT JOIN mes_plc_configs pc ON pc.id = p.plc_config_id
                             ORDER BY p.line_id, p.display_order, p.process_name""")
-        return cur.fetchall()
+        rows = cur.fetchall()
+    master = maint_master.by_machine_no()
+    for r in rows:
+        r.pop("old_master_no", None)
+        m = master.get(r["machine_no"]) if r["machine_no"] else None
+        r["machine_master_name"] = m["machine_name"] if m else None
+    return rows
 
 
 @router.put("/processes/{process_id}")
@@ -567,6 +508,8 @@ def add_punch(body: PunchBody, user=Depends(get_current_user)):
     _ensure_tables()
     d = (datetime.strptime(body.shift_date, "%Y-%m-%d").date()
          if body.shift_date else date.today())
+    if body.shift_name:
+        _alloc_gate(body.line_id, d, body.shift_name, user)     # 2026-12-07: running shift only
     with get_conn() as conn:
         cur = conn.cursor()
         cur.execute("""
@@ -590,6 +533,8 @@ def remove_punch(operator_id: int = Query(...),
         d = datetime.strptime(date, "%Y-%m-%d").date()
     except ValueError:
         raise HTTPException(400, "date must be YYYY-MM-DD")
+    if shift:
+        _alloc_gate(line_id, d, shift, user)                     # 2026-12-07: running shift only
     with get_conn() as conn:
         cur = conn.cursor()
         if shift:
@@ -651,14 +596,138 @@ class AllocSaveBody(BaseModel):
     allocated_by: Optional[str] = None
 
 
+# 2026-12-07 (operator): "shift allocation page me next shift allocation nahi hona chahiye … aaj day shift me
+# night shift ki allocation nahi … night shift chal rahi hai toh kal morning ki nahi … only current shift"
+# (chose: it opens at the shift start).  A shift is OPEN from its start to its end on its production date —
+# A 08:30-17:15, B 18:30-03:15 the next morning (so the night shift keeps its own date after midnight; the
+# old rule compared with today's date and locked it at 00:00).  Before its start it is FUTURE (refused for
+# everyone, admin included), after its end PAST (locked; admin / plant_head may still correct it).
+def _shift_window(line_id: int, shift_date: date, shift_name: str):
+    """(start, end) of this line's shift on that production date; (None, None) without a config."""
+    with get_conn() as conn:
+        cur = dict_cursor(conn)
+        cur.execute("""SELECT start_time, end_time, crosses_midnight FROM mes_shift_configs
+                        WHERE line_id=%s AND shift_name=%s""", (line_id, shift_name))
+        r = cur.fetchone()
+    if not r or not r.get("start_time") or not r.get("end_time"):
+        return None, None
+    st = datetime.combine(shift_date, r["start_time"])
+    en = datetime.combine(shift_date, r["end_time"])
+    if r.get("crosses_midnight") or en <= st:
+        en += timedelta(days=1)
+    return st, en
+
+
+def _shift_state(line_id: int, shift_date: date, shift_name: str) -> str:
+    """'open' (running now), 'future' (not started) or 'past' (ended)."""
+    st, en = _shift_window(line_id, shift_date, shift_name)
+    now = datetime.now()
+    if st is None:                                   # no shift config: the day rule
+        t = date.today()
+        return "open" if shift_date == t else ("past" if shift_date < t else "future")
+    return "future" if now < st else ("past" if now >= en else "open")
+
+
 def _is_shift_open(line_id: int, shift_date: date, shift_name: str) -> bool:
-    """User said: editable during current shift, locked after shift end."""
-    if shift_date != date.today():
+    return _shift_state(line_id, shift_date, shift_name) == "open"
+
+
+def _dmy(d: date) -> str:
+    return d.strftime("%d-%m-%Y")
+
+
+def _alloc_gate(line_id: int, d: date, shift_name: str, user) -> bool:
+    """Raise unless this shift may be changed now; True = an admin correction of an ended shift."""
+    state = _shift_state(line_id, d, shift_name)
+    if state == "open":
         return False
-    end_dt = _shift_end_today(line_id, shift_name)
-    if not end_dt:
-        return True
-    return datetime.now() < end_dt
+    if state == "future":
+        raise HTTPException(409, f"{shift_name} shift of {_dmy(d)} has not started yet: only the running "
+                                 f"shift can be allocated.")
+    if not _is_admin(user):
+        raise HTTPException(423, "Shift is over — allocations are locked.")
+    return True
+
+
+@router.get("/shift-state")
+def shift_state(line_id: int = Query(...), date_: Optional[str] = Query(None, alias="date"),
+                shift: Optional[str] = None, user=Depends(get_current_user)):
+    """The running shift of the line (and the next one), plus the state of the asked date + shift."""
+    now = datetime.now()
+    today = now.date()
+    cur_s = nxt = None
+    for d in (today - timedelta(days=1), today, today + timedelta(days=1)):
+        for sh in ("A", "B"):
+            st, en = _shift_window(line_id, d, sh)
+            if st is None:
+                continue
+            if st <= now < en:
+                cur_s = {"date": d.isoformat(), "shift": sh, "start": st.isoformat(timespec="minutes"),
+                         "end": en.isoformat(timespec="minutes")}
+            elif st > now and (nxt is None or st.isoformat() < nxt["start"]):
+                nxt = {"date": d.isoformat(), "shift": sh, "start": st.isoformat(timespec="minutes")}
+    out = {"now": now.isoformat(timespec="seconds"), "current": cur_s, "next": nxt}
+    if date_ and shift:
+        try:
+            d = datetime.strptime(date_, "%Y-%m-%d").date()
+        except ValueError:
+            raise HTTPException(400, "date must be YYYY-MM-DD")
+        st, en = _shift_window(line_id, d, shift)
+        out.update({"state": _shift_state(line_id, d, shift),
+                    "start": st.isoformat(timespec="minutes") if st else None,
+                    "end": en.isoformat(timespec="minutes") if en else None,
+                    "admin": _is_admin(user)})
+    return out
+
+
+# 2026-12-07 (operator): "projection welding, round rec mag welding par same operator work karta hai … ek par
+# assign karun toh baki linked process par auto assign … aise sabhi zone me" (chose the groups found in 45 days
+# of saved allocations; taking him off one takes him off the group).  One row per linked process; same `grp`
+# on a line = one operator runs them together.  The page does the filling; nothing else reads it.
+@router.get("/process-links")
+def process_links(line_id: int = Query(...), user=Depends(get_current_user)):
+    with get_conn() as conn:
+        cur = dict_cursor(conn)
+        cur.execute("SELECT to_regclass('public.mes_process_links') AS t")
+        if not (cur.fetchone() or {}).get("t"):
+            return {"links": {}}
+        cur.execute("""SELECT k.process_id, k.grp FROM mes_process_links k
+                         JOIN mes_processes p ON p.id = k.process_id AND p.is_active
+                        WHERE k.line_id = %s""", (line_id,))
+        rows = cur.fetchall()
+    cnt = {}
+    for r in rows:
+        cnt[r["grp"]] = cnt.get(r["grp"], 0) + 1
+    return {"links": {str(r["process_id"]): int(r["grp"]) for r in rows if cnt[r["grp"]] > 1}}
+
+
+# 2026-12-07 (operator): "jis shift me operator pool me jo operator add hote hai unko pool me hi save rakh …
+# operator rarely change hote hai … agar koi change hoga toh user add kar lega aur remove kar lega".  The pool
+# of the line + shift is carried from its most recent earlier day (up to 30 days back); the page offers it as
+# staged additions (saved with Save Allocation, like the carried crew).
+@router.get("/punches/carry")
+def carry_punches(line_id: int = Query(...), date_: str = Query(..., alias="date"),
+                  shift: str = Query(...), user=Depends(get_current_user)):
+    _ensure_tables()
+    try:
+        d = datetime.strptime(date_, "%Y-%m-%d").date()
+    except ValueError:
+        raise HTTPException(400, "date must be YYYY-MM-DD")
+    with get_conn() as conn:
+        cur = dict_cursor(conn)
+        cur.execute("""SELECT MAX(shift_date) AS sd FROM mes_operator_punches
+                        WHERE line_id=%s AND shift_name=%s AND shift_date < %s AND shift_date >= %s""",
+                    (line_id, shift, d, d - timedelta(days=30)))
+        sd = (cur.fetchone() or {}).get("sd")
+        if not sd:
+            return {"carried_from": None, "items": []}
+        cur.execute("""SELECT DISTINCT ON (o.id) o.id, o.badge_code, o.full_name, o.employee_id,
+                              o.department, o.skill_level, p.shift_name
+                         FROM mes_operator_punches p JOIN mes_operators o ON o.id = p.operator_id
+                        WHERE p.line_id=%s AND p.shift_date=%s AND p.shift_name=%s AND o.is_active
+                        ORDER BY o.id""", (line_id, sd, shift))
+        items = cur.fetchall()
+    return {"carried_from": sd.isoformat(), "items": items}
 
 
 @router.get("/allocations")
@@ -852,8 +921,12 @@ def save_allocations(body: AllocSaveBody,
     except ValueError:
         raise HTTPException(400, "shift_date must be YYYY-MM-DD")
 
-    if not _is_shift_open(body.line_id, d, body.shift_name):
-        raise HTTPException(423, "Shift is over — allocations are locked.")
+    # 2026-11-20 — operator: admin may edit ALL data, past days included.
+    # Admin / plant_head may correct any earlier shift (never a future date);
+    # such a correction does not use up the leader's one edit and sends no
+    # skill-mismatch mail for an old shift.
+    # 2026-12-07: only the RUNNING shift (see _shift_state); admin may still correct an ended one
+    admin_fix = _alloc_gate(body.line_id, d, body.shift_name, user)
 
     # 2026-09-25 — a shift's crew is not allocated until somebody owns it.
     # The page used to grey out its Save button only for the incharge roles,
@@ -896,7 +969,9 @@ def save_allocations(body: AllocSaveBody,
         # 2026-10-30 — one correction after the first save, then locked.  Only
         # a save that changes the crew counts; the row lock serialises two
         # people saving the same shift at once.
-        if to_close or (new_set - set(active.keys())):
+        # (2026-11-20: an admin / plant_head save never counts — it must not use
+        # up the leader's one correction.)
+        if (to_close or (new_set - set(active.keys()))) and not _is_admin(user):
             _ensure_edit_table(cur)
             cur.execute("""INSERT INTO mes_manpower_alloc_edits
                                (line_id, shift_date, shift_name, saves)
@@ -957,14 +1032,16 @@ def save_allocations(body: AllocSaveBody,
                 })
         conn.commit()
 
-    # 3) Fire skill-mismatch alerts (one per row) + email
-    if mismatch_rows:
+    # 3) Fire skill-mismatch alerts (one per row) + email — live shifts only;
+    #    an admin correction of an old shift keeps the flag on the row, no mail.
+    if mismatch_rows and not admin_fix:
         _fire_skill_mismatch_alerts(body.line_id, d, body.shift_name, mismatch_rows)
 
     return {"ok": True,
             "closed": len(to_close),
             "added": len(new_set - set(active.keys())),
-            "mismatches": len(mismatch_rows)}
+            "mismatches": len(mismatch_rows),
+            "admin_correction": admin_fix}
 
 
 # ════════════════════════════════════════════════════════════════════

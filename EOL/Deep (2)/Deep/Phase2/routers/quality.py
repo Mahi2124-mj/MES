@@ -139,7 +139,37 @@ class DeviationCreate(BaseModel):
 
 
 class DeviationUpdate(DeviationCreate):
-    pass
+    # 2026-11-20 — written only for admin / plant_head (corrections of a deviation
+    # that Quality already decided); anyone else's copies are dropped.
+    hod_quality:         Optional[str] = None
+    hod_quality_note:    Optional[str] = None
+    closure_remarks:     Optional[str] = None
+    hod_concerned_close: Optional[str] = None
+    hod_quality_close:   Optional[str] = None
+
+
+_DEV_ADMIN_ONLY = ("hod_quality", "hod_quality_note", "closure_remarks",
+                   "hod_concerned_close", "hod_quality_close")
+
+
+def _json_str(o) -> str:
+    import json as _json
+    return _json.dumps(o, default=str)
+
+
+def _ensure_dev_edits(cur) -> None:
+    """Old → new of every admin correction of a decided deviation.  Checked every
+    time (catalog lookup, no lock) — a cached flag could outlive a rollback."""
+    cur.execute("SELECT to_regclass('mes_quality_deviation_edits')")
+    if cur.fetchone()["to_regclass"] is None:
+        cur.execute("""CREATE TABLE IF NOT EXISTS mes_quality_deviation_edits (
+                           id           SERIAL PRIMARY KEY,
+                           deviation_id INTEGER NOT NULL,
+                           status       VARCHAR(20),
+                           edited_by    VARCHAR(100),
+                           edited_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                           old_values   JSONB,
+                           new_values   JSONB)""")
 
 
 class DeviationApprove(BaseModel):
@@ -263,19 +293,36 @@ def create_deviation(body: DeviationCreate, user=Depends(get_current_user)):
 def update_deviation(did: int, body: DeviationUpdate,
                      user=Depends(get_current_user)):
     """Edit a deviation while it's still PENDING_QA — once approved /
-    rejected / closed, edits are blocked."""
+    rejected / closed, edits are blocked.
+    2026-11-20 — operator: admin may edit all data, past included.  Admin /
+    plant_head may correct a deviation in any status: the status, approval and
+    dates stay; no mail is sent; old → new goes to mes_quality_deviation_edits."""
+    admin = isinstance(user, dict) and user.get("role") in ("admin", "plant_head")
     with get_conn() as conn:
         cur = dict_cursor(conn)
-        cur.execute("SELECT status FROM mes_quality_deviations WHERE id = %s", (did,))
+        cur.execute("SELECT * FROM mes_quality_deviations WHERE id = %s FOR UPDATE", (did,))
         row = cur.fetchone()
         if not row:
             raise HTTPException(404, "Deviation not found")
-        if row["status"] != "PENDING_QA":
+        if row["status"] != "PENDING_QA" and not admin:
             raise HTTPException(409, "Deviation is locked — only PENDING_QA edits allowed")
 
         # Sparse update — only fields the caller sent.
         fields, params = [], []
         body_dict = body.model_dump(exclude_none=True)
+        if not admin:
+            for k in _DEV_ADMIN_ONLY:
+                body_dict.pop(k, None)
+        if admin and row["status"] != "PENDING_QA":
+            changed = {k: v for k, v in body_dict.items() if row.get(k) != v}
+            if changed:
+                _ensure_dev_edits(cur)
+                cur.execute("""INSERT INTO mes_quality_deviation_edits
+                                   (deviation_id, status, edited_by, old_values, new_values)
+                               VALUES (%s, %s, %s, %s, %s)""",
+                            (did, row["status"], user.get("username") or str(user.get("id")),
+                             Json({k: row.get(k) for k in changed}, dumps=_json_str),
+                             Json(changed, dumps=_json_str)))
         for k, v in body_dict.items():
             if k in ("containment_actions", "permanent_actions"):
                 fields.append(f"{k} = %s"); params.append(Json(v))

@@ -302,13 +302,43 @@ def style_ref(book, node, ref):
     return e.get("idx"), book.color(e)
 
 
-def render(book, node, out, scl=(1.0, 1.0)):
+# 2026-12-11 — operator numbers (M1, M2 ...).  The pictures' centres are tracked
+# through the same transforms the SVG uses, so a label can sit beside its icon.
+_ID = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
+
+
+def _mul(m, n):
+    a, b, c, d, e, f = m
+    a2, b2, c2, d2, e2, f2 = n
+    return (a * a2 + c * b2, b * a2 + d * b2, a * c2 + c * d2, b * c2 + d * d2, a * e2 + c * f2 + e, b * e2 + d * f2 + f)
+
+
+def _tf(s):
+    """Matrix of a transform string as written by place() / render()."""
+    import math
+    m = _ID
+    for op, args in re.findall(r"(translate|rotate|scale)\(([^)]*)\)", s):
+        v = [float(x) for x in re.split(r"[ ,]+", args.strip())]
+        if op == "translate":
+            n = (1, 0, 0, 1, v[0], v[1] if len(v) > 1 else 0)
+        elif op == "scale":
+            n = (v[0], 0, 0, v[1] if len(v) > 1 else v[0], 0, 0)
+        else:
+            r = math.radians(v[0])
+            cx, cy = (v[1], v[2]) if len(v) > 2 else (0, 0)
+            n = _mul(_mul((1, 0, 0, 1, cx, cy), (math.cos(r), math.sin(r), -math.sin(r), math.cos(r), 0, 0)),
+                     (1, 0, 0, 1, -cx, -cy))
+        m = _mul(m, n)
+    return m
+
+
+def render(book, node, out, scl=(1.0, 1.0), m=_ID):
     tag = node.tag.replace(XDR, "")
     if tag == "grpSp":
         t = xfrm_of(node.find("xdr:grpSpPr", NS))
         if t is None:
             for ch in node:
-                render(book, ch, out, scl)
+                render(book, ch, out, scl, m)
             return
         sx = t["w"] / t["cw"] if t.get("cw") else 1
         sy = t["h"] / t["ch"] if t.get("ch") else 1
@@ -323,7 +353,7 @@ def render(book, node, out, scl=(1.0, 1.0)):
         out.append('<g transform="%s">' % tr)
         for ch in node:
             if ch.tag.replace(XDR, "") in ("grpSp", "sp", "cxnSp", "pic"):
-                render(book, ch, out, (scl[0] * sx, scl[1] * sy))
+                render(book, ch, out, (scl[0] * sx, scl[1] * sy), _mul(m, _tf(tr)))
         out.append("</g>")
     elif tag in ("sp", "cxnSp"):
         sppr = node.find("xdr:spPr", NS)
@@ -374,6 +404,8 @@ def render(book, node, out, scl=(1.0, 1.0)):
         uri = book.image_uri(blip.get(R_EMBED)) if blip is not None else None
         if t is None or uri is None:
             return
+        pm = _mul(m, _tf(place(t)))
+        book.pics.append((pm[0] * t["w"] / 2 + pm[2] * t["h"] / 2 + pm[4], pm[1] * t["w"] / 2 + pm[3] * t["h"] / 2 + pm[5]))
         out.append('<g transform="%s"><image x="0" y="0" width="%.2f" height="%.2f" preserveAspectRatio="none" '
                    'href="%s"/></g>' % (place(t), t["w"], t["h"], uri))
 
@@ -397,8 +429,31 @@ def bbox_of(node):
     return xfrm_of(pr)
 
 
-def svg_for(book, nodes, pad=16, extra=""):
+def op_labels(book, labels):
+    """Yellow numbered circles (M1, M2 ...) beside the operator pictures, as the
+    operator drew them on the YRA-SS sheet.  Each label names the picture by its
+    approximate centre ("at", SVG units) and sits at "off" from that centre."""
+    R = 22
+    svg, boxes, used = [], [], set()
+    for lb in labels:
+        ax, ay = lb["at"]
+        k, (px_, py_) = min(enumerate(book.pics), key=lambda kp: (kp[1][0] - ax) ** 2 + (kp[1][1] - ay) ** 2)
+        if (px_ - ax) ** 2 + (py_ - ay) ** 2 > 40 ** 2 or k in used:
+            raise SystemExit("operator label %s: no operator picture near %r (the drawing changed? check JOBS)"
+                             % (lb["m"], lb["at"]))
+        used.add(k)
+        cx, cy = px_ + lb["off"][0], py_ + lb["off"][1]
+        svg.append('<circle cx="%.1f" cy="%.1f" r="%d" fill="#ffff00" stroke="#030e13" stroke-width="1.5"/>'
+                   '<text x="%.1f" y="%.1f" text-anchor="middle" dominant-baseline="central" '
+                   'font-family="Calibri, Carlito, Arial, sans-serif" font-size="22" fill="#000">%s</text>'
+                   % (cx, cy, R, cx, cy + 1, html.escape(lb["m"])))
+        boxes.append({"x": cx - R - 1, "y": cy - R - 1, "w": 2 * R + 2, "h": 2 * R + 2})
+    return '<g class="op-no">%s</g>' % "".join(svg), boxes
+
+
+def svg_for(book, nodes, pad=16, extra="", labels=None):
     book.markers = {}
+    book.pics = []
     body = []
     boxes = []
     for n in nodes:
@@ -406,6 +461,10 @@ def svg_for(book, nodes, pad=16, extra=""):
         b = bbox_of(n)
         if b:
             boxes.append(b)
+    if labels:
+        lsvg, lboxes = op_labels(book, labels)
+        extra += lsvg
+        boxes += lboxes
     x0 = min(b["x"] for b in boxes) - pad
     y0 = min(b["y"] for b in boxes) - pad
     x1 = max(b["x"] + b["w"] for b in boxes) + pad
@@ -541,14 +600,33 @@ def sheet_texts(z, sheet):
 JOBS = [
     {"file": "SS Line Layout(1).xlsx", "drawing": "drawing1.xml", "sheet": "sheet1.xml", "rows": (40, 90),
      "title": "SEAT SLIDER LINE LAYOUT - WITHOUT ADVANCE BENDING", "scope": "Seat Slider (except YRA-SS)",
-     "out": "seat-slider-line-layout.html"},
+     "out": "seat-slider-line-layout.html",
+     # 2026-12-11 (operator): operators numbered along the line, upper rail M1 ... final inspection M6
+     "mlabels": [{"m": "M1", "at": (1660, 1342), "off": (-50, 37)},     # upper rail greasing + lock mechanism
+                 {"m": "M2", "at": (1345, 1308), "off": (0, 62)},       # lower rail greasing
+                 {"m": "M3", "at": (1371, 1468), "off": (61, 0)},       # seat track 1 + 2
+                 {"m": "M4", "at": (667, 1239), "off": (0, 62)},        # lighter ejector fitment
+                 {"m": "M5", "at": (476, 1241), "off": (0, 62)},        # manual movement
+                 {"m": "M6", "at": (399, 1314), "off": (0, 55)}]},      # final inspection
     {"file": "SS Line Layout(1).xlsx", "drawing": "drawing1.xml", "sheet": "sheet1.xml", "rows": (90, 140),
      "title": "SEAT SLIDER LINE LAYOUT - WITH ADVANCE BENDING", "scope": "Seat Slider (except YRA-SS)",
-     "out": "seat-slider-line-layout-advance-bending.html"},
+     "out": "seat-slider-line-layout-advance-bending.html",
+     "mlabels": [{"m": "M1", "at": (1660, 2154), "off": (-50, 37)},
+                 {"m": "M2", "at": (1346, 2119), "off": (0, 62)},
+                 {"m": "M3", "at": (1372, 2282), "off": (61, 0)},
+                 {"m": "M4", "at": (643, 2050), "off": (0, 62)},
+                 {"m": "M5", "at": (452, 2052), "off": (0, 62)},
+                 {"m": "M6", "at": (375, 2126), "off": (0, 55)}]},
     {"file": "SS Line Layout(1).xlsx", "drawing": "drawing2.xml", "sheet": "sheet2.xml", "rows": None,
      "title": "YRA-SS LINE LAYOUT", "scope": "YRA-SS", "out": "yra-ss-line-layout.html"},
     {"file": "Rec line layout.xlsx", "drawing": "drawing1.xml", "sheet": "sheet1.xml", "rows": None,
-     "title": "RECLINER LINE LAYOUT", "scope": "Recliner", "out": "recliner-line-layout.html"},
+     "title": "RECLINER LINE LAYOUT", "scope": "Recliner", "out": "recliner-line-layout.html",
+     # 2026-12-11 (operator): projection welding M1 ... last oiling M5
+     "mlabels": [{"m": "M1", "at": (1167, 364), "off": (-28, 55)},      # LWR arm (washer projection) + round rec.
+                 {"m": "M2", "at": (602, 281), "off": (79, -24)},       # hook spring welding + hinge pin
+                 {"m": "M3", "at": (596, 515), "off": (41, -46)},       # release arm welding + torsion spring
+                 {"m": "M4", "at": (926, 565), "off": (0, -62)},        # final inspection + QR code
+                 {"m": "M5", "at": (1276, 808), "off": (0, 62)}]},      # oiling
 ]
 ICON_FROM = ("SS Line Layout(1).xlsx", "drawing1.xml")   # operator icon for the legend
 
@@ -571,7 +649,7 @@ def build(docs_dir, out_dir, jobs=JOBS):
         texts = sheet_texts(book.z, j["sheet"])
         lo, hi = (j["rows"] or (0, 10 ** 6))
         cap = next((t for (r, c), t in sorted(texts.items()) if lo - 5 <= r <= hi and t.lower().startswith("as on")), "")
-        svg = svg_for(book, nodes)
+        svg = svg_for(book, nodes, labels=j.get("mlabels"))
         with open("%s/%s" % (out_dir, j["out"]), "w", encoding="utf-8") as f:
             f.write(page(j["title"], cap, svg, legend_html(book, icon), j["scope"]))
         print("wrote %s  (%d shapes, caption %r)" % (j["out"], len(nodes), cap))

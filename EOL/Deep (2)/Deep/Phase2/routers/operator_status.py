@@ -45,11 +45,34 @@ processes only), groups numbered by their first process in the line's order.
                        did not have on the first day: ONE number (operator,
                        13-Nov) - the lowest such group
   process_nos          {number: process names} for the legend / tooltips
+
+2026-12-09 (operator): a day the operator worked on ANOTHER line (Shift
+Allocation) and not on this one shows that line's name in the day's box - only
+the name, no mark, no number ("YHB se YNC par gaya toh only YNC").  From the
+operator's first day on this line in the month; either shift.
+  operators[].day_line {day: {"n": ["YNC"], "f": "YNC_SS (A shift: Final Inspection)", "s": ["YNC"]}}
+                        (s = the names that start that day: the sheet writes a line's name on the first day
+                        of a stint only, 11-Dec-2026)
+  n = short names (short_line), f = full text for the tooltip
+
+2026-12-09 (operator): an operator allocated with the OTHER sheet's crew is
+listed on that sheet too ("female operator only day shift me work karti hai":
+she stays on A shift while the two crews swap A / B every week, so she works
+with both crews).  Such an operator's row on each sheet takes only the days
+of that sheet:
+  * a day with a saved shift on this line: the sheet of the crew of that shift;
+  * no shift here that day: the crew of the shift worked on another line that
+    day, else the nearest day of the same week (Mon-Sun) on this line, else
+    (always the same shift) the crew on that shift that day, else the first sheet.
+  operators[].day_off  {day: other sheet number} - the days shown on the other
+                       sheet (the box stays blank and locked here); {} for an
+                       operator listed on one sheet only (unchanged)
 """
 from __future__ import annotations
 
 import bisect
 import calendar
+import re
 from collections import Counter
 from datetime import date, timedelta
 
@@ -95,6 +118,31 @@ def process_numbers(cur, line_id: int, d0: date, d1: date):
     for pid in sorted(pno, key=lambda x: order[x]):
         label.setdefault(pno[pid], []).append(names[pid])
     return pno, {str(n): " + ".join(v) for n, v in sorted(label.items())}
+
+
+_LINE_SUFFIX = ("_SS", "_RC")
+
+
+def short_line(name: str, zone_id, own_zone, lines) -> str:
+    """The name shown in a day box: YNC_SS -> "YNC" on a sheet of the same zone
+    (Seat Slider), "YNC SS" on another zone's sheet; the zone part stays when two
+    lines of the zone share the rest (YWD_SS / YWD_RC); LOOP_PIPE_3 -> "LP-3";
+    SA_4W_YNC -> "4W YNC".  `lines` = [(line_name, zone_id)] of every line."""
+    n = re.sub(r"\s+", " ", (name or "").strip()).upper()
+    m = re.fullmatch(r"LOOP[_ ]PIPE[_ ](\d+)", n)
+    if m:
+        return f"LP-{int(m.group(1))}"
+    if n.startswith("SA_") and len(n) > 3:
+        return n[3:].replace("_", " ")
+    for suf in _LINE_SUFFIX:
+        if n.endswith(suf) and len(n) > len(suf):
+            base = n[:-len(suf)]
+            twins = sum(1 for x, z in lines if z == zone_id and (x or "").strip().upper()[:-3] == base
+                        and (x or "").strip().upper()[-3:] in _LINE_SUFFIX)
+            if zone_id is not None and zone_id == own_zone and twins == 1:
+                return base.replace("_", " ")
+            return base.replace("_", " ") + " " + suf[1:]
+    return n.replace("_", " ")
 
 
 def _same_crew(crew, members: set) -> bool:
@@ -168,6 +216,8 @@ def operator_status(line_id: int = Query(...), month: str = Query(..., pattern=r
         rows = {s: [] for s in SHEETS}
         sheet_of: dict = {}
         crew_size: dict = {}
+        disp = {s: [] for s in SHEETS}                   # 2026-12-09: rows shown (also another crew's member)
+        crew_sheet: dict = {}                            # (date, shift) -> the sheet of that crew
         d = m0
         while d <= end:
             for sh in SHEETS:
@@ -190,6 +240,7 @@ def operator_status(line_id: int = Query(...), month: str = Query(..., pattern=r
                     s = target if a[0] == a[1] else (sh if a[0] > a[1] else other)
                     sheet_of[op] = s
                     rows[s].append(op)
+                    disp[s].append(op)
                     if so[s]["first_day"] is None:
                         so[s]["first_day"] = d.day
                 # the shift this crew worked today, for the sheet most of it is on
@@ -198,8 +249,16 @@ def operator_status(line_id: int = Query(...), month: str = Query(..., pattern=r
                 if n[best] and n[best] > crew_size.get((best, d), 0):
                     crew_size[(best, d)] = n[best]
                     so[best]["shifts"][str(d.day)] = sh
+                # 2026-12-09: a member of the other crew working with this one is
+                # listed on this crew's sheet too (added below, like a newcomer)
+                crew_sheet[(d, sh)] = best
+                for op in order:
+                    if op not in disp[best]:
+                        disp[best].append(op)
+                        if so[best]["first_day"] is None:
+                            so[best]["first_day"] = d.day
             d += timedelta(days=1)
-        roster = [op for s in SHEETS for op in rows[s]]
+        roster = list(dict.fromkeys(op for s in SHEETS for op in disp[s]))
         if not roster:
             return out
 
@@ -209,14 +268,78 @@ def operator_status(line_id: int = Query(...), month: str = Query(..., pattern=r
                         WHERE line_id = %s AND removed_at IS NULL AND operator_id = ANY(%s) GROUP BY 1""",
                     (line_id, roster))
         first_ever = {r["operator_id"]: r["first"] for r in cur.fetchall()}
+        # 2026-12-09: the days each operator worked on another line (saved Shift Allocation)
+        away: dict = {}                                  # op -> {date: {line_id: [(shift, process)]}}
+        lines_z: dict = {}
+        own_zone = None
+        try:
+            cur.execute("SELECT id, line_name, zone_id FROM mes_lines")
+            lines_z = {r["id"]: (r["line_name"] or "", r["zone_id"]) for r in cur.fetchall()}
+            own_zone = (lines_z.get(line_id) or ("", None))[1]
+            cur.execute("""SELECT a.operator_id, a.shift_date, a.shift_name, a.line_id, p.process_name
+                             FROM mes_manpower_allocations a LEFT JOIN mes_processes p ON p.id = a.process_id
+                            WHERE a.removed_at IS NULL AND a.operator_id = ANY(%s) AND a.line_id <> %s
+                              AND a.shift_date BETWEEN %s AND %s
+                            ORDER BY a.shift_date, a.shift_name, p.display_order, a.allocated_at""",
+                        (roster, line_id, m0, end))
+            for r in cur.fetchall():
+                away.setdefault(r["operator_id"], {}).setdefault(r["shift_date"], {}).setdefault(
+                    r["line_id"], []).append((r["shift_name"], r["process_name"] or ""))
+        except Exception as e:                           # never break the sheet over the line names
+            print(f"[OPS] other-line days failed: {str(e)[:120]}", flush=True)
+            away = {}
 
     def established(d: date) -> bool:
         """Enough saved history before `d` to trust it as the operator's start day."""
         return bisect.bisect_left(line_days, d) >= NEW_MIN_DAYS
 
+    def owners(op) -> dict:
+        """2026-12-09: {day: {sheet, ...}} of an operator listed on both sheets
+        (see the module notes)."""
+        here_d = {dd: {crew_sheet[(dd, sh)] for sh, _p, _c in v if (dd, sh) in crew_sheet}
+                  for dd, v in pres.get(op, {}).items()}
+        seen_sh = {sh for v in pres.get(op, {}).values() for sh, _p, _c in v}
+        fixed = next(iter(seen_sh)) if len(seen_sh) == 1 else None
+
+        def by_shift(dd, sh):
+            return {x for x in SHEETS if so[x]["shifts"].get(str(dd.day)) == sh}
+        res = {}
+        for k in range(1, ndays + 1):
+            dd = date(y, m, k)
+            got = set(here_d.get(dd) or ())
+            if not got:
+                for sh in sorted({sh for v in away.get(op, {}).get(dd, {}).values() for sh, _p in v}):
+                    got |= by_shift(dd, sh)
+            if not got:
+                wk0 = dd - timedelta(days=dd.weekday())
+                near = sorted((abs((x - dd).days), x) for x in here_d
+                              if here_d[x] and wk0 <= x < wk0 + timedelta(days=7))
+                if near:
+                    got = set(here_d[near[0][1]])
+            if not got and fixed:
+                got = by_shift(dd, fixed)
+            res[k] = got or {sheet_of[op]}
+        return res
+
+    own_of: dict = {}
+    for op in roster:
+        on_s = [x for x in SHEETS if op in disp[x]]
+        if len(on_s) < 2:
+            continue
+        ow = owners(op)
+        keep = [x for x in on_s if any(x in ow[dd.day] for dd in pres.get(op, {}) if m0 <= dd <= end)]
+        for x in on_s:
+            if x not in keep:
+                disp[x].remove(op)                       # no shift with that crew after all
+        if len(keep) > 1:
+            own_of[op] = ow
+
     for s in SHEETS:
-        for op in rows[s]:
+        for op in disp[s]:
+            ow = own_of.get(op)
             days_p = pres.get(op, {})
+            if ow:                                       # listed on both sheets: this sheet's days only
+                days_p = {dd: v for dd, v in days_p.items() if s in ow[dd.day]}
             marks: dict = {}
             for d, here in sorted(days_p.items()):
                 if d < m0:
@@ -242,13 +365,44 @@ def operator_status(line_id: int = Query(...), month: str = Query(..., pattern=r
                     new = sorted({pno[p] for p in day_pids.get((op, d), ()) if p in pno} - first_set)
                     if new:
                         day_no[str(d.day)] = str(new[0])
+            # 2026-12-09: on another line that day and not on this one -> that line's name
+            day_line = {}
+            lz = list(lines_z.values())
+            # 2026-12-11 (operator: "only ek din hi us line ka name show ho bar bar nahi"): a name is written on
+            # the first day of a stint only; working on THIS line (any sheet) ends the stint, days off do not
+            here_all = pres.get(op, {})
+            prev_d, prev_names = None, set()
+            for d, by_line in sorted(away.get(op, {}).items()):
+                if d < first or d in days_p or (ow and s not in ow[d.day]):
+                    continue
+                names, full = [], []
+                for lid2, sp in by_line.items():
+                    ln, z = lines_z.get(lid2) or (f"Line {lid2}", None)
+                    sn = short_line(ln, z, own_zone, lz)
+                    if sn not in names:
+                        names.append(sn)
+                    parts = {}
+                    for sh, pr in sp:
+                        parts.setdefault(sh, [])
+                        if pr and pr not in parts[sh]:
+                            parts[sh].append(pr)
+                    full.append(ln + " (" + "; ".join(f"{sh} shift" + (": " + " + ".join(v) if v else "")
+                                                      for sh, v in parts.items()) + ")")
+                if prev_d is None or any(prev_d < x < d for x in here_all):
+                    prev_names = set()
+                day_line[str(d.day)] = {"n": names, "f": ", ".join(full),
+                                        "s": [n for n in names if n not in prev_names]}
+                prev_d, prev_names = d, set(names)
             so[s]["operators"].append({
                 "id": op,
                 "code": o.get("employee_id") or o.get("badge_code") or "",
                 "name": o.get("full_name") or f"Operator {op}",
                 "process": days_p[first][0][1],
-                "pno": str(row_no) if row_no else "", "day_pno": day_no,
+                "pno": str(row_no) if row_no else "", "day_pno": day_no, "day_line": day_line,
                 "start_day": fe.strftime("%d.%m.%y") if fe and established(fe) else "",
                 "days": marks,
+                # 2026-12-09: days shown on the other sheet (listed on both)
+                "day_off": ({str(k): SHEETS.index(next(iter(v))) + 1 for k, v in ow.items() if s not in v}
+                            if ow else {}),
             })
     return out

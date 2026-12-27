@@ -3,6 +3,7 @@ import { useAuth } from "../context/AuthContext";
 import { api } from "../api/client";
 import AIAssistant from "../components/AIAssistant";
 import { LanRefreshSlot } from "../components/LanRefresh";
+import DateInput from "../components/DateInput";
 
 const ACTION_COLORS = {
   CREATED:      { bg: "rgba(22,163,74,.1)",    border: "rgba(22,163,74,.25)",   text: "#16a34a" },
@@ -528,17 +529,17 @@ export default function Audit() {
               {useSingle ? (
                 <div className="ff">
                   <label>Date</label>
-                  <input type="date" value={dateFrom} onChange={e => setDateFrom(e.target.value)} style={inputStyle} />
+                  <DateInput value={dateFrom} onChange={e => setDateFrom(e.target.value)} style={inputStyle} />
                 </div>
               ) : (
                 <>
                   <div className="ff">
                     <label>From</label>
-                    <input type="date" value={dateFrom} onChange={e => setDateFrom(e.target.value)} style={inputStyle} />
+                    <DateInput value={dateFrom} onChange={e => setDateFrom(e.target.value)} style={inputStyle} />
                   </div>
                   <div className="ff">
                     <label>To</label>
-                    <input type="date" value={dateTo} onChange={e => setDateTo(e.target.value)} style={inputStyle} />
+                    <DateInput value={dateTo} onChange={e => setDateTo(e.target.value)} style={inputStyle} />
                   </div>
                 </>
               )}

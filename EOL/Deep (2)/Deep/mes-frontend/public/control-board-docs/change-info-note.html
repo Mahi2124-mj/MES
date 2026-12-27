@@ -1,0 +1,862 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Change Information Note</title>
+    <style>
+        * {
+            box-sizing: border-box;
+            font-family: "Arial", sans-serif;
+        }
+
+        body {
+            background: #f4f4f4;
+            margin: 0;
+            padding: 20px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+
+        .toolbar {
+            width: 100%;
+            max-width: 1050px;
+            display: flex;
+            justify-content: space-between;
+            background: #fff;
+            padding: 12px 20px;
+            border: 1px solid #ccc;
+            margin-bottom: 15px;
+            box-shadow: 0 2px 5px rgba(0, 0, 0, 0.1);
+        }
+
+        .toolbar button {
+            padding: 6px 16px;
+            font-weight: bold;
+            cursor: pointer;
+            border: 1px solid #333;
+            margin-left: 8px;
+        }
+
+        .sheet-wrapper {
+            width: 1050px;
+            background: #fff;
+            padding: 15px;
+            border: 2px solid #000;
+            box-shadow: 0 4px 10px rgba(0, 0, 0, 0.15);
+        }
+
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            border: 2px solid #000;
+            table-layout: fixed;
+        }
+
+        td,
+        th {
+            border: 1px solid #000;
+            padding: 4px 6px;
+            font-size: 13px;
+            vertical-align: middle;
+            height: 28px;
+        }
+
+        .bold {
+            font-weight: bold;
+        }
+
+        .center {
+            text-align: center;
+        }
+
+        .left {
+            text-align: left;
+        }
+
+        .right {
+            text-align: right;
+        }
+
+        .title-text {
+            font-size: 20px;
+            font-family: "Times New Roman", serif;
+            font-weight: bold;
+            text-align: center;
+        }
+
+        .sub-title {
+            font-size: 18px;
+            font-weight: bold;
+            text-align: center;
+        }
+
+        .section-header {
+            font-weight: bold;
+            text-align: center;
+            background-color: #f0f0f0;
+        }
+
+        .inp {
+            width: 100%;
+            border: none;
+            outline: none;
+            background: transparent;
+            font-family: inherit;
+            font-size: 13px;
+        }
+
+        .inp:focus {
+            background-color: #fff9c4;
+        }
+
+        .inp-line {
+            border-bottom: 1px dashed #000;
+        }
+
+        textarea {
+            width: 100%;
+            border: none;
+            outline: none;
+            resize: none;
+            background: transparent;
+            font-family: inherit;
+            font-size: 13px;
+            overflow: hidden;
+        }
+
+        textarea:focus {
+            background-color: #fff9c4;
+        }
+
+        .checkbox-label {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+            font-weight: normal;
+        }
+
+        .checkbox-label input {
+            margin-right: 5px;
+            cursor: pointer;
+        }
+
+        .sign-box {
+            position: relative;
+            height: 90px;
+        }
+
+        .sign-text {
+            position: absolute;
+            bottom: 5px;
+            right: 10px;
+            font-weight: bold;
+            font-size: 12px;
+        }
+
+        /* 11 Column Grid Setup */
+        colgroup col {
+            width: 9.09%;
+        }
+
+        @media print {
+            body {
+                padding: 0;
+                background: #fff;
+            }
+
+            .toolbar {
+                display: none;
+            }
+
+            .sheet-wrapper {
+                box-shadow: none;
+                border: none;
+                padding: 0;
+                width: 100%;
+            }
+
+            .section-header {
+                background-color: #f0f0f0 !important;
+                -webkit-print-color-adjust: exact;
+            }
+
+            input::placeholder,
+            textarea::placeholder {
+                color: transparent;
+            }
+        }
+    </style>
+</head>
+
+<body>
+
+    <div class="toolbar">
+        <div>
+            <strong>CHANGE INFORMATION NOTE (CIN)</strong>
+        </div>
+        <div>
+            
+            <button class="cb-pdf-btn" onclick="cbSavePdf()" style="background:#0056b3; color:#fff;">Save PDF</button><button onclick="window.print()">Print</button>
+        </div>
+    </div>
+
+    <div class="sheet-wrapper">
+        <table>
+            <colgroup>
+                <col>
+                <col>
+                <col>
+                <col>
+                <col>
+                <col>
+                <col>
+                <col>
+                <col>
+                <col>
+                <col>
+            </colgroup>
+            <tbody>
+
+                <!-- Logo & Title -->
+                <tr>
+                    <td colspan="3" rowspan="2" class="center bold" style="color:#b30000; font-size:16px;">
+                        <div style="text-align:center; line-height:1;"><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAMgAAABlCAMAAAA/BFycAAABgFBMVEWeWVWYY2FfISChYFmWKiV0XlyjIxyHJSGtZF/XmpVpIx4rFhZ3IR3WZFnp4N/CW1V6EA2bRTqm9PTQpKOUQzyrnpvMgnf7vcH93+OJLyy6gnjgTjv//wAA//92///SmZJ9UEmJQjyzRDrSMRvyf3/ox7gqf3+giHj/AP9uRTp9SD99Rkq7h4Gh5aHWeoPMjoTiu802BwMAVao/v39xPkJ4QDlmssyMOUGbPUKqe4O8e4GwhHnKenrNi37//38AAADNFgnrNyr5d2zzWEz7l438t7C0FAr1ZVrmJhjuRTj6hXnWJBf71dH7yce0DQXJDQP7o5r7q6T7xLr4bGL7i4P+/v7nLCL/AADxTELjHA/WVkx/AADRNiqVFA/WTERzFhN3FxPNRDiFGRO0JBiKFxOOFRDWKyJqCgiPDQuJIRp1NjK2NSrUZllyFxN3KSdxOTO5KST94taMVFC3WE7NioZUAQGQSEjVdm95FBGPNzGQVlKsaGXoMR1sCAZ3IxtxLCdwb13TAAAAgHRSTlOhJCNbpRTSZdrpYBSV5BOg0JYFH1sS7P7/Kd/4AQEDRmUt3P4IHgMbARlomtYE+LUPQgMEUZIKOpIhgrNNiwIA/v7+/v7+/f7+/v7+/v7+/v7+/v7+Bf4B/v/9Avru/G6L+4z3r9P7bPCML/r5UEtQ+P5TlPAGT/mwbzHU/lNuMFePHhsAABIgSURBVHjazZyHY9pI9sdFB7fYcUndbLu93ev114sESAIjiSIQYBAdHPeSuDvlX78pKjMjgY2Dc/c2YK9j0Hz0yryZ+RKO/9eymv2NwRr5S7VmjX0hh57/EAAWCr17t3Z9Pfep07VtAdru7u7Cbn8XWr+Pnmzroj+xWLfbceyta/gHn2LA1tbWQo7977eBVcMXA/7UWFoNXS+svH//BBpnWzgc7ndja6HVJfulTYMFMY65PyUWDw4OGq612+jJa410uo3+krC0ZRnHyuC/DPU77XYPmmn2zJP9/eicPwm/dMNxCTGXylBmXwC8TxwQXQSCEcPrkaW5l1IpVS47I0lPNOoKZWQpj+Vy7veLzpu+2gSWBGZuhv+dr/l45IKLJ1RdLKfL5YyvoR83evvcyqcA4xEjtKEXM407xu8zfBYg52PoLyyO+qbNAUjCfh4JrJyVVFUCN7VsDdnP0nAAmUb7h/A1wcLxN4tS6RL+9ZhRW0P3u+u0VSoVkbSKTWKBuBwfNqOffdwRui2pmiblyil4NfuKZcccj1hDyjR+uN6zUbgIV5L+mMYgYwbtd6vZUfsaQUKBJM2Y1yHGb1/qmq7q6BW5lL85sYDAyqnM4vVnVCJ47gIOKFXGAQMCetzQvSMvMlYqkf/nOAWB2AkCQT6AwAp4MsRYeamrGsiPXMUbnB6cTNkuKelFfFO4/6ykGo1yqlKxX4bGnPPc3aLoGTdjkmR9w4KUHYdgfySje3yTrVbcmaZpqloCr6ng+4bNGhZ6ECBE1LfDQQjymWubP/4IqmIjlfNEi8+oJWDoabxhGAvEdkja5Tj55I0rLqFBEMlJMOsLQeN6iClpDeBgkOzznXB0ICuKIgiK2cikcmIRDaYo0rf7/oadgkFsf9SdRP9g9iMshrGCOfSiT6bRLFamkBNMpnFtTYjBw1hsGI0CFnkwGOxD5xQnDl2nbRyHmLMz3eFIZs3wZzawjH9L6DoKLCsq3eAkCiCRMWVmwgNFkLPfbD7yotMHvjmBrhEGJz80NiCMM0rdM/wxJC5GhUoQK67M6KEnrhbOMIdULBVxVBYplAqT+AxHPd2+NiBIrXl+jovIb4Kx3ehgoECT5YHZOMhJ4BI6RQG/1ZD5oth3FWOUSYwqTJAOW7CM0EuEocJ74K18KLYIEBxWjjM26+l6vR6OcGRPifrHzy9i/agsCzBrZFnZbl+KFowzdk1jQfzSw8lzNz+yitlfZx0SugXvCDg0eA9KbhEnkoTwB84Pxxmopm+mo0GObqJx8BqBWD8s4wIggLzZb+SK4Fpw7M80wlhvsBhM3a1msyaovGxfEgfzoIY4Si6HSGMQ86GDUbcokuDBgqDuGPf6kaPrYQtGGShmAOakd1DUVVWjjQJxqm7FTg7KHclqNatEjzwcnITiSnWmILpesb5wKOpE79bzA3E9sx4AtUxGKNAG+weiZLOoqu6gEP5gZ8E60ZYowCHdX1PX+QVOICriQC8veSloX9gxtWkbfu8elSN+SzXjaDcso+SHNDJkQeFM+sQtVmxQOVEFnJEFCaIMI98wif7dhgY7E1Sw6JmDTO8yXaVIBlRDzBjPTVp2IpjA2jAKI0xB6S8MehsSdIdqRxaJUfFgONkBTBntsRXr4hY6F87oRZ9gYuPJByKZVMBtApnHTV5CGzDGjJtPYVlxTJAbRfUUpL3DYed4hWx2ieaqCtwBOOQYPRPW+FWYINAfZIvptrn0rFd309t1RbWaVLa3+0t3gdh+AdkycFGUk4YI7qPFYQdVjvQG2bRb/hgM1z0dVhF4A7a8RDqU3QbE4wgqoMDbAgZlW1FaR3yNu+/Wxs9zQ/AqYFX4EE4OpFNdcjmsmLIw6gwESA9h21N5jXe/xx0W6smIXpBam9rliWKoVt0AUQZdg+e5++3SwJIciEWdVye3lf0NsJor2f4gvUGUKoyxBUFA5a3Rd+fnuIYqlnjpmefqdXf8ZELYZdzFAFkbDfD3BsG21x+glDer26Dv329IGqy4RdzlkqlBu2NrC1xwsMsuCmGCwMJbpKeHzc3NsQRVEBPbNgCso5BjdMRPBwLu53onagIG9DB7ZrykF61m3YkqtlSBsMrCa17tsZV3IYESRDrwMCSTXgRMQTjC4lBac6giTeUR8IK5sIksCUB6vbYoWc26N6psjizsDJTRC6byGu9eIg6t3CO94EHY3t4mAGwGZKAhFIRWx+D5aUFQeO2amwAhudnuwV28YjEnIg4Gw86OLUGADpE77BokEsctb8r0d0KyqrAmsCbL8sje6eOm3pv9Pgw4Nuv1RrqRTjcui6LTVXlqVRZgCOChyN11yiEGv/Q7SYUgokmnMapw2ezE8RMgy0f03u9UFgz32m28/VVePBDFA9cbbJLbF/TsmhhzqMV6LvVMJwnsQn1PBmCtboD/AhA+uIJ3+9D+V05cHFernKu2DpnAMgJxWK+eaw3lR2eqcSGEiSZbJK3wkcF/CUiTDy7ifcAc3LkppmiODzaHAyIvGEx4LnHQHc+fXypw8PcMJDu9gSvAY3DVCXqPFaazCB8CENaOXaWYq9c9GKQ/5OES+w5zZ8Afp2riRABuEO6GkFkb9eeCfucjU5ox/0SsuDt3EIQsVZQ7BHkUYCtWkFPREmQfTDFg1h8fQ/To83n8dSf6NvgNXAF+OQj/Du/e4TUh5qi6JZfAAAly7Xn93xOnp6C/achjncAQuBQ7reHC4QufMT0MxIgknN1HSdwkaqeHQ+56Amse9Cag3cwN7gGRtxAQxmjYj30Mkgd0XwgCXPJ/oFuU0HavZE0FVW9UoQRZ92z/RL6T9GIu1ZbHQeRdP1jBJEdH4f7bYJBY8M0EBKS7aG+j6gikmvXnaF34vHyeO7sspzYF1CvJEyzfao1Gw2G3cxgMBv9GbI3MCgTWHWf7NGeSYUVQFECC+J8VBo+5cDQalVugjA6sQbeQjUZw5PCkNRaLffx4CAjm5+nNqhmDbMBdVLTveGlWvXMgBpGvDL42bloN3Lx4ETskjoE/Agtim/fsUd01oIeBNPl3GxLacdQ16WC76nVHwa68tQefuNdqL87Pz5t3M3wBSID/Nm5vCEk9pepNDkgit2J3jLRWa9KGfvagIT0UZNUBKZp+WV6ACdL9ipKJh4H8P/+TAyIqytaWJ80LhYJ8tf5L7V8c5Ff8kgWiqykBJzkdWULhixLk64GgHEG7ja8EtlpBd8DKOyE9jJrX/mkgeA8Ydn5sngOOQr7vW3lBd3NHFQKV6jwSMYza1wCJ8N9uWCAVWRE8HhHy+aE3sGrujGYgHdNTy968efrmG5/LvPbTM814HgmdWSBpOj1gUMHSuxPzkzCBpWEgcBFaW1nh3tv2xLL3HLeyFg7vxjqd2FrgV6urT52rvX40EJ4/RmtuEFmmsOVJDzCld3xaEyPyLsRxCT81gys2AXZwsLj4ZGUlHAqFvp/UJ84E5Lsi3ATRVNHiKBAkoGf1aU2MQOj2TFIlkVC4pCZbptGOPwnN7a3S4rpZghgc3s3RGy5GwQbJyz4J8hN3m4An6TlL6JKaLDdxDbiHC19EjMfwSI1f+h9dRZIL000MZCiuQO/OlqYQB5NKK1Ww1MUV6VS8wgZWnATFa/GVPeMxPBKJoxRRc05eWCDwu52u4TlAiEuqdaCT81VE0YITH57MYnjvEUDevTyFRUtv5AmHWE/eymuE4ujoFm15o4Nbn9N0fGJV8YIs2gLAH2LGrEGM/04gkNJA2CoUaBB59D27Hbd2K0EQrWQT0PooUuJAiQOYM8RM73pppiAGvwRyHRbflGznesE2ufXJYBWXcUnCEg3JUXb5aKLGHUlDhHQd7gKmX8VmDPLTLdyX0p71rBQpOBkiw23FGs1xi088nfP4MeIuW6uRopVMGecs9FW6Ho7MNrRCCeSQiuCCCOhJlpcDbDpZ/tDuEKkRB6Lsea59nJusmzf87DYfwDuByDoFIA2BmgzRovC3HqmJhDUa40AY/aNH/kOoNTaT5vEMQQwwHWo41Z0sR5YHixBWz7vKlTTMobECNVqFU7ExmHNp8kx3xiBgFkmgFMGpToLIw1UmQcKihk6mtGeSzkQUIX2skFpFjyeI46zozUxBvks8h7Ob6WSIvR23c0PHoDF3Jj1DR7caw0DqyggKryOoQzlzOMNkr/HrHJIr5GSY4lblRZvn9KLwNZjQb3GiqwwCrY1j5WR1H41Aslr98CF5cjjD8vsa5C9sGPWeQIDAGV0eGrzBJDpMkFPsD3bGoMV9hFLAxxX4ZM7cnTdmB/JrPlSEN1lU7HKFpxFBXl6lf3N9pagjEI2tTuSkl6FcMV7tACwcnGGLAmuWDoMetFmFgjuR5OWdC/b3RF1XbbFikYwkHymZX2qTagFFyZqHfHN2IDU+8Huk3DspOAULxtWg1eGpwDJCl5hDLYkOBSMAYnPbnwFtAP64rcSC38y0acTT+mXebeDRucaV4ZnRdc3q3QmGjHfSro8RnlQJDkFRhsFZtvFQLKZjhxScNRWYCGFr0mQTHalgJYDh1blS8hkGwUrtLPyioK+KIGwDjtpMQW42YAcPJkO7cYdnxnJrjf69JWtGf645Qq77KIAc3QChHshCMcd2/5xvznRhZcCapUk9EgRULPoDCL8Y3BmWmmgVV1RHqXXvpkAagq0sPr3enZ/MMS2Iwf8ZHS1XZHtOx3Nh989sgmg40cWMR3A8NqspP2DbQlovZTt2F8f0HrmAqa738jYI9Iy8fMPUg9tnWJUsZnx1uvQEUc36IFhyLKTLGsTmZ75BZ4TgnRZld0UIitZozj9BVKmRfuVflHxjyV//oEQ/vpn9TmPkTzDwe7KzUofCkI5B+d1YSFgJslhPj6+sHgJf9YA86AcfYe/XCCVONbUoO3UXXqpP7pqAGX3uUrdEZT0/QVmWsYk6FCXavTM9HgISQUuqRt4GQSeenz0JgjieiwxH1cMw0RdY6XXI34tjOhDQnsBULw7c7iQvswnyX1wJ+0Nvj/eCxTBR0wSuEL1fWE3vEcN1iKO56D6l11K/sxJEPUgms965we9AfoydDD/e0x1TgjT5wEtYigYFgmPI7JrM/RFjqLntataXQrifyaPDO7fgH+oR4xhElnaQt09B8jJMEEp1GYnjJaFaNKkZAgJsbd3pCVzP4eIm2g3e3x3TggTgrF7az9sLdRnfNaqjLGGH6D3lAW6QBUvW1Boe/nW6M+GplNg3oPZqKVnGIPCzZN03EXoGOVNRy6uWBaRW3PJKIsaJFVHXhoVNACM4bcfBTZvq0r69AQ+uyMhgjeO4tZYSocQPVKV7MOAjFeCHvC3TGnami6opQV6DyHpubWYVCr4zSICzN032hcl+KNgqM3TClYcPwIFQrjrn/AOUBtN45FhSNZAh9vYP1InTHlsoWZ8obCAd+daknC5Yess8YrD9gYOqyfOPBxLhf4LbWSkZ71fDLovRifPH+JOqmnop31mbkANs1SX6HvzZGR4G7tCXzcIj8xsgZk7ALbQOdIZ7bPsiYYeIg4lpnZcdF+RtDGCtUfco8lUkHEFQs1J5Qba6XtCaNJneXZfQJzxROfBa3ool0lBagEerdfXpe4PnHy7DuTeIwYdKqmTm0UoK5mmXuX2wYqEPWTbyziGD1ZJh0au/QQlpa7l7HOEflhvTeyTIPdNyYMbCixCm8hp85D3+nLtWkYmyVMhbfpC9ADhN5J3R1XHg6Zc4Y0qQAKdJPWcOGQU9mg4JneiUTvIgiBwFb94vmqxnUKR2lrvWP9TS5PmvAgI6eE4HWQzvNIzpT8yV58EUIoGFOjywLthTm48P7CSH8tjRwtsYlgHMQKB2f49EOP1gB80AeaHVNRiZy29e6sAhkp6TZccZfq7Ak97Ozs5Vd24PHzbfS/wzQ5CnoVIbHq7BhmI54l1xoY+JgvnSnyLv1FngieWrGP7URK3Jz8qmKL/Hl21Lqj46YgILgKB/JEFMEWnABhYSWy8vdDs3gQg/i7R4KMjTlbYl/j7y1uZAAv7TLKkGhSG7avGdneXlfqwzF8Rb3c3mrHWb0/RagXAUTV5+orL50AY8vklTn1hBevedaHRhoXO0txe0PpTfrD2G+HS6hdVceCc66vg2Ej/PcVw8vriP7v5oeRl+yADY24/BF+su+HnzsRS0024HBf9j7JLHmP/L58Da8RGwveD8PHXcV2s2H1kD/A+MgrWKa1MXlAAAAABJRU5ErkJggg==" alt="Toyota Boshoku" style="display:block; margin:0 auto; height:44px; max-width:100%; object-fit:contain;"><div style="margin-top:3px; font-size:9px; font-weight:bold; color:#000; letter-spacing:0.3px; white-space:nowrap;">TOYOTA BOSHOKU</div></div>
+                    </td>
+                    <td colspan="8" class="title-text">TOYOTA BOSHOKU DEVICE INDIA PVT. LTD.</td>
+                </tr>
+                <tr>
+                    <td colspan="8" class="sub-title">CHANGE INFORMATION NOTE</td>
+                </tr>
+
+                <!-- PART A Header -->
+                <tr>
+                    <td colspan="11" class="section-header" style="font-size:15px; padding:6px;">PART - A</td>
+                </tr>
+
+                <!-- Basic Info -->
+                <tr>
+                    <td colspan="3" class="bold">PART NAME :-</td>
+                    <td colspan="4"><input type="text" class="inp"></td>
+                    <td colspan="2" class="bold">MODEL:-</td>
+                    <td colspan="2"><input type="text" class="inp"></td>
+                </tr>
+                <tr>
+                    <td colspan="3" class="bold">CUSTOMER PART NO :-</td>
+                    <td colspan="4"><input type="text" class="inp"></td>
+                    <td colspan="2" class="bold">ISSUE DATE :-</td>
+                    <td colspan="2"><input type="text" class="inp"></td>
+                </tr>
+                <tr>
+                    <td colspan="3" class="bold">TBDI PART NO :-</td>
+                    <td colspan="4"><input type="text" class="inp"></td>
+                    <td colspan="2" class="bold">SHIFT :-</td>
+                    <td colspan="2"><input type="text" class="inp"></td>
+                </tr>
+                <tr>
+                    <td colspan="3" class="bold">START BATCH CODE :-</td>
+                    <td colspan="4"><input type="text" class="inp"></td>
+                    <td colspan="2" class="bold">ORIGINATOR NAME :-</td>
+                    <td colspan="2"><input type="text" class="inp"></td>
+                </tr>
+
+                <!-- Blank Separator -->
+                <tr style="height: 10px;">
+                    <td colspan="11" style="background:#f4f4f4;"></td>
+                </tr>
+
+                <!-- Changing Points -->
+                <tr>
+                    <td colspan="11" class="section-header">CHANGING POINT</td>
+                </tr>
+                <tr>
+                    <td colspan="1"><label class="checkbox-label"><input type="checkbox"> MAN</label></td>
+                    <td colspan="2"><label class="checkbox-label"><input type="checkbox"> MACHINE</label></td>
+                    <td colspan="2"><label class="checkbox-label"><input type="checkbox"> MATERIAL</label></td>
+                    <td colspan="2"><label class="checkbox-label"><input type="checkbox"> METHOD</label></td>
+                    <td colspan="2"><label class="checkbox-label"><input type="checkbox"> TOOL</label></td>
+                    <td colspan="2"><label class="checkbox-label"><input type="checkbox"> OTHERS</label></td>
+                </tr>
+
+                <tr>
+                    <td colspan="11" class="section-header">DETAILS OF CHANGING POINTS</td>
+                </tr>
+                <tr>
+                    <td colspan="11" class="sign-box">
+                        <textarea rows="4" placeholder="Enter details here..."></textarea>
+                        <div class="sign-text">ORIGINATOR SIGN</div>
+                    </td>
+                </tr>
+
+                <!-- Supplier Info -->
+                <tr>
+                    <td colspan="11" class="bold">IF SUPPLIER RELATED CHANGE :-</td>
+                </tr>
+                <tr>
+                    <td colspan="6" class="bold">CHILD PART NAME :- <input type="text" class="inp inp-line"
+                            style="width:60%;"></td>
+                    <td colspan="5" class="bold">SUPPLIER NAME :- <input type="text" class="inp inp-line"
+                            style="width:60%;"></td>
+                </tr>
+
+                <!-- PART B -->
+                <tr>
+                    <td colspan="11" class="section-header" style="font-size:15px; padding:6px; margin-top:10px;">PART -
+                        B (QUALITY FEEDBACK)</td>
+                </tr>
+                <tr>
+                    <td colspan="8" class="bold">CHANGE ACCEPTANCE :-</td>
+                    <td colspan="2" class="center bold">YES/NO</td>
+                    <td colspan="1" class="center"><input type="checkbox" style="transform:scale(1.3);"></td>
+                </tr>
+                <tr>
+                    <td colspan="8" class="bold">CUSTOMER INTIMATION REQUIRED (IF CHANGE ACCEPT)</td>
+                    <td colspan="2" class="center bold">YES/NO</td>
+                    <td colspan="1" class="center"><input type="checkbox" style="transform:scale(1.3);"></td>
+                </tr>
+
+                <!-- QA Remarks -->
+                <tr>
+                    <td colspan="11" class="sign-box" style="height:120px;">
+                        <div class="bold" style="margin-bottom:5px;">REMARKS IF ANY BY QA (CONFIRMATION METHOD) :-</div>
+                        <textarea rows="4"></textarea>
+                        <div class="sign-text">QA SIGN.</div>
+                    </td>
+                </tr>
+
+                <!-- Datewise Status -->
+                <tr>
+                    <td colspan="11" class="section-header">DATEWISE DETAILED STATUS OF OK / NG QTY. DURING CHANGE</td>
+                </tr>
+
+                <!-- Sub table Headers -->
+                <tr class="center bold" style="background:#fafafa;">
+                    <td>SR. NO.</td>
+                    <td>DATE</td>
+                    <td>SHIFT</td>
+                    <td>OK QTY.</td>
+                    <td>NG QTY.</td>
+                    <td rowspan="8" style="background:#e0e0e0; width:15px;"></td> <!-- Middle Separator -->
+                    <td>SR. NO.</td>
+                    <td>DATE</td>
+                    <td>SHIFT</td>
+                    <td>OK QTY.</td>
+                    <td>NG QTY.</td>
+                </tr>
+
+                <!-- Data Rows (7 Rows as per Excel) -->
+                <script>
+                    for (let i = 1; i <= 7; i++) {
+                        document.write(`
+            <tr>
+              <td class="center">${i}</td>
+              <td><input type="text" class="inp center"></td>
+              <td><input type="text" class="inp center"></td>
+              <td><input type="text" class="inp center"></td>
+              <td><input type="text" class="inp center"></td>
+              
+              <td class="center">${i + 7}</td>
+              <td><input type="text" class="inp center"></td>
+              <td><input type="text" class="inp center"></td>
+              <td><input type="text" class="inp center"></td>
+              <td><input type="text" class="inp center"></td>
+            </tr>
+          `);
+                    }
+                </script>
+
+                <!-- Batch closing -->
+                <tr>
+                    <td colspan="3" class="bold">END BATCH CODE:-</td>
+                    <td colspan="2"><input type="text" class="inp"></td>
+                    <td colspan="2" class="bold">QTY. PRODUCED:-</td>
+                    <td colspan="2"><input type="text" class="inp"></td>
+                    <td colspan="1" class="bold">NG QTY.</td>
+                    <td colspan="1"><input type="text" class="inp"></td>
+                </tr>
+
+                <tr>
+                    <td colspan="11" class="sign-box" style="height:60px;">
+                        <div class="bold">RETROACTIVE CHECK STATUS (OK/NG):-</div>
+                        <textarea rows="2"></textarea>
+                    </td>
+                </tr>
+                <tr>
+                    <td colspan="11" class="sign-box" style="height:60px;">
+                        <div class="bold">COMMENTS IF ANY:-</div>
+                        <textarea rows="2"></textarea>
+                    </td>
+                </tr>
+                <tr>
+                    <td colspan="7" class="bold">TERMINATION DATE :- <input type="text" class="inp inp-line"
+                            style="width:50%;"></td>
+                    <td colspan="4" class="right bold" style="padding-right:20px;">QA SIGN</td>
+                </tr>
+
+            </tbody>
+        </table>
+    </div>
+
+
+<script src="cb-pdf.js?v=1a9152d0"></script>
+
+<script>
+/* MES Control Board: fit-to-width zoom requested by the page around this frame. */
+(function () {
+  var ok = window.CSS && CSS.supports && CSS.supports("zoom", "0.5");
+  window.addEventListener("message", function (e) {
+    if (e.source !== window.parent || !e.data || e.data.type !== "cb-zoom" || !ok) return;
+    var z = Number(e.data.zoom) || 1;
+    document.documentElement.style.zoom = (z === 1) ? "" : String(z);
+    try { window.parent.postMessage({ type: "cb-zoom-ok", zoom: z }, "*"); } catch (x) {}
+  });
+})();
+</script>
+
+<style>
+/* MES: Change Information Note (saved) */
+.sheet-wrapper select.cb-yn { font: inherit; font-size: 13px; font-weight: bold; color: #000; border: 1px solid #94a3b8;
+  border-radius: 3px; padding: 1px 2px; background: #fff; }
+.sheet-wrapper select.cb-yn:disabled { opacity: 1; color: #000; }
+.sheet-wrapper select.cb-yn { -webkit-appearance:none;-moz-appearance:none;appearance:none;background-image:url(data:image/svg+xml;base64,PHN2ZyB4bWxucz0naHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmcnIHdpZHRoPScxMCcgaGVpZ2h0PSc2JyB2aWV3Qm94PScwIDAgMTAgNic+PHBhdGggZD0nTTEgMWw0IDQgNC00JyBmaWxsPSdub25lJyBzdHJva2U9JyMxMTEnIHN0cm9rZS13aWR0aD0nMS42JyBzdHJva2UtbGluZWNhcD0ncm91bmQnIHN0cm9rZS1saW5lam9pbj0ncm91bmQnLz48L3N2Zz4=);background-repeat:no-repeat;background-position:right 3px center;background-size:10px 6px; padding-right: 15px; }   /* 2026-11-26: small arrow (SEL_ARROW) */
+.sheet-wrapper select.cb-yn::-ms-expand { display: none; }
+.sheet-wrapper select.cb-yn:disabled { background-image: none; padding-right: 2px; }
+@media print { .sheet-wrapper select.cb-yn { background-image: none; } }
+.sheet-wrapper td.cb-miss.cb-screen { background: #fff1f2; }
+.sheet-wrapper td.cb-lockd.cb-screen input, .sheet-wrapper td.cb-lockd.cb-screen textarea { cursor: not-allowed; }
+.sheet-wrapper td.cb-lockd.cb-screen input:focus, .sheet-wrapper td.cb-lockd.cb-screen textarea:focus { background: transparent; }
+.sheet-wrapper .cb-signv { position: absolute; bottom: 2px; font-weight: bold; font-size: 12px; }
+.sheet-wrapper .cb-signv img { display: block; max-height: 34px; max-width: 150px; object-fit: contain; }
+/* 2026-11-19 (operator): every entry in CAPITALS */
+.sheet-wrapper input[type="text"], .sheet-wrapper input:not([type]), .sheet-wrapper textarea { text-transform: uppercase; }
+/* 2026-11-19 (operator): each SIGN label moved left with its own sign box (the signature goes in it) */
+.sheet-wrapper .sign-box { height: auto; min-height: 90px; padding-bottom: 54px !important; }
+.sheet-wrapper .sign-text.cb-signrow { display: flex; align-items: flex-end; gap: 8px; right: 10px; bottom: 5px; }
+.sheet-wrapper .cb-signrow-inline { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+.sheet-wrapper .cb-signlab { font-weight: bold; font-size: 12px; white-space: nowrap; padding-bottom: 2px; }
+.sheet-wrapper .cb-signslot { display: inline-flex; align-items: center; justify-content: center; width: 170px; height: 42px;
+  border: 1px solid #64748b; border-radius: 3px; background: #fff; overflow: hidden; }
+.sheet-wrapper .cb-signslot img { max-width: 164px; max-height: 38px; object-fit: contain; }
+.sheet-wrapper .cb-signslot .cb-signname { font-weight: bold; font-size: 12px; text-transform: uppercase; }
+/* 2026-12-18 (operator: "Admin ko sign delete karne ka right dede"): the admin's x on the note's last sign (screen only) */
+.sheet-wrapper .cb-signslot { position: relative; }
+.sheet-wrapper .cb-sdel { display: none; }
+.sheet-wrapper .cb-sdel.cb-screen { display: flex; position: absolute; top: 1px; right: 1px; width: 15px; height: 15px; box-sizing: border-box;
+  align-items: center; justify-content: center; border: 1px solid #c30010; border-radius: 50%; background: #fff; color: #c30010;
+  font: bold 12px/1 Arial, Helvetica, sans-serif; cursor: pointer; user-select: none; }
+.sheet-wrapper .cb-sdel.cb-screen:hover { background: #c30010; color: #fff; }
+@media print { .sheet-wrapper .cb-sdel { display: none !important; } }
+/* 2026-11-19: Submit to Quality (toolbar, screen only) */
+.toolbar button.cb-cin-sub { background: #15803d; color: #fff; border: 1px solid #15803d; white-space: nowrap; }
+.toolbar button.cb-cin-sub:disabled { opacity: .5; cursor: not-allowed; }
+.toolbar button.cb-cin-sub.done { background: #dcfce7; color: #15803d; border-color: #86efac; opacity: 1; cursor: default; }
+/* 2026-12-22 (operator): a ticked CHANGING POINT box showed pale grey (a locked checkbox) - now a clear black box + black tick */
+.sheet-wrapper .checkbox-label input[type="checkbox"] { -webkit-appearance: none; appearance: none; width: 18px; height: 18px;
+  flex: 0 0 18px; margin: 0 6px 0 0; border: 2px solid #111; border-radius: 3px; background: #fff center / 16px 16px no-repeat;
+  opacity: 1; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.sheet-wrapper .checkbox-label input[type="checkbox"]:checked { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3 8.4l3.3 3.3L13.2 4.6' fill='none' stroke='black' stroke-width='2.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); }
+.sheet-wrapper .checkbox-label input[type="checkbox"]:focus-visible { outline: 2px solid #2563eb; outline-offset: 1px; }
+</style>
+
+<script>
+/* MES: Change Information Note - saved; linked to the Operator sheet, the 4M sheet and Quality. */
+(function () {
+  var KEYS = ["part_name", "model", "cust_part_no", "issue_date", "tbdi_part_no", "shift", "start_batch", "originator", "cp_man", "cp_machine", "cp_material", "cp_method", "cp_tool", "cp_others", "details", "child_part", "supplier", "acceptance", "cust_intimation", "qa_remarks", "q1.date", "q1.shift", "q1.ok", "q1.ng", "q8.date", "q8.shift", "q8.ok", "q8.ng", "q2.date", "q2.shift", "q2.ok", "q2.ng", "q9.date", "q9.shift", "q9.ok", "q9.ng", "q3.date", "q3.shift", "q3.ok", "q3.ng", "q10.date", "q10.shift", "q10.ok", "q10.ng", "q4.date", "q4.shift", "q4.ok", "q4.ng", "q11.date", "q11.shift", "q11.ok", "q11.ng", "q5.date", "q5.shift", "q5.ok", "q5.ng", "q12.date", "q12.shift", "q12.ok", "q12.ng", "q6.date", "q6.shift", "q6.ok", "q6.ng", "q13.date", "q13.shift", "q13.ok", "q13.ng", "q7.date", "q7.shift", "q7.ok", "q7.ng", "q14.date", "q14.shift", "q14.ok", "q14.ng", "end_batch", "qty_produced", "ng_qty", "retro", "comments", "termination_date"];
+  var wrap = document.querySelector(".sheet-wrapper");
+  if (!wrap) return;
+  var list = [].slice.call(wrap.querySelectorAll("input, textarea"));
+  if (list.length !== KEYS.length) { try { console.warn("CIN: " + list.length + " boxes, expected " + KEYS.length); } catch (x) {} return; }
+  var box = {};
+  list.forEach(function (el, i) { el.setAttribute("data-k", KEYS[i]); box[KEYS[i]] = el; });
+  ["acceptance", "cust_intimation"].forEach(function (k) {         // the YES/NO tick box -> YES / NO
+    var cb = box[k], sel = document.createElement("select");
+    sel.className = "cb-yn"; sel.setAttribute("data-k", k);
+    sel.innerHTML = '<option value=""></option><option value="YES">YES</option><option value="NO">NO</option>';
+    cb.parentNode.replaceChild(sel, cb); box[k] = sel;
+  });
+  var bar = document.querySelector(".toolbar > div"), title = bar && bar.querySelector("strong");
+  var noteEl = document.createElement("span");
+  noteEl.style.cssText = "margin-left:14px;font-size:12px;font-weight:600;color:#475569";
+  if (bar) bar.appendChild(noteEl);
+  // 2026-11-22 (operator): inside the MES frame (#cbh=1 -> html.cb-hosted, cb-pdf.js)
+  // the sheet's own top row is not shown: the MES header already has the note's
+  // number, line, date and status, Save PDF and Print, and now also Submit to
+  // Quality and these messages (saving, saved, what to fill), posted to it here.
+  var hosted = document.documentElement.classList.contains("cb-hosted");
+  if (hosted) {
+    var tbar = document.querySelector(".toolbar"); if (tbar) tbar.style.display = "none";
+    document.documentElement.classList.add("cb-ownbar");   // cb-pdf.js's row mirror leaves this sheet alone
+  }
+  function tell(m) { if (hosted) { try { window.parent.postMessage(m, "*"); } catch (x) { /* gone */ } } }
+  function note(t, bad) {
+    noteEl.textContent = t || ""; noteEl.style.color = bad ? "#b91c1c" : "#475569";
+    if (hosted && (bad || t !== status())) {   // the plain status is in the header line already
+      var s = t || "", st = status();          // ... so it is cut off here ("Saved 10:50")
+      if (st && s.length > st.length && s.slice(-st.length) === st) s = s.slice(0, -st.length).replace(/ \u00b7 $/, "");
+      if (/^Fill first: /.test(s)) s = "Fill first: the boxes listed above";
+      tell({ type: "cb-cells-status", text: s, state: bad ? "error" : /\u2026$/.test(s) ? "busy" : "ok" });
+    }
+  }
+  window.cbNote = note;
+  function two(n) { return (n < 10 ? "0" : "") + n; }
+  // signatures: the originator (who submitted Part A), QA (who gave the feedback) and
+  // the closing QA (who entered the termination date).  2026-11-19 (operator): every
+  // SIGN label sits left of its own sign box, and the signature goes in the box.
+  function slot(host, text) {
+    if (!host) return null;
+    host.classList.add("cb-signrow");
+    host.innerHTML = '<span class="cb-signlab">' + text + '</span><span class="cb-signslot"></span>';
+    return host.querySelector(".cb-signslot");
+  }
+  var labels = wrap.querySelectorAll(".sign-text");
+  var spA = slot(labels[0], "ORIGINATOR SIGN :-"), spQ = slot(labels[1], "QA SIGN :-");
+  var qaEnd = [].filter.call(wrap.querySelectorAll("td"), function (td) { return td.textContent.trim() === "QA SIGN"; })[0], spE = null;
+  if (qaEnd) {
+    var row = document.createElement("div"); row.className = "cb-signrow-inline";
+    qaEnd.textContent = ""; qaEnd.style.paddingRight = "10px"; qaEnd.appendChild(row);
+    spE = slot(row, "QA SIGN :-");
+  }
+  function putSign(sp, sg, which) {
+    if (!sp) return;
+    sp.innerHTML = "";
+    if (!sg) return;
+    if (sg.signature) { var im = document.createElement("img"); im.src = sg.signature; im.alt = sg.name || ""; im.title = sg.name || ""; sp.appendChild(im); }
+    else { var nm = document.createElement("span"); nm.className = "cb-signname"; nm.textContent = sg.name || ""; sp.appendChild(nm); }
+    // 2026-12-18: the admin deletes the note's last sign (the MES page asks, takes the delete password, deletes it)
+    if (which && cin && cin.can_unsign === which && !cin.readonly) {
+      var x = document.createElement("span");
+      x.className = "cb-sdel cb-screen"; x.setAttribute("role", "button"); x.setAttribute("data-delete", "icon");
+      x.textContent = "×"; x.title = "Delete this sign (admin)";
+      x.addEventListener("click", function (e) {
+        e.preventDefault(); e.stopPropagation();
+        try { window.parent.postMessage({ type: "cb-cin-unsign", id: cin.id, which: which }, "*"); } catch (y) { /* gone */ }
+      });
+      sp.appendChild(x);
+    }
+  }
+  var on = false, cin = null, dirty = {}, ver = {}, sentVer = {}, inflight = false, seq = 0, timer = null, waiting = {};
+  // 2026-11-26 (operator): Quality's boxes are never saved letter by letter \u2014 Part B is
+  // saved by "Approve" (with the QA sign), the comments by "Approve & Close"
+  var HOLD = { acceptance: 1, cust_intimation: 1, qa_remarks: 1, comments: 1 }, held = {};
+  function val(k) { var el = box[k]; return !el ? "" : el.type === "checkbox" ? (el.checked ? "1" : "") : String(el.value || ""); }
+  function isText(el) { return el && el.tagName !== "SELECT" && el.type !== "checkbox"; }
+  function setVal(k, v) {
+    var el = box[k]; if (!el) return;
+    if (el.type === "checkbox") { el.checked = v === "1"; return; }
+    v = String(v || ""); if (isText(el)) v = v.toUpperCase();            // 2026-11-19: CAPITALS
+    if (el.value !== v) el.value = v;
+  }
+  function caps(el) {                                                  // typed text -> CAPITALS, caret kept
+    if (!isText(el)) return;
+    var up = el.value.toUpperCase();
+    if (up === el.value) return;
+    var a = el.selectionStart, b = el.selectionEnd;
+    el.value = up;
+    try { el.setSelectionRange(a, b); } catch (x) { /* not focusable */ }
+  }
+  // 2026-11-20: cin.readonly = opened from Historical Data -> every box read-only (admin too)
+  function lockOf(k) { return (on && cin && (cin.readonly ? "Historical record: read-only" : (cin.locks && cin.locks[k]))) || ""; }
+  var REQA = [], REQB = [], REQS = [], CP = ["cp_man", "cp_machine", "cp_material", "cp_method", "cp_tool", "cp_others"];
+  // 2026-11-19 (operator): Part A goes to Quality with "Submit to Quality", only when
+  // every compulsory box is filled (not CUSTOMER / TBDI PART NO; child part and
+  // supplier only for a MATERIAL change)
+  var LAB = { part_name: "Part name", model: "Model", issue_date: "Issue date", shift: "Shift",
+              start_batch: "Start batch code", originator: "Originator name", details: "Details of changing points",
+              child_part: "Child part name", supplier: "Supplier name" };
+  function reqA() { return REQA.concat(val("cp_material") === "1" ? REQS : []); }
+  function missA() {
+    var m = reqA().filter(function (k) { return !core(k); }).map(function (k) { return LAB[k] || k; });
+    if (!CP.some(function (k) { return val(k) === "1"; })) m.push("Changing point (tick one)");
+    return m;
+  }
+  // 2026-11-17 (operator): the details always start "AT <LINE> - " (P, from MES)
+  var P = "", detLast = "";
+  function core(k) {
+    var v = val(k).trim(), p = P.trim();
+    if (k === "details" && p && v.toUpperCase().indexOf(p.toUpperCase()) === 0) v = v.slice(p.length).replace(/^[\s\-:,.]+/, "");
+    return v;
+  }
+  if (box.details) {
+    box.details.addEventListener("focus", function () {
+      var el = box.details;
+      if (on && P && !el.value && !lockOf("details")) el.value = P;
+      detLast = el.value;
+    });
+    box.details.addEventListener("input", function () {
+      var el = box.details;
+      if (!on || !P) return;
+      if (el.value.toUpperCase().indexOf(P.toUpperCase()) !== 0) {
+        el.value = detLast.toUpperCase().indexOf(P.toUpperCase()) === 0 ? detLast : P;
+        try { el.setSelectionRange(el.value.length, el.value.length); } catch (x) {}
+        note("The details always start with \u201c" + P.trim() + "\u201d", true);
+      }
+      detLast = el.value;
+    });
+  }
+  // a note always keeps one CHANGING POINT ticked (operator: no note without a tick)
+  CP.forEach(function (k) {
+    var el = box[k];
+    if (!el) return;
+    el.addEventListener("change", function (e) {
+      if (!on || el.checked || CP.some(function (k2) { return val(k2) === "1"; })) return;
+      if (!CP.some(function (k2) { return ((cin && cin.fields) || {})[k2] === "1"; })) return;   // none ticked yet
+      el.checked = true; e.stopImmediatePropagation();
+      note("At least one changing point must stay ticked", true);
+    });
+  });
+  function paint() {
+    var f = (cin && cin.fields) || {}, st = cin ? cin.status : "";
+    KEYS.forEach(function (k) {                       // values first, then the marks that depend on them
+      var el = box[k];
+      if (el && on && !dirty[k] && !held[k] && el !== document.activeElement) {
+        setVal(k, f[k] || "");
+        if (k === "details" && P && !el.value) el.value = P;      // the fixed start, nothing typed yet
+        if (k === "details") detLast = el.value;
+      }
+    });
+    var noCp = !CP.some(function (k) { return val(k) === "1"; });
+    var due = (cin && cin.due_q) || [];
+    KEYS.forEach(function (k) {
+      var el = box[k];
+      if (!el) return;
+      var why = lockOf(k), td = el.closest("td");
+      if (el.tagName === "SELECT" || el.type === "checkbox") el.disabled = !!why;
+      else el.readOnly = !!why;
+      el.tabIndex = why ? -1 : 0;
+      el.title = why;
+      if (td) {
+        td.classList.add("cb-screen");
+        td.classList.toggle("cb-lockd", !!why);
+        var need = on && ((st === "A_PENDING" && (reqA().indexOf(k) >= 0 || (noCp && CP.indexOf(k) >= 0)))
+                          || (st === "QA_PENDING" && cin.can_approve && REQB.indexOf(k) >= 0)
+                          // 2026-11-24: the monitoring days' OK / NG qty (from their shift on), then the closing part
+                          || (cin.can_end && (due.indexOf(k) >= 0 || (cin.span_ready && END_KEYS.indexOf(k) >= 0)))
+                          || (st === "END_PENDING" && cin.can_close && k === "comments"));
+        td.classList.toggle("cb-miss", !!(need && !core(k)));
+      }
+    });
+    var sg = (cin && cin.signs) || {};
+    putSign(spA, on ? sg.originator : null, "originator");
+    putSign(spQ, on ? sg.qa : null, "qa");
+    putSign(spE, on ? sg.qa_end : null, "qa_end");
+    if (title) title.textContent = "CHANGE INFORMATION NOTE (CIN)" + (on && cin ? " \u00b7 " + cin.no : "");
+    paintSub();
+  }
+  // the button sits first in the toolbar's button group
+  var btnBox = document.querySelectorAll(".toolbar > div")[1] || bar;
+  var sub = document.createElement("button");
+  sub.type = "button"; sub.className = "cb-cin-sub"; sub.textContent = "Submit to Quality"; sub.style.display = "none";
+  if (btnBox) btnBox.insertBefore(sub, btnBox.firstChild);
+  var subWait = false, subSeq = 0;
+  function dm(iso) { var m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}:\d{2})/.exec(String(iso || "")); return m ? m[3] + "-" + m[2] + " " + m[4] : ""; }
+  function paintSub() { paintSub0(); tellSub(); }
+  function tellSub() {                    // the header's Submit to Quality button mirrors this one
+    if (!hosted) return;
+    var show = sub.style.display !== "none", done = /done/.test(sub.className);
+    tell({ type: "cb-cin-sub", show: show, text: sub.textContent, title: sub.title, done: done, wait: subWait,
+           missing: show && !done && on && !!cin ? missFor(stageOf()).length > 0 : false });
+  }
+  // 2026-11-24 (operator): after Part A, the closing part — the 7 / 3 monitoring days'
+  // OK / NG qty, end batch code, qty produced, NG qty — and as soon as RETROACTIVE
+  // CHECK STATUS is filled the button reads "Send to Quality" (stage "end")
+  var END_KEYS = ["end_batch", "qty_produced", "ng_qty", "retro"];
+  var LABE = { end_batch: "End batch code", qty_produced: "Qty produced", ng_qty: "NG qty",
+               retro: "Retroactive check status (OK/NG)" };
+  function stageOf() {
+    if (!cin) return "a";
+    if (cin.end_sent) return "close";              // 2026-11-26: Quality's "Approve & Close"
+    if (cin.can_approve) return "b";               // 2026-11-26: Quality's "Approve" (Part B)
+    return cin.submitted ? "end" : "a";
+  }
+  function missB() {
+    var m = [];
+    if (!val("acceptance")) m.push("Change acceptance (YES / NO)");
+    if (!val("qa_remarks").trim()) m.push("QA remarks (confirmation method)");
+    return m;
+  }
+  function missFor(stg) {
+    return stg === "b" ? missB() : stg === "close" ? (val("comments").trim() ? [] : ["Comments"])
+         : stg === "end" ? missEnd() : missA();
+  }
+  function missEnd() {
+    var m = [], rowSeen = {};
+    if (cin && !cin.span_ready) m.push("Monitoring runs until day " + (cin.span_of || 1) + " (now day " + (cin.span_days || 1) + ")");
+    ((cin && cin.required_end) || []).forEach(function (k) {
+      if (val(k).trim()) return;
+      var q = /^q(\d+)\.(ok|ng)$/.exec(k);
+      if (!q) { m.push(LABE[k] || k); return; }
+      if (rowSeen[q[1]]) return;
+      rowSeen[q[1]] = 1;
+      var sh = val("q" + q[1] + ".shift");
+      m.push("OK / NG qty " + (val("q" + q[1] + ".date") || "row " + q[1]) + (sh ? " (" + sh + ")" : ""));
+    });
+    return m;
+  }
+  function endReady() { return !!(cin && cin.can_end && val("retro").trim()); }
+  function paintSub0() {
+    // 2026-11-26 (operator): Historical Data admin edit (cin.edit_only) = entries saved, no Submit /
+    // Approve / Send to Quality button or prompt
+    if (!on || !cin || cin.readonly || cin.edit_only) { sub.style.display = "none"; return; }
+    if (cin.status === "CLOSED") {
+      var qe = (cin.signs && cin.signs.qa_end) || {};
+      sub.style.display = ""; sub.disabled = true; sub.className = "cb-cin-sub done";
+      sub.textContent = "\u2713 Approved & closed"; sub.title = qe.name ? "Closed by " + qe.name : ""; return;
+    }
+    if (cin.end_sent && cin.can_close) {           // Quality: the button shows once a comment is written
+      if (!val("comments").trim()) { sub.style.display = "none"; return; }
+      sub.style.display = ""; sub.className = "cb-cin-sub"; sub.disabled = subWait;
+      sub.textContent = subWait ? "Saving\u2026" : "Approve & Close";
+      sub.title = "Save the comments and close the note (termination date = end batch code)"; return;
+    }
+    if (cin.can_approve) {
+      var mb = missB();
+      sub.style.display = ""; sub.className = "cb-cin-sub"; sub.disabled = subWait || mb.length > 0;
+      sub.textContent = subWait ? "Saving\u2026" : "\u2713 Approve";
+      sub.title = mb.length ? "Fill first: " + mb.join(", ") : "Save Part B with your sign; the note goes back to production";
+      return;
+    }
+    if (cin.end_sent) {
+      sub.style.display = ""; sub.disabled = true; sub.className = "cb-cin-sub done";
+      sub.textContent = "\u2713 Sent to Quality for closing";   // 2026-12-24 (operator): no date / time, text only
+      sub.title = cin.end_by ? "Sent by " + cin.end_by : ""; return;
+    }
+    if (cin.submitted && endReady()) {
+      var me = missEnd();
+      sub.style.display = ""; sub.className = "cb-cin-sub";
+      sub.textContent = subWait ? "Sending\u2026" : "Send to Quality";
+      sub.disabled = subWait || me.length > 0;
+      sub.title = me.length ? "Fill first: " + me.join(", ") : "Send the closing part to Quality";
+      return;
+    }
+    if (cin.submitted) {
+      sub.style.display = ""; sub.disabled = true; sub.className = "cb-cin-sub done";
+      if (cin.part_b_at) {                         // 2026-11-26: approved -> production's OK / NG next
+        sub.textContent = "\u2713 Approved by Quality";       // 2026-12-18 (operator): no approval date / time
+        sub.title = cin.part_b_by ? "Approved by " + cin.part_b_by : ""; return;
+      }
+      sub.textContent = "\u2713 Sent to Quality";               // 2026-12-24 (operator): no date / time, text only
+      sub.title = cin.part_a_by ? "Sent by " + cin.part_a_by : ""; return;
+    }
+    sub.className = "cb-cin-sub";
+    if (!cin.can_submit) { sub.style.display = "none"; return; }
+    var m = missA();
+    sub.style.display = ""; sub.textContent = subWait ? "Sending\u2026" : "Submit to Quality";
+    sub.disabled = subWait || m.length > 0;
+    sub.title = m.length ? "Fill first: " + m.join(", ") : "Send Part A to Quality for approval";
+  }
+  sub.addEventListener("click", function () { if (!sub.disabled) doSubmit(); });
+  function doSubmit() {
+    if (subWait || !on || !cin || cin.readonly || cin.edit_only) return;
+    var stg = stageOf();
+    if (stg === "a" && (cin.submitted || !cin.can_submit)) return;
+    if (stg === "end" && (cin.end_sent || !endReady())) return;
+    if ((stg === "b" && !cin.can_approve) || (stg === "close" && !cin.can_close)) return;
+    var m = missFor(stg);
+    if (m.length) { note((stg === "end" ? "Fill the red boxes first: " : "Fill first: ") + m.join(", "), true); return; }
+    var vals = stg === "b" ? { acceptance: val("acceptance"), cust_intimation: val("cust_intimation"), qa_remarks: val("qa_remarks") }
+             : stg === "close" ? { comments: val("comments") } : null;
+    subWait = true; paintSub(); flush();
+    (function go(n) {                      // the last typed entries are saved first
+      var busy = inflight || Object.keys(dirty).some(function (k) { return dirty[k]; });
+      if (busy && n < 50) { setTimeout(function () { go(n + 1); }, 200); return; }
+      if (busy) { subWait = false; paintSub(); note("Not sent: the last entries are not saved yet", true); return; }
+      subSeq++;
+      try { window.parent.postMessage({ type: "cb-cin-submit", seq: subSeq, id: cin.id, stage: stg, values: vals }, "*"); } catch (x) {}
+      note(stg === "b" ? "Approving\u2026" : stg === "close" ? "Closing\u2026" : "Sending to Quality\u2026");
+    })(0);
+  }
+  function status() {
+    if (!cin) return "";
+    var t = cin.status_text;
+    if (cin.status === "A_PENDING" && cin.missing_a.length) t += " \u2014 fill: " + cin.missing_a.join(", ");
+    else if (cin.status === "QA_PENDING") t += cin.can_approve ? " \u2014 Quality: check Part B, then press \u2713 Approve" : "";
+    else if (cin.status === "END_PENDING") t += cin.can_close ? " \u2014 Quality: write the comments, then Approve & Close" : "";
+    return t;
+  }
+  function flush() {
+    clearTimeout(timer);
+    if (inflight || !on || !cin) return;
+    var ch = {}, any = false;
+    Object.keys(dirty).forEach(function (k) { if (dirty[k]) { ch[k] = val(k); sentVer[k] = ver[k]; any = true; } });
+    if (!any) return;
+    inflight = true;
+    var s = ++seq;
+    waiting[s] = { id: cin.id, keys: Object.keys(ch), vers: JSON.parse(JSON.stringify(sentVer)) };
+    try { window.parent.postMessage({ type: "cb-cin-save", seq: s, id: cin.id, changes: ch }, "*"); } catch (x) {}
+    note("Saving\u2026");
+  }
+  function edit(k, now) {
+    if (!on || !cin) return;
+    if (lockOf(k)) { note(lockOf(k), true); setVal(k, (cin.fields || {})[k] || ""); return; }
+    if (HOLD[k] && !cin.edit_only) {               // kept on screen until Quality's button (admin edit: saved)
+      held[k] = true; paint();
+      note("Saved when you press " + (k === "comments" ? "Approve & Close" : "\u2713 Approve"));
+      return;
+    }
+    ver[k] = (ver[k] || 0) + 1; dirty[k] = true;
+    if (now) flush(); else { clearTimeout(timer); timer = setTimeout(flush, 700); }
+    paint();
+  }
+  KEYS.forEach(function (k) {
+    var el = box[k];
+    if (!el) return;
+    if (el.tagName === "SELECT" || el.type === "checkbox") el.addEventListener("change", function () { edit(k, true); });
+    else {
+      el.addEventListener("input", function () { caps(el); edit(k, false); });
+      el.addEventListener("blur", function () { if (dirty[k]) flush(); });
+      el.addEventListener("click", function () { if (lockOf(k)) note(lockOf(k), true); });
+    }
+  });
+  window.addEventListener("message", function (e) {
+    if (e.source !== window.parent || !e.data) return;
+    var d = e.data;
+    if (d.type === "cb-cin-ack") {
+      var w = waiting[d.seq];
+      delete waiting[d.seq];
+      inflight = false;
+      if (!w) return;
+      w.keys.forEach(function (k) { if (ver[k] === w.vers[k]) dirty[k] = false; });
+      if (d.ok && d.cin && cin && d.cin.id === cin.id) cin = d.cin;
+      if (!d.ok) {
+        w.keys.forEach(function (k) { if (!dirty[k]) setVal(k, ((cin && cin.fields) || {})[k] || ""); });
+        paint(); note("Not saved: " + (d.error || "error"), true);
+      } else { paint(); var t = new Date(); note("Saved " + two(t.getHours()) + ":" + two(t.getMinutes()) + " \u00b7 " + status()); }
+      if (Object.keys(dirty).some(function (k) { return dirty[k]; })) flush();
+      return;
+    }
+    if (d.type === "cb-cin-submit-request") { doSubmit(); return; }   // the header's button
+    if (d.type === "cb-cin-submit-ack") {
+      subWait = false;
+      if (d.ok && d.cin && cin && d.cin.id === cin.id) {
+        var was = cin.status;
+        held = {}; cin = d.cin; paint();
+        note(cin.status === "CLOSED" ? "Approved & closed"
+             : was === "QA_PENDING" && cin.status === "OPEN" ? "Approved \u00b7 the note is back with production for the OK / NG qty"
+             : (cin.end_sent ? "Sent to Quality for closing" : "Sent to Quality") + " \u00b7 " + status());
+      }
+      else { paintSub(); note("Not sent: " + (d.error || "error"), true); }
+      return;
+    }
+    if (d.type !== "cb-data") return;
+    if (d.cin && d.cin.id) {
+      if (!cin || cin.id !== d.cin.id) { dirty = {}; ver = {}; sentVer = {}; held = {}; }
+      on = true; cin = d.cin;
+      Object.keys(held).forEach(function (k) { if (lockOf(k)) delete held[k]; });   // approved / closed meanwhile
+      REQA = cin.required_a || []; REQB = cin.required_b || []; REQS = cin.required_supplier || [];
+      P = cin.details_prefix || "";
+      paint();
+      if (!inflight) note(status());
+    } else if (d.cinError) note(d.cinError, true);
+    else if (d.cinLoading) note("Loading\u2026");
+  });
+  window.cbPdfName = function () {
+    return ["Change Information Note", cin && cin.no, cin && cin.line_name, cin && cin.date].filter(Boolean).join(" - ");
+  };
+})();
+</script>
+</body>
+
+</html>

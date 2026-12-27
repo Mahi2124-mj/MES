@@ -21,10 +21,14 @@
  * Access: any logged-in user; no role gating (operator + quality +
  *         production all benefit from visibility).
  * ───────────────────────────────────────────────────────────────── */
+import TrashIcon from "../components/TrashIcon";
 import { useRef, useEffect, useMemo, useState } from "react";
 import VideoProgressBar from "../components/VideoProgressBar";
 import { useAuth } from "../context/AuthContext";
 import PageTopbar from "../components/PageTopbar";
+import useZoneLineMachine from "../hooks/useZoneLineMachine";
+import DateInput from "../components/DateInput";
+import ZoneSelect from "../components/ZoneSelect";   // 25-Dec-2026: one zone = picked + fixed
 
 const API = "";
 
@@ -37,9 +41,29 @@ function api(path, token) {
   });
 }
 
+// 2026-11-20 — admin corrections (PUT / DELETE /api/lines/{line}/comments-admin/{id}).
+function apiSend(path, token, method, body) {
+  return fetch(API + path, {
+    method,
+    headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+  }).then(r => {
+    if (!r.ok) return r.text().then(t => { throw new Error(t || `HTTP ${r.status}`); });
+    return r.json();
+  });
+}
+
 // Local (plant) date.  toISOString() is UTC, which between 00:00 and 05:30 IST
 // still says yesterday — with a one-day default that would open on the wrong day.
-function todayISO() { return new Date().toLocaleDateString("en-CA"); }
+// 16-Dec-2026 (operator) — the PRODUCTION day, 08:30 -> 08:30: at 01:00 the page opens on yesterday, whose
+// B shift is still running.
+function todayISO() { return new Date(Date.now() - 8.5 * 3600e3).toLocaleDateString("en-CA"); }
+
+// 20-Nov-2026 — the table draws this many rows at a time ("Show more" adds
+// more).  It used to draw every row: 82,692 for 30 days of all lines, which
+// froze the LAN app ("not responding" → Close app).  Counts, charts and the
+// Excel / PDF exports still use every row.
+const ROW_STEP = 200;
 
 // 2026-06-09 — derive the video's own date + a playable cycle-video URL from a
 // row's part_code.  Video is only kept for CURRENT-date cycles (recorder
@@ -67,12 +91,16 @@ function videoUrlFor(r) {
 // timezone.  A row whose cycle is not in the log keeps its date (the part code
 // carries it) and shows no time, rather than passing the comment time off as
 // the capture time.
+// 16-Dec-2026 (operator) — Date = the PRODUCTION day (08:30 -> 08:30, the server's prod_date): a B-shift cycle at
+// 01:00 on 17-Dec, or a note typed then, shows under 16-Dec B shift. `ranOn` keeps the calendar date of the
+// capture for the tooltip.
 function captureOf(r) {
   if (r.video_ts) {
-    return { date: r.video_ts.slice(0, 10), time: r.video_ts.slice(11, 19), fromLog: true };
+    const ranOn = r.video_ts.slice(0, 10);
+    return { date: r.prod_date || ranOn, time: r.video_ts.slice(11, 19), fromLog: true, ranOn };
   }
-  const d = partDate(r.part_code) || r.record_date || (r.ts_local || "").slice(0, 10) || "";
-  return { date: d, time: "", fromLog: false };
+  const d = r.prod_date || partDate(r.part_code) || r.record_date || (r.ts_local || "").slice(0, 10) || "";
+  return { date: d, time: "", fromLog: false, ranOn: "" };
 }
 function fmtDate(iso) {                 // "2026-09-19" -> "19-09-2026"
   const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso || "");
@@ -121,7 +149,20 @@ function pdfText(v) {
 export default function CommentsHistory() {
   // Player element, so the always-visible progress bar can read its time.
   const vidRef = useRef(null);
-  const { token, canAccessModule } = useAuth() || {};
+  const { token, canAccessModule, isAdmin } = useAuth() || {};
+  // 2026-11-20 — operator: admin may edit all data, past included.
+  const editRow = (r) => {
+    const t = window.prompt(`Edit this ${r.type === "NG-Remark" ? "NG remark" : "comment"} (admin):`, r.text || "");
+    if (t == null) return;
+    if (!t.trim()) { alert("Text cannot be empty. Use 🗑 to delete it."); return; }
+    apiSend(`/api/lines/${r.line_id}/comments-admin/${r.id}`, token, "PUT", { type: r.type, text: t })
+      .then(() => refresh()).catch(e => alert("Save failed: " + (e.message || e)));
+  };
+  const deleteRow = (r) => {
+    if (!window.confirm(`Delete this ${r.type === "NG-Remark" ? "NG remark" : "comment"}?\n\n"${(r.text || "").slice(0, 200)}"\n\nThe old text is kept in the admin log.`)) return;
+    apiSend(`/api/lines/${r.line_id}/comments-admin/${r.id}?type=${encodeURIComponent(r.type)}`, token, "DELETE")
+      .then(() => refresh()).catch(e => alert("Delete failed: " + (e.message || e)));
+  };
   const canComments = canAccessModule ? canAccessModule("comments-history", "comments") : true;
   const canPareto   = canAccessModule ? canAccessModule("comments-history", "pareto")   : true;
 
@@ -142,6 +183,9 @@ export default function CommentsHistory() {
   const [lineId,   setLineId]   = useState(0);          // 0 = all lines
   const [shift,    setShift]    = useState("");
   const [partCode, setPartCode] = useState("");
+  // 16-Nov-2026 — the Machine filter holds a machine_no and lists only the
+  // selected line's machines (zone → line → machine_no).  It used to load
+  // /api/plc-configs/, which the API does not have, so it was always empty.
   const [machineId, setMachineId] = useState("");
   const [q,        setQ]        = useState("");
   // Cycle-time band filter: show/export only cycles whose CT falls between
@@ -153,10 +197,15 @@ export default function CommentsHistory() {
   const [summary,  setSummary]  = useState(null);
 
   const [zones,   setZones]   = useState([]);
+  // 20-Nov-2026 — a login that sees ONE zone opens on that zone (it opened on
+  // "All zones", so the operator had to pick the zone every time).  The first
+  // load waits for the zone list so it is already scoped.
+  const [zonesReady,  setZonesReady]  = useState(false);
+  const [defaultZone, setDefaultZone] = useState(0);
   const [lines,   setLines]   = useState([]);
-  const [machines, setMachines] = useState([]);
+  const { machines } = useZoneLineMachine(token, { line: lineId });
   const [rows,    setRows]    = useState([]);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [error,   setError]   = useState("");
   const [lastFetch, setLastFetch] = useState(null);
   const [videoRow,  setVideoRow]  = useState(null);   // row whose video popup is open
@@ -170,11 +219,8 @@ export default function CommentsHistory() {
     api("/api/zones/", token).then(d => {
       const arr = Array.isArray(d) ? d : (d.data || d.zones || []);
       setZones(arr);
-    }).catch(() => {});
-    api("/api/plc-configs/", token).then(d => {
-      const arr = Array.isArray(d) ? d : (d.data || []);
-      setMachines(arr.filter(m => m.parent_plc_id));
-    }).catch(() => {});
+      if (arr.length === 1) { setDefaultZone(arr[0].id); setZoneId(arr[0].id); }
+    }).catch(() => {}).finally(() => setZonesReady(true));
   }, [token]);
 
   // 2026-10-28 — request ids: an older, slower response must never overwrite
@@ -192,9 +238,13 @@ export default function CommentsHistory() {
     });
     if (shift)     params.set("shift_name", shift);
     if (partCode)  params.set("part_code",  partCode);
-    if (machineId) params.set("machine_id", machineId);
+    if (machineId) params.set("machine_no", machineId);
     if (q)         params.set("q",          q);
     const ln = Number(lineId) || 0;
+    // 20-Nov-2026 — the zone is filtered by the server (it was dropped in the
+    // browser after downloading every line).
+    const zn = ln ? 0 : (Number(zoneId) || 0);
+    if (zn) params.set("zone_id", String(zn));
     api(`/api/lines/${ln}/comments-history?${params.toString()}`, token)
       .then(d => { if (my !== reqSeq.current) return; setRows(d.rows || []); setLastFetch(new Date()); })
       .catch(e => { if (my === reqSeq.current) setError(String(e.message || e)); })
@@ -203,13 +253,14 @@ export default function CommentsHistory() {
     // over target, and how many carried a comment.
     const sp = new URLSearchParams({ date_from: dateFrom, date_to: dateTo });
     if (shift) sp.set("shift_name", shift);
+    if (zn)    sp.set("zone_id", String(zn));
+    // 2026-12-21: a process picked -> its own cycles / over target / comments (Upper Rail showed 0 %)
+    if (machineId && ln) sp.set("machine_no", machineId);
     api(`/api/lines/${ln}/comments-summary?${sp.toString()}`, token)
       .then(d => { if (my === reqSeq.current) setSummary(d); })
       .catch(() => { if (my === reqSeq.current) setSummary(null); });
   };
 
-  // Auto-load on mount
-  useEffect(() => { refresh(); /* eslint-disable-next-line */ }, []);
 
   // Pareto fetch — recorded conditions (comments + NG remarks) grouped by base.
   const refreshPareto = () => {
@@ -217,7 +268,7 @@ export default function CommentsHistory() {
     setPLoading(true);
     const params = new URLSearchParams({ date_from: dateFrom, date_to: dateTo });
     if (shift)          params.set("shift_name", shift);
-    if (machineId)      params.set("machine_id", String(machineId));
+    if (machineId)      params.set("machine_no", String(machineId));
     if (Number(zoneId)) params.set("zone_id", String(Number(zoneId)));
     const ln = Number(lineId) || 0;   // 0 = all lines (line_id is in the path)
     api(`/api/lines/${ln}/comments-pareto?${params.toString()}`, token)
@@ -230,16 +281,20 @@ export default function CommentsHistory() {
   // not filtered as per selection" — the dropdowns showed YNC-SS / A shift while
   // the list and Pareto still held the page-open load of every line, because
   // nothing re-fetched until Apply was pressed).  Text fields wait 600 ms.
-  const firstFilterRun = useRef(true);
+  // 20-Nov-2026 — the first load runs once the zone list is in (a one-zone
+  // login already has its zone set by then), at once; later changes wait 600 ms.
+  const firstLoad = useRef(true);
   useEffect(() => {
-    if (firstFilterRun.current) { firstFilterRun.current = false; return undefined; }
-    const t = setTimeout(() => { refresh(); if (tab === "pareto") refreshPareto(); }, 600);
+    if (!zonesReady) return undefined;
+    const wait = firstLoad.current ? 0 : 600;
+    firstLoad.current = false;
+    const t = setTimeout(() => { refresh(); if (tab === "pareto") refreshPareto(); }, wait);
     return () => clearTimeout(t);
     /* eslint-disable-next-line */
-  }, [dateFrom, dateTo, shift, partCode, machineId, q, lineId, zoneId]);
+  }, [zonesReady, dateFrom, dateTo, shift, partCode, machineId, q, lineId, zoneId]);
   // Reload the Pareto when its tab opens (Apply re-runs it for filter changes).
   useEffect(() => {
-    if (tab === "pareto") refreshPareto();
+    if (zonesReady && tab === "pareto") refreshPareto();
     /* eslint-disable-next-line */
   }, [tab]);
 
@@ -248,7 +303,7 @@ export default function CommentsHistory() {
   // A specific Line is already filtered by the backend query.
   const displayRows = useMemo(() => {
     let out = rows;
-    if (!Number(lineId) && Number(zoneId)) {
+    if (!Number(lineId) && Number(zoneId) && lines.length) {
       const zids = new Set(
         lines.filter(l => String(l.zone_id) === String(zoneId)).map(l => l.id));
       out = out.filter(r => zids.has(r.line_id));
@@ -261,6 +316,12 @@ export default function CommentsHistory() {
     if (hi != null && !Number.isNaN(hi)) out = out.filter(r => r.cycle_time != null && r.cycle_time <= hi);
     return out;
   }, [rows, lineId, zoneId, lines, ctMin, ctMax]);
+
+  // How many table rows are drawn (see ROW_STEP); back to one step whenever
+  // the rows change.
+  const [showN, setShowN] = useState(ROW_STEP);
+  const [showFor, setShowFor] = useState(displayRows);
+  if (showFor !== displayRows) { setShowFor(displayRows); setShowN(ROW_STEP); }
 
   // Cycle-time distribution of the rows on screen — 10 buckets across the
   // observed CT range, so the operator can see where the mass sits and then
@@ -375,6 +436,15 @@ export default function CommentsHistory() {
     bars.forEach((b, i) => {
       g.beginPath(); g.arc(xC(i), yPct(b.cum_pct), 3, 0, Math.PI * 2); g.fill();
     });
+    // 2026-12-16: the cumulative % at each point, as on the screen (above it, or below where it meets the count)
+    g.font = "bold 10px Segoe UI, system-ui, sans-serif"; g.textAlign = "center";
+    g.lineJoin = "round"; g.lineWidth = 3; g.strokeStyle = "#ffffff"; g.fillStyle = "#dc2626";
+    bars.forEach((b, i) => {
+      const cy = yPct(b.cum_pct), cnt = yCount(b.count) - 4;
+      const y = Math.abs((cy - 7) - cnt) < 11 ? cy + 15 : cy - 7;
+      const t = (Number(b.cum_pct) || 0) + "%";
+      g.strokeText(t, xC(i), y); g.fillText(t, xC(i), y);
+    });
     g.lineWidth = 1; g.textAlign = "left";
     return cv.toDataURL("image/png");
   };
@@ -439,13 +509,13 @@ export default function CommentsHistory() {
     [lines, zoneId]);
   const machineNameById = useMemo(() => {
     const m = new Map();
-    machines.forEach(x => m.set(x.id, x.machine_name || `M${x.id}`));
+    machines.forEach(x => m.set(x.machine_no, x.label));
     return m;
   }, [machines]);
 
   // Human label for the current Pareto scope (driven by the filter bar).
   const paretoScope =
-      machineId       ? (machineNameById.get(Number(machineId)) || `Machine ${machineId}`)
+      machineId       ? (machineNameById.get(machineId) || `Machine ${machineId}`)
     : Number(lineId)  ? (lineNameById.get(Number(lineId)) || "—")
     : Number(zoneId)  ? (((zones.find(z => String(z.id) === String(zoneId)) || {}).zone_name) || `Zone ${zoneId}`)
     :                   "All machines · lines · zones";
@@ -505,7 +575,7 @@ export default function CommentsHistory() {
       : Number(zoneId) ? ((zones.find(z => String(z.id) === String(zoneId)) || {}).zone_name
                           || `Zone ${zoneId}`)
       : "All lines",
-    machineId ? (machineNameById.get(Number(machineId)) || `Machine ${machineId}`) : null,
+    machineId ? (machineNameById.get(machineId) || `Machine ${machineId}`) : null,
     (ctMin || ctMax) ? `Cycle time ${ctMin || "0"}-${ctMax || "any"}s` : null,
     partCode ? `Part ${partCode}` : null,
     q ? `Search "${q}"` : null,
@@ -519,7 +589,7 @@ export default function CommentsHistory() {
     ...(summary ? [
       ["Total parts",                                    summary.total_parts || 0],
       [`Over target (${summary.over_target_pct ?? 0}%)`, summary.over_target || 0],
-      [`Commented (${summary.commented_pct ?? 0}%)`,     summary.comments    || 0],
+      [`Commented (${commentedPct(summary)}% of over target)`, commentedParts(summary)],
     ] : []),
   ];
 
@@ -530,7 +600,7 @@ export default function CommentsHistory() {
     : (() => {
         const pp = new URLSearchParams({ date_from: dateFrom, date_to: dateTo });
         if (shift)          pp.set("shift_name", shift);
-        if (machineId)      pp.set("machine_id", String(machineId));
+        if (machineId)      pp.set("machine_no", String(machineId));
         if (Number(zoneId)) pp.set("zone_id", String(Number(zoneId)));
         return api(`/api/lines/${Number(lineId) || 0}/comments-pareto?${pp.toString()}`, token)
           .then(d => { setPareto(d); return d; })
@@ -586,14 +656,15 @@ export default function CommentsHistory() {
     }));
   };
 
-  // Pareto tab's own button: just the ranking and its chart.
-  const exportParetoXlsx = () => {
-    const items = (pareto && pareto.items) || [];
+  // Pareto tab's own button: just the ranking and its chart.  2026-12-12: `m` = one model's Pareto (YWD_SS OTR / INR).
+  const exportParetoXlsx = (m) => {
+    const items = (m ? m.items : (pareto && pareto.items)) || [];
     if (!items.length) return;
-    const name = `pareto_${dateFrom}_to_${dateTo}.xlsx`;
-    runExport("pareto", () => postXlsx({
+    const name = `pareto_${m ? m.key + "_" : ""}${dateFrom}_to_${dateTo}.xlsx`;
+    const scope = m ? `${paretoScope} · ${m.label}` : paretoScope;
+    runExport(m ? `pareto-${m.key}` : "pareto", () => postXlsx({
       kind: "pareto", title: "Problem Pareto", filters: filterText(), filename: name,
-      pareto: items, pareto_scope: paretoScope,
+      pareto: items, pareto_scope: scope,
       charts: [{ title: "Problem Pareto", png: drawParetoPng(items) }].filter(c => c.png),
     }).then(blob => saveBlob(blob, name)));
   };
@@ -761,34 +832,35 @@ export default function CommentsHistory() {
                        gap: 10, marginBottom: 12 }}>
           <div>
             <label style={lbl}>From</label>
-            <input type="date" value={dateFrom}
+            <DateInput value={dateFrom}
                    onChange={e => setDateFrom(e.target.value)}
                    style={{ ...inp, width: "100%" }} />
           </div>
           <div>
             <label style={lbl}>To</label>
-            <input type="date" value={dateTo}
+            <DateInput value={dateTo}
                    onChange={e => setDateTo(e.target.value)}
                    style={{ ...inp, width: "100%" }} />
           </div>
           <div>
             <label style={lbl}>Zone</label>
-            <select value={zoneId}
-                    onChange={e => { setZoneId(e.target.value); setLineId(0); }}
+            <ZoneSelect allValue={0} value={zoneId}
+                    onChange={e => { setZoneId(e.target.value); setLineId(0); setMachineId(""); }}
                     style={{ ...inp, width: "100%" }}>
-              <option value={0}>All zones</option>
+              {zones.length !== 1 && <option value={0}>All zones</option>}
               {zones.map(z => (
                 <option key={z.id} value={z.id}>
                   {z.zone_name || `Zone ${z.id}`}
                 </option>
               ))}
-            </select>
+            </ZoneSelect>
           </div>
           <div>
             <label style={lbl}>Line</label>
-            <select value={lineId} onChange={e => setLineId(e.target.value)}
+            <select value={lineId} onChange={e => { setLineId(e.target.value); setMachineId(""); }}
+                    disabled={!Number(zoneId)} title={Number(zoneId) ? "" : "Pick a zone first"}
                     style={{ ...inp, width: "100%" }}>
-              <option value={0}>All lines</option>
+              <option value={0}>{Number(zoneId) ? "All lines" : "All lines (pick a zone)"}</option>
               {filteredLines.map(l => (
                 <option key={l.id} value={l.id}>
                   {l.line_name || "—"}
@@ -809,11 +881,13 @@ export default function CommentsHistory() {
           <div>
             <label style={lbl}>Machine</label>
             <select value={machineId} onChange={e => setMachineId(e.target.value)}
+                    disabled={!Number(lineId)}
+                    title={Number(lineId) ? "" : "Pick a line first"}
                     style={{ ...inp, width: "100%" }}>
-              <option value="">All</option>
-              {machines.map(m => (
-                <option key={m.id} value={m.id}>
-                  {m.machine_name || `M${m.id}`}
+              <option value="">{Number(lineId) ? "All" : "All (pick a line)"}</option>
+              {machines.filter(m => m.machine_no).map(m => (
+                <option key={m.id} value={m.machine_no}>
+                  {m.label}
                 </option>
               ))}
             </select>
@@ -849,12 +923,12 @@ export default function CommentsHistory() {
                   disabled={loading} style={btnPri}>
             {loading ? "Loading…" : "Apply filters"}
           </button>
-          <button onClick={exportXlsx} disabled={!displayRows.length || !!exporting}
+          <button data-export onClick={exportXlsx} disabled={!displayRows.length || !!exporting}
                   style={{ ...btnSec, opacity: exporting && exporting !== "xlsx" ? 0.6 : 1 }}
                   title="Excel workbook — Comments, Pareto and Summary sheets, both charts">
             {exporting === "xlsx" ? "Preparing…" : `⤓ Excel (${displayRows.length})`}
           </button>
-          <button onClick={exportPdf} disabled={!displayRows.length || !!exporting}
+          <button data-export onClick={exportPdf} disabled={!displayRows.length || !!exporting}
                   style={{ ...btnSec, background: "#dc2626",
                            opacity: exporting && exporting !== "pdf" ? 0.6 : 1 }}
                   title="PDF report — summary, both charts, Pareto and the comment table">
@@ -863,7 +937,7 @@ export default function CommentsHistory() {
           <button
             onClick={() => {
               setDateFrom(todayISO()); setDateTo(todayISO());
-              setLineId(0); setShift(""); setPartCode("");
+              setZoneId(defaultZone); setLineId(0); setShift(""); setPartCode("");
               setMachineId(""); setQ(""); setCtMin(""); setCtMax("");
             }}
             style={{ ...btnPri, background: "#94a3b8" }}>
@@ -906,8 +980,9 @@ export default function CommentsHistory() {
             <Stat label="Total parts" value={(summary.total_parts || 0).toLocaleString("en-IN")} color="#0f172a" />
             <Stat label={`Over target (${summary.over_target_pct ?? 0}%)`}
                   value={(summary.over_target || 0).toLocaleString("en-IN")} color="#b45309" />
-            <Stat label={`Commented (${summary.commented_pct ?? 0}%)`}
-                  value={(summary.comments || 0).toLocaleString("en-IN")} color="#2563eb" />
+            <Stat label={`Commented (${commentedPct(summary)}% of over target)`}
+                  value={commentedParts(summary).toLocaleString("en-IN")} color="#2563eb"
+                  title={`Over-target parts with a comment (each part once). Comments typed in all: ${(summary.comments || 0).toLocaleString("en-IN")}`} />
           </>
         )}
       </div>
@@ -997,7 +1072,7 @@ export default function CommentsHistory() {
                          : "No comments found for the selected filters."}
                 </td></tr>
               )}
-              {displayRows.map((r, i) => {
+              {displayRows.slice(0, showN).map((r, i) => {
                 const isNg = r.type === "NG-Remark";
                 return (
                   <tr key={`${r.type}_${r.id}_${i}`}
@@ -1005,7 +1080,7 @@ export default function CommentsHistory() {
                                background: isNg ? "#fef2f2" : "#fff" }}>
                     {(() => {
                       const cap = captureOf(r);
-                      const tip = (cap.fromLog ? "Video captured " + fmtDate(cap.date) + " "
+                      const tip = (cap.fromLog ? "Video captured " + fmtDate(cap.ranOn) + " "
                                     + fmtTime(cap.time)
                                   : "This cycle is not in the cycle log, so its capture "
                                     + "time is unknown")
@@ -1033,6 +1108,18 @@ export default function CommentsHistory() {
                     <td style={{ ...td(), maxWidth: 400, wordBreak: "break-word",
                                  whiteSpace: "pre-wrap" }}>
                       {r.text}
+                      {isAdmin && (
+                        <span style={{ whiteSpace: "nowrap", marginLeft: 6 }}>
+                          <button onClick={() => editRow(r)} title="Admin: edit this text"
+                                  style={{ padding: "1px 6px", fontSize: 11, border: "1px solid #c4b5fd",
+                                           background: "#f5f3ff", color: "#6d28d9", borderRadius: 4,
+                                           cursor: "pointer", marginRight: 4 }}>✎</button>
+                          <button data-delete onClick={() => deleteRow(r)} title="Admin: delete (old text is kept in the admin log)"
+                                  style={{ padding: "1px 6px", fontSize: 11, border: "1px solid #fecaca",
+                                           background: "#fef2f2", color: "#b91c1c", borderRadius: 4,
+                                           cursor: "pointer" }}><TrashIcon /></button>
+                        </span>
+                      )}
                     </td>
                     <td style={td()}>{r.author || "—"}</td>
                     <td style={td()}>{r.leader_name || "—"}</td>
@@ -1054,6 +1141,22 @@ export default function CommentsHistory() {
               })}
             </tbody>
           </table>
+          {displayRows.length > showN && (
+            <div style={{ padding: "10px 14px", borderTop: "1px solid #e2e8f0",
+                          display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap",
+                          fontSize: 12.5, color: "#334155", background: "#f8fafc" }}>
+              <span>
+                Showing {showN.toLocaleString("en-IN")} of {displayRows.length.toLocaleString("en-IN")} rows
+                · counts and charts use all rows
+              </span>
+              <button onClick={() => setShowN(n => n + 500)}
+                      style={{ padding: "4px 12px", fontSize: 12, fontWeight: 700,
+                               border: "1px solid #cbd5e1", background: "#fff",
+                               color: "#1e293b", borderRadius: 6, cursor: "pointer" }}>
+                Show 500 more
+              </button>
+            </div>
+          )}
         </div>
       </div>
       </>
@@ -1062,9 +1165,21 @@ export default function CommentsHistory() {
       {/* ── Pareto module ─────────────────────────────────── */}
       {tab === "pareto" && canPareto && (
         <>
-          <ParetoPanel data={pareto} loading={pLoading} card={card} scope={paretoScope}
-                       onExport={exportParetoXlsx} exporting={exporting === "pareto"}
-                       busy={!!exporting} />
+          {/* 2026-12-12 (operator): YWD_SS has one Pareto per model — its comments end with (OTR) / (INR); older ones
+              are put under the model of their cycle.  Other lines: one Pareto, as before. */}
+          {pareto && Array.isArray(pareto.models) && pareto.models.length ? (
+            pareto.models.map(m => (
+              <div key={m.key} data-pareto-model={m.key}>
+                <ParetoPanel data={m} loading={pLoading} card={card} scope={`${paretoScope} · ${m.label}`}
+                             onExport={() => exportParetoXlsx(m)} exporting={exporting === `pareto-${m.key}`}
+                             busy={!!exporting} />
+              </div>
+            ))
+          ) : (
+            <ParetoPanel data={pareto} loading={pLoading} card={card} scope={paretoScope}
+                         onExport={() => exportParetoXlsx()} exporting={exporting === "pareto"}
+                         busy={!!exporting} />
+          )}
         </>
       )}
 
@@ -1101,9 +1216,23 @@ export default function CommentsHistory() {
   );
 }
 
-function Stat({ label, value, color }) {
+// 2026-12-14 (operator: "Commented % over target ke hisaab se kar de"): the comments as a share of the
+// OVER-TARGET parts, not of all parts (the API's commented_pct is of all parts).  0 when nothing was over target.
+// 2026-12-23 (operator: "over target part par comment 100% se jyda kaise"): the OVER-TARGET PARTS that carry a
+// comment, each part once (API commented_over) - a second comment on a part or a comment on a part within target
+// no longer counts, so it never passes 100 %.  Older API without the field: the comment count, as before.
+function commentedParts(s) {
+  return Number(s?.commented_over ?? s?.comments) || 0;
+}
+
+function commentedPct(s) {
+  const o = Number(s?.over_target) || 0;
+  return o ? Math.round(Math.min(commentedParts(s), o) * 10000 / o) / 100 : 0;
+}
+
+function Stat({ label, value, color, title }) {
   return (
-    <div style={{ display: "flex", flexDirection: "column" }}>
+    <div style={{ display: "flex", flexDirection: "column" }} title={title}>
       <span style={{ fontSize: 10, color: "#64748b", textTransform: "uppercase",
                      letterSpacing: ".05em", fontWeight: 700 }}>{label}</span>
       <span style={{ fontSize: 24, fontWeight: 800, color }}>{value}</span>
@@ -1164,8 +1293,41 @@ function ParetoPanel({ data, loading, card, scope, onExport, exporting, busy }) 
   const xC = i => padL + slot * i + slot / 2;
   const yCount = c => padT + plotH * (1 - c / maxCount);
   const yPct   = p => padT + plotH * (1 - p / 100);
-  const trunc  = (s, k = 16) => (s.length > k ? s.slice(0, k - 1) + "…" : s);
   const cumPts = bars.map((b, i) => `${xC(i)},${yPct(b.cum)}`).join(" ");
+  // 2026-11-20 (operator: "name bada hone par cut off ho jata hai — double line
+  // me kar de, font adjustment ke saath, agal-bagal wale me na ghuse").  A label
+  // that does not fit on one line is split into two at the word gap nearest its
+  // middle; only if it still does not fit is the font made smaller (9 → 7), and
+  // only then is it cut with "…".  "Fit" = the label's own diagonal lane: it must
+  // stay above the chart's bottom edge and right of the left edge (the first
+  // bars), and two lines at ≤ 9 px take ~21 of the ≥ 42 units between two lanes,
+  // so it never runs into the neighbouring label.  Full name on hover.
+  const SIN40 = Math.sin(40 * Math.PI / 180), COS40 = Math.cos(40 * Math.PI / 180);
+  const CHAR_W = 0.62;                                   // average capital width / font size
+  const splitTwo = (txt) => {
+    const words = txt.split(" ");
+    if (words.length < 2) return [txt];
+    let best = null;
+    for (let k = 1; k < words.length; k++) {
+      const a = words.slice(0, k).join(" "), b = words.slice(k).join(" ");
+      const m = Math.max(a.length, b.length);
+      if (!best || m < best.m) best = { a, b, m };
+    }
+    return [best.a, best.b];
+  };
+  const fitLabel = (name, i) => {
+    const txt = String(name || "").trim().replace(/\s+/g, " ");
+    const room = Math.min((padB - 28) / SIN40, (xC(i) - 4) / COS40);
+    const fits = (ls, f) => Math.max(...ls.map(l => l.length)) * CHAR_W * f <= room;
+    let lines = fits([txt], 9) ? [txt] : splitTwo(txt);
+    let f = 9;
+    while (f > 7 && !fits(lines, f)) f -= 0.5;
+    if (!fits(lines, f)) {
+      const max = Math.max(4, Math.floor(room / (CHAR_W * f)));
+      lines = lines.map(l => (l.length > max ? l.slice(0, max - 1) + "…" : l));
+    }
+    return { lines, f };
+  };
 
   return (
     <div>
@@ -1180,7 +1342,7 @@ function ParetoPanel({ data, loading, card, scope, onExport, exporting, busy }) 
           <Stat label="Distinct problems"
                 value={(data && data.distinct) != null ? data.distinct : all.length} color="#2563eb" />
           {onExport && (
-            <button onClick={onExport} disabled={!all.length || busy}
+            <button data-export onClick={onExport} disabled={!all.length || busy}
                     title="The full ranking and its chart as an Excel workbook"
                     style={{ alignSelf: "center", padding: "8px 18px", borderRadius: 6,
                              border: "none", background: "#16a34a", color: "#fff",
@@ -1229,9 +1391,19 @@ function ParetoPanel({ data, loading, card, scope, onExport, exporting, busy }) 
                           fill={b._others ? "#cbd5e1" : (vital ? "#2563eb" : "#93c5fd")} />
                     <text x={xC(i)} y={yCount(b.count) - 4} fontSize="9" fill="#334155"
                           textAnchor="middle" fontWeight="700">{b.count}</text>
-                    <text x={xC(i)} y={padT + plotH + 12} fontSize="9" fill="#475569"
-                          textAnchor="end"
-                          transform={`rotate(-40 ${xC(i)} ${padT + plotH + 12})`}>{trunc(b.name)}</text>
+                    {(() => {
+                      const lab = fitLabel(b.name, i);
+                      const y0 = padT + plotH + 12;
+                      return (
+                        <text x={xC(i)} y={y0} fontSize={lab.f} fill="#475569" textAnchor="end"
+                              transform={`rotate(-40 ${xC(i)} ${y0})`}>
+                          <title>{b.name}</title>
+                          {lab.lines.map((ln, k) => (
+                            <tspan key={k} x={xC(i)} dy={k === 0 ? 0 : +(lab.f * 1.15).toFixed(2)}>{ln}</tspan>
+                          ))}
+                        </text>
+                      );
+                    })()}
                   </g>
                 );
               })}
@@ -1240,6 +1412,16 @@ function ParetoPanel({ data, loading, card, scope, onExport, exporting, busy }) 
               {bars.map((b, i) => (
                 <circle key={i} cx={xC(i)} cy={yPct(b.cum)} r="3" fill="#ef4444" />
               ))}
+              {/* 2026-12-16 (operator: "percentage wali red line par data label laga de"): the cumulative % at each
+                  point — above it, or below it where it would sit on the bar's count; white halo over a bar */}
+              {bars.map((b, i) => {
+                const cy = yPct(b.cum), cnt = yCount(b.count) - 4;
+                const y = Math.abs((cy - 6) - cnt) < 10 ? cy + 14 : cy - 6;
+                return (
+                  <text key={`p${i}`} x={xC(i)} y={y} fontSize="9" fontWeight="700" fill="#dc2626" textAnchor="middle"
+                        stroke="#fff" strokeWidth="3" strokeLinejoin="round" paintOrder="stroke">{b.cum}%</text>
+                );
+              })}
             </svg>
           </div>
 

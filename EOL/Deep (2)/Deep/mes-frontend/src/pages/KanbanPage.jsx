@@ -19,6 +19,7 @@ import { api } from "../api/client";
 import AIAssistant from "../components/AIAssistant";
 import PageTopbar from "../components/PageTopbar";
 import LineSelect from "../components/LineSelect";
+import DateInput from "../components/DateInput";
 
 const WINDOWS = [
   { key: "12pm",    label: "12 PM",      api: "12PM"    },
@@ -150,7 +151,7 @@ function DashboardTab({ token, showToast }) {
           </LineSelect>
         </Field>
         <Field label="Date">
-          <input type="date" value={onDate} onChange={e => setOnDate(e.target.value)} style={glassSelect} />
+          <DateInput value={onDate} onChange={e => setOnDate(e.target.value)} style={glassSelect} />
         </Field>
         <button onClick={load} style={glassBtn}>↻ {loading ? "…" : "Refresh"}</button>
         <button onClick={async () => {
@@ -416,7 +417,7 @@ function LinksTab({ token, showToast, isAdmin }) {
                 <td style={{ ...tdStyle, textAlign: "right" }}>{l.packing_std_qty}</td>
                 {isAdmin && (
                   <td style={tdStyle}>
-                    <button onClick={() => unlink(l.id)} style={{ ...glassBtn, padding: "4px 10px", fontSize: 11, color: "#dc2626", borderColor: "#fecaca" }}>Remove</button>
+                    <button data-delete onClick={() => unlink(l.id)} style={{ ...glassBtn, padding: "4px 10px", fontSize: 11, color: "#dc2626", borderColor: "#fecaca" }}>Remove</button>
                   </td>
                 )}
               </tr>
@@ -497,7 +498,7 @@ function PartsTab({ token, showToast, isAdmin }) {
               <input value={lineName} onChange={e => setLineName(e.target.value)}
                      placeholder="YNC-SS" style={{ ...glassSelect, width: 140 }} />
             </Field>
-            <button onClick={dlTemplate} style={glassBtn}>📄 Template</button>
+            <button data-export onClick={dlTemplate} style={glassBtn}>📄 Template</button>
             <button onClick={() => fileRef.current?.click()} style={glassBtn}>⬆ Import Excel</button>
             <input ref={fileRef} type="file" accept=".xlsx,.xls" onChange={handleImport} style={{ display: "none" }} />
           </>

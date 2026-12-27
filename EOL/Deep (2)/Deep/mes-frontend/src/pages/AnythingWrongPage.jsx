@@ -20,6 +20,7 @@ import { api } from "../api/client";
 import AIAssistant from "../components/AIAssistant";
 import PageTopbar from "../components/PageTopbar";
 import LineSelect from "../components/LineSelect";
+import { fmtDateTime } from "../utils/dateFmt";
 
 const SEVERITY_COLOR = {
   high:   "#dc2626",
@@ -103,7 +104,7 @@ export default function AnythingWrongPage() {
       {/* Hero (title moved into PageTopbar) */}
       <div style={{ padding: "14px 48px 20px", background: "#fff", borderBottom: "1px solid #e2e8f0" }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "start", gap: 24, flexWrap: "wrap" }}>
-          <div style={{ flex: 1, minWidth: 360 }}>
+          <div style={{ flex: 1, minWidth: "min(360px, 100%)" }}>
             <div style={{ fontSize: 13, color: "#64748b" }}>
               {totalIssues > 0 ? `🔴 ${totalIssues} open issue${totalIssues!==1?'s':''} across the floor` : "✅ All clear"}
             </div>
@@ -230,7 +231,7 @@ export default function AnythingWrongPage() {
                         fontSize: 10, fontWeight: 700, letterSpacing: ".05em",
                       }}>{meta.label}</span>
                       <div style={{ fontSize: 10, color: "#94a3b8", marginTop: 4, fontFamily: "monospace" }}>
-                        {it.fired_at ? new Date(it.fired_at).toLocaleString() : "—"}
+                        {it.fired_at ? fmtDateTime(it.fired_at, { sec: true }) : "—"}
                       </div>
                     </div>
                   </div>

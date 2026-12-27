@@ -1,0 +1,14 @@
+[Unit]
+Description=Vendor stick: USB network card towards the laptop
+After=systemd-modules-load.service sys-kernel-config.mount
+Before=network-pre.target dnsmasq.service nginx.service
+Wants=network-pre.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/opt/vendor-stick/usb-gadget.sh start
+ExecStop=/opt/vendor-stick/usb-gadget.sh stop
+
+[Install]
+WantedBy=multi-user.target

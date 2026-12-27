@@ -1,0 +1,13 @@
+[Unit]
+Description=Robot Teach Log - Recliner teach-mode count (PLC, read-only) + biometric punch -> teaching person, page on :7495
+After=network-online.target
+[Service]
+Type=simple
+ExecStart=/home/server/teach_log_run.sh
+Nice=10
+MemoryMax=512M
+Restart=always
+RestartSec=20
+TimeoutStopSec=10
+[Install]
+WantedBy=default.target

@@ -1,0 +1,362 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SWCT Monitoring Checksheet</title>
+    <style>
+        * {
+            box-sizing: border-box;
+            font-family: "Arial", sans-serif;
+        }
+
+        body {
+            background: #f4f4f4;
+            margin: 0;
+            padding: 15px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+
+        .toolbar {
+            width: 100%;
+            max-width: 1300px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            background: #fff;
+            padding: 12px 20px;
+            border: 1px solid #ccc;
+            margin-bottom: 15px;
+            box-shadow: 0 2px 5px rgba(0, 0, 0, 0.1);
+        }
+
+        .toolbar button {
+            padding: 6px 16px;
+            font-weight: bold;
+            cursor: pointer;
+            border: 1px solid #333;
+            margin-left: 8px;
+        }
+
+        .page-container {
+            width: 1300px;
+            background: #fff;
+            padding: 15px;
+            border: 2px solid #000;
+            box-shadow: 0 4px 10px rgba(0, 0, 0, 0.15);
+            font-size: 12px;
+        }
+
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            border: 2px solid #000;
+            table-layout: fixed;
+        }
+
+        th,
+        td {
+            border: 1px solid #000;
+            padding: 4px;
+            vertical-align: middle;
+            text-align: center;
+        }
+
+        .left-align {
+            text-align: left;
+            padding-left: 8px;
+        }
+
+        .right-align {
+            text-align: right;
+            padding-right: 8px;
+        }
+
+        .bold {
+            font-weight: bold;
+        }
+
+        .bg-light {
+            background-color: #f4f4f4;
+        }
+
+        .title-text {
+            font-size: 18px;
+            text-align: left;
+            padding-left: 10px;
+            color: #b30000;
+        }
+
+        .sub-title {
+            font-size: 16px;
+            text-align: left;
+            padding-left: 10px;
+            text-decoration: underline;
+        }
+
+        /* Input fields */
+        .inp-trans {
+            width: 100%;
+            height: 100%;
+            border: none;
+            outline: none;
+            background: transparent;
+            font-size: 12px;
+            font-family: inherit;
+            text-align: center;
+        }
+
+        .inp-left {
+            text-align: left;
+            padding-left: 5px;
+        }
+
+        .inp-trans:focus {
+            background-color: #fff9c4;
+        }
+
+        /* Circle Checkbox */
+        .circle-cell {
+            cursor: pointer;
+        }
+
+        .circle-cell:hover {
+            background-color: #eee;
+        }
+
+        .circle-btn {
+            width: 16px;
+            height: 16px;
+            border: 1.5px solid #222;
+            border-radius: 50%;
+            margin: 0 auto;
+            background-color: transparent;
+            transition: background-color 0.1s;
+        }
+
+        /* Fill Class Triggered via JS */
+        .circle-btn.filled {
+            background-color: #111;
+        }
+
+        @media print {
+            body {
+                padding: 0;
+                background: #fff;
+            }
+
+            .toolbar {
+                display: none;
+            }
+
+            .page-container {
+                border: none;
+                box-shadow: none;
+                padding: 0;
+                width: 100%;
+                max-width: 100%;
+                margin-top: 0;
+            }
+
+            table {
+                -webkit-print-color-adjust: exact;
+                print-color-adjust: exact;
+            }
+
+            @page {
+                size: A4 landscape;
+                margin: 10mm;
+            }
+        }
+    </style>
+</head>
+
+<body>
+
+    <div class="toolbar">
+        <div>
+            <strong>SWCT MONITORING CHECKSHEET (LEGENDS FIXED)</strong>
+        </div>
+        <div>
+            <button onclick="location.reload()">Clear Data</button>
+            <button onclick="window.print()" style="background:#0056b3; color:#fff;">Print / Save PDF</button>
+        </div>
+    </div>
+
+    <div class="page-container">
+        <table>
+            <colgroup>
+                <col style="width: 3.5%;"> <!-- S.NO -->
+                <col style="width: 25.2%;"> <!-- PROCESS -->
+                <!-- 31 columns for days -->
+                <script>
+                    for (let i = 1; i <= 31; i++) document.write(`<col style="width: 2.3%;">`);
+                </script>
+            </colgroup>
+
+            <thead>
+                <tr style="height: 40px;">
+                    <td colspan="22" class="bold title-text">YOUR COMPANY DEVICE INDIA PVT. LTD.</td>
+                    <td colspan="3" class="bold right-align" style="font-size:14px;">LINE :-</td>
+                    <td colspan="8"><input type="text" class="inp-trans inp-left" style="font-size:14px;"></td>
+                </tr>
+                <tr style="height: 40px;">
+                    <td colspan="22" class="bold sub-title">DAILY STANDARD WORK MONITORING CHECK SHEET</td>
+                    <td colspan="3" class="bold right-align" style="font-size:14px;">MONTH :-</td>
+                    <td colspan="8"><input type="text" class="inp-trans inp-left" style="font-size:14px;"></td>
+                </tr>
+
+                <tr class="bg-light bold" style="height: 35px;">
+                    <td rowspan="2">S.NO</td>
+                    <td rowspan="2">PROCESS</td>
+                    <td colspan="31">DATE</td>
+                </tr>
+                <tr class="bg-light bold" style="height: 30px;">
+                    <script>
+                        for (let i = 1; i <= 31; i++) document.write(`<td>${i}</td>`);
+                    </script>
+                </tr>
+            </thead>
+
+            <tbody>
+                <script>
+                    // Exact 6 processes from Excel + 5 blank rows for adding extra processes manually
+                    const processes = [
+                        "UPPER RAIL GREASING",
+                        "LOCK MACH. & LOWER RAIL GREASING",
+                        "SEAT TRACK",
+                        "LIGHTER EJECTOR FITMENT & LWR PROTACTOR FITMENT",
+                        "MANUAL MOVEMENT & UPR PROTACTOR FITMENT",
+                        "HARNESS BKT ASSY & FINAL TESTING",
+                        "", "", "", "", ""
+                    ];
+
+                    processes.forEach((proc, index) => {
+                        let html = `<tr style="height: 38px;">
+            <td class="bold">${index + 1}</td>
+            <td class="left-align bold">${proc !== "" ? proc : `<input type="text" class="inp-trans inp-left">`}</td>`;
+
+                        // Injecting circles ONLY if the process name exists
+                        for (let i = 1; i <= 31; i++) {
+                            if (proc !== "") {
+                                html += `<td class="circle-cell" onclick="toggleFill(this)">
+                         <div class="circle-btn"></div>
+                       </td>`;
+                            } else {
+                                html += `<td></td>`;
+                            }
+                        }
+                        html += `</tr>`;
+                        document.write(html);
+                    });
+                </script>
+            </tbody>
+
+            <tfoot>
+                <!-- Checked By (Daily Signatures 1 to 31) -->
+                <tr style="height: 40px;">
+                    <td colspan="2" class="left-align bold">CHECKED BY :- SIGN ( ENGG / LINE LEADER )</td>
+                    <script>
+                        for (let i = 1; i <= 31; i++) document.write(`<td><input type="text" class="inp-trans"></td>`);
+                    </script>
+                </tr>
+
+                <!-- Verified By (Weekly Signatures exactly matching the merged column span in Excel) -->
+                <tr style="height: 40px;">
+                    <td colspan="2" class="left-align bold">VERIFIED BY :- PRODUCTION MANAGER( WEEKLY )</td>
+                    <td colspan="7"><input type="text" class="inp-trans" placeholder="Week 1"></td>
+                    <td colspan="7"><input type="text" class="inp-trans" placeholder="Week 2"></td>
+                    <td colspan="7"><input type="text" class="inp-trans" placeholder="Week 3"></td>
+                    <td colspan="7"><input type="text" class="inp-trans" placeholder="Week 4"></td>
+                    <td colspan="3"><input type="text" class="inp-trans" placeholder="Week 5"></td>
+                </tr>
+
+                <!-- Photo Exact Legends Section -->
+                <tr>
+                    <td colspan="33" style="padding: 8px 15px;">
+                        <div style="display: flex; align-items: center; justify-content: space-between; width: 100%;">
+
+                            <div class="bold" style="font-size: 14px;">LEGENDS :-</div>
+
+                            <!-- PLAN & ACTUAL Boxes -->
+                            <div
+                                style="display: flex; flex-direction: column; align-items: flex-end; margin-left: 15%;">
+                                <div style="display: flex; align-items: center; margin-bottom: 3px;">
+                                    <span class="bold" style="margin-right: 12px; font-size: 12px;">PLAN</span>
+                                    <div style="border: 1px solid #000; padding: 2px 14px; background: #fff;">
+                                        <div
+                                            style="width: 16px; height: 16px; border: 2px solid #000; border-radius: 50%;">
+                                        </div>
+                                    </div>
+                                </div>
+                                <div style="display: flex; align-items: center;">
+                                    <span class="bold" style="margin-right: 12px; font-size: 12px;">ACTUAL</span>
+                                    <div style="border: 1px solid #000; padding: 2px 14px; background: #fff;">
+                                        <div
+                                            style="width: 16px; height: 16px; background-color: #000; border-radius: 50%;">
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <!-- Abnormal Box with Yellow Star -->
+                            <div style="display: flex; align-items: center; margin-right: 5%;">
+                                <div style="border: 1px solid #000; padding: 5px 12px; font-size: 12px; background: #fff;"
+                                    class="bold">
+                                    IF FOUND ABNORMAL :-
+                                </div>
+                                <div
+                                    style="border: 1px solid #000; padding: 3px 18px; margin-left: 8px; display: flex; align-items: center; background: #fff;">
+
+                                    <div style="position: relative; width: 18px; height: 18px;">
+
+                                        <!-- Dark Circle -->
+                                        <div
+                                            style="width: 16px; height: 16px; background-color: #000; border-radius: 50%;">
+                                        </div>
+
+                                        <!-- Star -->
+                                        <span
+                                            style="position: absolute; top: -5px; right: -3px; color: #000; font-size: 12px; line-height: 1;">⁕</span>
+
+                                    </div>
+
+                                </div>
+                            </div>
+
+                        </div>
+                    </td>
+                </tr>
+
+                <!-- Prepared By & Approved By -->
+                <tr style="border: none;">
+                    <td colspan="33" style="border: none; padding: 20px 20px 10px 20px;">
+                        <div
+                            style="display: flex; justify-content: space-between; font-weight: bold; width: 100%; font-size: 14px;">
+                            <div style="display:flex;">PREPARED BY :- <input type="text" class="inp-trans"
+                                    style="border-bottom: 1px dashed #000; width: 250px; margin-left:10px;"></div>
+                            <div style="display:flex;">APPROVED BY :- <input type="text" class="inp-trans"
+                                    style="border-bottom: 1px dashed #000; width: 250px; margin-left:10px;"></div>
+                        </div>
+                    </td>
+                </tr>
+            </tfoot>
+        </table>
+    </div>
+
+    <script>
+        // Simple JS to toggle circle fill (Black background on/off)
+        function toggleFill(td) {
+            const circle = td.querySelector('.circle-btn');
+            if (circle) {
+                circle.classList.toggle('filled');
+            }
+        }
+    </script>
+
+</body>
+
+</html>

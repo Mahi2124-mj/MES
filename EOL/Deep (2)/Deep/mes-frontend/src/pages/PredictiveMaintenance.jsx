@@ -598,7 +598,7 @@ export default function PredictiveMaintenance() {
             {s.can_write && <button type="button" style={btn} onClick={() => setBaseline("set")}>Set baseline</button>}
             {s.can_write && ch.baseline?.source === "manual" &&
               <button type="button" style={btn} onClick={() => setBaseline("clear")}>Auto baseline</button>}
-            <button type="button" style={{ ...btn, background: "#15803d", borderColor: "#15803d", color: "#fff" }} onClick={downloadCsv}>⬇ CSV</button>
+            <button type="button" style={{ ...btn, background: "#15803d", borderColor: "#15803d", color: "#fff" }} onClick={downloadCsv} data-export>⬇ CSV</button>
           </div>
           <div ref={chartBox} style={{ marginTop: 10 }}>
             {hist.err && hist.key === hKey && !h ? <div style={{ padding: 20, color: C.critical, fontSize: 13 }}>{hist.err}</div>

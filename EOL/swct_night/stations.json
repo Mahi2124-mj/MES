@@ -1,0 +1,19 @@
+{
+  "note": "SWCT night study pilot, picked 11-12-2026: one operator in view, PLC link, process in the Seat Slider SWCT sheet (Control_Board_Docs/9_swct.html).",
+  "sample": {"from": "10:30:00", "to": "11:30:00", "fps": 8},
+  "stations": [
+    {"key": "YJC-ST", "line": "YJC_SS", "process": "p3 SEAT TRACK", "cams": [
+      {"key": "YJC-ST1", "cam": "cam_rail_assy_m_c_01_1782554872", "sub": 55, "machine": "YJC_SS_04", "crop": [0, 0, 704, 576]},
+      {"key": "YJC-ST2", "cam": "cam_rail_assy_m_c_02_1782554915", "sub": 56, "machine": "YJC_SS_05", "crop": [0, 0, 704, 576]}]},
+    {"key": "YSD-ST", "line": "YSD_SS", "process": "p3 SEAT TRACK", "cams": [
+      {"key": "YSD-ST1", "cam": "cam_rail_assy_m_c_01_1782385278", "sub": 39, "machine": "YSD_SS_04", "crop": [0, 0, 704, 576]},
+      {"key": "YSD-ST2", "cam": "cam_rail_assy_m_c_02_1782385315", "sub": 40, "machine": "YSD_SS_05", "crop": [0, 0, 704, 576]}]},
+    {"key": "YFG-ST", "line": "YFG_SS", "process": "p3 SEAT TRACK", "cams": [
+      {"key": "YFG-ST1", "cam": "cam_rail_assy_01_cam_yfg_1783077818", "sub": 66, "machine": "YFG_SS_04", "crop": [0, 0, 704, 576]},
+      {"key": "YFG-ST2", "cam": "cam_rail_assy_02_cam_yfg_1783077882", "sub": 67, "machine": "YFG_SS_05", "crop": [0, 0, 704, 576]}]},
+    {"key": "YFG-UR", "line": "YFG_SS", "process": "p1 UPPER RAIL GREASING & LOCK MECH", "cams": [
+      {"key": "YFG-UR", "cam": "cam_upper_rail_cam_yfg_1783077696", "sub": 63, "machine": "YFG_SS_01", "crop": [0, 0, 704, 576]}]},
+    {"key": "YCA-UR", "line": "YCA_SS", "process": "p1 UPPER RAIL GREASING & LOCK MECH", "cams": [
+      {"key": "YCA-UR", "cam": "cam_upper_rail_grease_machine_1782554566", "sub": 49, "machine": "YCA_SS_01", "crop": [0, 0, 704, 576]}]}
+  ]
+}

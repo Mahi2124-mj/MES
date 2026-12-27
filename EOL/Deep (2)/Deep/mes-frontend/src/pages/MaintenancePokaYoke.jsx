@@ -544,7 +544,7 @@ function LinesView({ zone, lines, statsByLine, onPick, onBack, theme }) {
                       {l.line_name || "—"}
                     </div>
                     <div style={{ fontSize:11, color:"#64748b", marginTop:3 }}>
-                      {l.line_code || "—"}{l.plant_name ? ` · ${l.plant_name}` : ""}
+                      {l.plant_name || ""}
                     </div>
                   </div>
                 </div>

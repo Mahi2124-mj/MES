@@ -31,6 +31,14 @@ from datetime import datetime, date, timedelta, time as dtime
 from database import get_conn, dict_cursor
 
 SYNC_EVERY_SEC = 5    # near-live: fill the current slot within ~5 s of each part
+# 2026-12-17 — a finished shift's hours are synced once more for this long after
+# the collector's last write to its row (normal end 17:15 / 03:15; later with OT).
+# The Sub-Assembly collectors write their own hour counts too, and their write at
+# the shift end (17:14:59 / 03:14:59) came after this worker's last tick, so the
+# LAST hour kept the collector's short count: SA_LPS 24 shifts in 01-12..16-12
+# (e.g. 08-12 B 02:05-03:15 334 vs 421 in the part log, 11-12 A 16:05-17:15 429 vs 529).
+FINAL_SYNC_MIN = 15
+FINAL_LOOK_H   = 4    # never look back further than this (OT ends 18:20 / 06:20)
 _TABLE_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _SLOT_RE  = re.compile(r"^hour_(\d{4})_(\d{4})(_ot)?_plan$")
 
@@ -89,6 +97,46 @@ def _current_prod_shift(cur, line_id: int):
     return None
 
 
+def _ended_prod_shift(cur, line_id: int, now=None):
+    """(shift_name, production_date, shift_start_time, shift_end_datetime) of the
+    production shift of this line that ended within the last FINAL_LOOK_H hours
+    (by wall clock), else None.  2026-12-17."""
+    now = now or datetime.now()
+    cur.execute("""SELECT shift_name, start_time, end_time, crosses_midnight
+                     FROM mes_shift_configs
+                    WHERE line_id=%s AND COALESCE(is_production,TRUE)=TRUE
+                      AND shift_name NOT ILIKE 'GAP%%'""", (line_id,))
+    for r in cur.fetchall() or []:
+        s, e = r["start_time"], r["end_time"]
+        if s is None or e is None:
+            continue
+        end_dt = datetime.combine(now.date(), e)
+        if end_dt > now:
+            end_dt -= timedelta(days=1)
+        if now - end_dt > timedelta(hours=FINAL_LOOK_H):
+            continue
+        prod = end_dt.date()
+        if r["crosses_midnight"] or e <= s:
+            prod -= timedelta(days=1)
+        return r["shift_name"], prod, s, end_dt
+    return None
+
+
+def _tail_parts(cur, line_id: int, rec_date: date, shift: str, row_id):
+    """{slot_prefix: (ok, ng)} the shift-tail fold added to this row (parts made
+    up to 5 min after the end, routers/shift_tail.py) — not in the shift's own
+    ct_log rows, so a final sync must keep them on top of the ct_log count."""
+    cur.execute("SELECT to_regclass('mes_shift_tail_fold') AS t")
+    if not (cur.fetchone() or {}).get("t"):
+        return {}
+    cur.execute("""SELECT slot_prefix, ok, ng FROM mes_shift_tail_fold
+                    WHERE line_id=%s AND record_date=%s AND shift_name=%s
+                      AND row_id=%s AND slot_prefix IS NOT NULL""",
+                (line_id, rec_date, shift, row_id))
+    return {r["slot_prefix"]: (int(r["ok"] or 0), int(r["ng"] or 0))
+            for r in cur.fetchall() or []}
+
+
 def _slot_window(rec_date: date, a: dtime, b: dtime, shift_start):
     """Real datetimes of one hour slot of the shift that started on rec_date.
     2026-10-07: in a shift that crosses midnight, a slot that starts before the
@@ -106,7 +154,11 @@ def _slot_window(rec_date: date, a: dtime, b: dtime, shift_start):
 
 
 def _sync_line(cur, line_id: int, db_table: str, rec_date: date, shift: str,
-               shift_start=None) -> int:
+               shift_start=None, final_end=None) -> int:
+    """final_end (2026-12-17): the shift ended at this datetime — sync only its
+    normal hours (none after the end, no OT column), counted as the live pass
+    counts them, keep the shift-tail parts, and stop FINAL_SYNC_MIN after the
+    collector's last write to the row (`timestamp`)."""
     if not db_table or not _TABLE_RE.match(db_table):
         return 0
     ct_tbl = f"{db_table}_ct_log"
@@ -129,11 +181,25 @@ def _sync_line(cur, line_id: int, db_table: str, rec_date: date, shift: str,
     row = cur.fetchone()
     if not row:
         return 0
+    tail = {}
+    if final_end is not None:
+        last = max(final_end, row.get("timestamp") or final_end)
+        if datetime.now() > last + timedelta(minutes=FINAL_SYNC_MIN):
+            return 0
+        # lock the row: the shift-tail fold adds to it (+n) and must not be lost
+        # between reading its parts and writing the hour; locked by someone -> next tick
+        cur.execute(f"SELECT * FROM {db_table} WHERE id=%s FOR UPDATE SKIP LOCKED", (row["id"],))
+        row = cur.fetchone()
+        if not row:
+            return 0
+        tail = _tail_parts(cur, line_id, rec_date, shift, row["id"])
     changed = 0
     for k in list(row.keys()):
         m = _SLOT_RE.match(k)
         if not m:
             continue
+        if final_end is not None and m.group(3):
+            continue                        # OT hour: not this pass
         a, b = m.group(1), m.group(2)
         prefix = k[:-5]                     # strip "_plan"
         try:
@@ -144,6 +210,8 @@ def _sync_line(cur, line_id: int, db_table: str, rec_date: date, shift: str,
         # never count a window that hasn't started yet
         if start > datetime.now():
             continue
+        if final_end is not None and end > final_end:
+            continue                        # after the shift end (OT slot row)
         try:
             cur.execute(f"""SELECT COUNT(*) AS tot,
                                    COUNT(*) FILTER (WHERE is_ng) AS ng
@@ -153,9 +221,19 @@ def _sync_line(cur, line_id: int, db_table: str, rec_date: date, shift: str,
             pc = cur.fetchone() or {}
         except Exception:
             continue
-        tot = int(pc.get("tot") or 0)
-        ng  = int(pc.get("ng") or 0)
+        t_ok, t_ng = tail.get(prefix, (0, 0))
+        tot = int(pc.get("tot") or 0) + t_ok + t_ng
+        ng  = int(pc.get("ng") or 0) + t_ng
         ok  = tot - ng
+        if final_end is not None:
+            # only ever RAISE a finished hour to what the part log holds — where
+            # the collector's count is higher (1-12 A YRA-SA-4W 370 vs 358 in
+            # the log) it stays: never take parts away
+            ok = max(ok, int(row.get(f"{prefix}_ok") or 0))
+            ng = max(ng, int(row.get(f"{prefix}_ng") or 0))
+            tot = ok + ng
+            if tot <= int(row.get(f"{prefix}_actual") or 0):
+                continue
         plan = int(row.get(f"{prefix}_plan") or 0)
         # skip if already correct (avoid needless writes / churn)
         if (int(row.get(f"{prefix}_actual") or 0) == tot
@@ -169,6 +247,8 @@ def _sync_line(cur, line_id: int, db_table: str, rec_date: date, shift: str,
                          WHERE id=%s""",
                     (ok, ng, tot, tot - plan, row["id"]))
         changed += 1
+    if final_end is not None:
+        return changed                      # running PLAN: the shift is over
 
     # ── shift_plan_completed (realtime cumulative PLAN) ──────────────────
     # Loop Pipe lines leave shift_plan_completed=0: the collector's
@@ -266,6 +346,19 @@ def _tick():
             except Exception as e:
                 conn.rollback()
                 print(f"[HOURLY-SYNC] line {ln['line_id']} failed: {e}")
+        # 2026-12-17 — the shift that just ended: its last hour once more after
+        # the collector's final write (see FINAL_SYNC_MIN)
+        for ln in lines:
+            try:
+                fs = _ended_prod_shift(cur, ln["line_id"])
+                if fs:
+                    sh, prod_date, sh_start, sh_end = fs
+                    total += _sync_line(cur, ln["line_id"], ln["db_table_name"],
+                                        prod_date, sh, sh_start, final_end=sh_end)
+                    conn.commit()           # release the row lock at once
+            except Exception as e:
+                conn.rollback()
+                print(f"[HOURLY-SYNC] line {ln['line_id']} final sync failed: {e}")
         conn.commit()
         if total:
             print(f"[HOURLY-SYNC] filled {total} hour slot(s) from ct_log "

@@ -19,7 +19,7 @@ import { useToast } from '../../context/ToastContext'
 import { useAuth } from '../../context/AuthContext'
 import {
   HardDrive, FolderOpen, Folder, FolderPlus, ChevronLeft, X, Check,
-  AlertTriangle, CheckCircle2, Clock, Save, Trash2, RefreshCw, ShieldAlert,
+  AlertTriangle, CheckCircle2, Clock, Save, Trash2, RefreshCw, ShieldAlert, Calculator,
 } from 'lucide-react'
 
 export default function StorageAdmin() {
@@ -202,6 +202,8 @@ export default function StorageAdmin() {
           </button>
         </div>
       </div>
+
+      <ClipRetentionCard toast={toast} />
 
       <p className="text-xs text-gray-400">
         Videos save as{' '}
@@ -430,6 +432,149 @@ function FolderPickerModal({ initial, onClose, onPick, toast }) {
           </button>
         </div>
       </div>
+    </div>
+  )
+}
+
+/* ── Clip retention by type + storage calculator (2026-12-06) ─────────
+ * Days to keep OK / over-target / NG / idle-gap clips, and the disk that
+ * needs, from measured clips/day and GB/day (backend clip_retention.py). */
+const KINDS = [
+  { k: 'ok',   label: 'OK clips',          hint: 'Within target time' },
+  { k: 'over', label: 'Over target',       hint: 'OK, but slower than target' },
+  { k: 'ng',   label: 'NG clips',          hint: 'NG cycles' },
+  { k: 'idle', label: 'Idle gap',          hint: 'Machine idle longer than the limit' },
+]
+const fmtGB = gb => gb == null ? '—' : gb >= 1024 ? `${(gb / 1024).toFixed(1)} TB` : `${Math.round(gb)} GB`
+
+function ClipRetentionCard({ toast }) {
+  const [data, setData]   = useState(null)
+  const [days, setDays]   = useState({ ok: 7, over: 30, ng: 30, idle: 7, idle_hours: 1 })
+  const [saving, setSaving] = useState(false)
+
+  const load = async () => {
+    try {
+      const d = await api.getClipRetention()
+      setData(d)
+      setDays(d.settings)
+    } catch (e) {
+      toast.error(e?.response?.data?.message || 'Could not load clip retention')
+    }
+  }
+  useEffect(() => { load() }, [])  // eslint-disable-line
+
+  const vol = data?.volumes
+  const valid = k => { const v = Number(days[k]); return Number.isInteger(v) && v >= 1 && v <= 365 }
+  const allValid = KINDS.every(x => valid(x.k)) && Number.isInteger(Number(days.idle_hours)) && days.idle_hours >= 1 && days.idle_hours <= 24
+  const held = k => (vol?.[k] && valid(k)) ? Number(days[k]) * vol[k].gb_per_day : null
+  const total = KINDS.reduce((a, x) => a + (held(x.k) || 0), 0)
+  const perDay = vol ? KINDS.reduce((a, x) => a + (vol[x.k]?.gb_per_day || 0), 0) : null
+  const free = data?.space?.free_gb, clips = data?.space?.clips_gb
+  const room = free != null && clips != null ? free + clips : null
+  const pct = room ? Math.round(total / room * 100) : null
+  const tone = pct == null ? 'text-gray-500' : pct > 100 ? 'text-red-600' : pct > 85 ? 'text-amber-600' : 'text-emerald-600'
+  const barTone = pct == null ? 'bg-gray-300' : pct > 100 ? 'bg-red-500' : pct > 85 ? 'bg-amber-500' : 'bg-emerald-500'
+
+  const save = async () => {
+    if (!allValid) { toast.error('Days must be whole numbers from 1 to 365, idle limit 1 to 24 hours'); return }
+    setSaving(true)
+    try {
+      const body = Object.fromEntries([...KINDS.map(x => [x.k, Number(days[x.k])]), ['idle_hours', Number(days.idle_hours)]])
+      const r = await api.setClipRetention(body)
+      toast.success('Clip retention saved')
+      setDays(r.settings)
+      await load()
+    } catch (e) {
+      toast.error(e?.response?.data?.message || 'Save failed')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <div className="glass dark:bg-slate-800/50 dark:border-slate-700 p-5 space-y-4">
+      <div className="flex items-center gap-2">
+        <Calculator size={16} className="text-blue-600" />
+        <span className="text-sm font-bold text-gray-700 dark:text-slate-200">Clip retention by type</span>
+        {data?.updated_at && <span className="text-xs text-gray-400 ml-auto">Last saved {data.updated_at} by {data.updated_by}</span>}
+      </div>
+
+      <div className="overflow-x-auto">
+        <table className="w-full text-sm">
+          <thead>
+            <tr className="text-xs text-gray-500 dark:text-slate-400 text-left">
+              <th className="py-1 font-medium">Clip type</th>
+              <th className="py-1 font-medium text-right">Clips / day</th>
+              <th className="py-1 font-medium text-right">New / day</th>
+              <th className="py-1 font-medium pl-4">Keep for</th>
+              <th className="py-1 font-medium text-right">Space held</th>
+            </tr>
+          </thead>
+          <tbody>
+            {KINDS.map(x => (
+              <tr key={x.k} className="border-t border-slate-200 dark:border-slate-700">
+                <td className="py-2">
+                  <div className="text-gray-700 dark:text-slate-200">{x.label}</div>
+                  <div className="text-xs text-gray-400">{x.k === 'idle' ? `Machine idle longer than ${days.idle_hours} h` : x.hint}</div>
+                </td>
+                <td className="py-2 text-right tabular-nums">{vol?.[x.k]?.clips_per_day?.toLocaleString() ?? '—'}</td>
+                <td className="py-2 text-right tabular-nums">{fmtGB(vol?.[x.k]?.gb_per_day)}</td>
+                <td className="py-2 pl-4">
+                  <div className="flex items-center gap-2">
+                    <input type="number" min={1} max={365} step={1}
+                      className={`input-field text-sm w-20 ${valid(x.k) ? '' : 'border-red-400'}`}
+                      value={days[x.k]} onChange={e => setDays({ ...days, [x.k]: e.target.value })} />
+                    <span className="text-xs text-gray-500">days</span>
+                  </div>
+                </td>
+                <td className="py-2 text-right tabular-nums font-medium">{fmtGB(held(x.k))}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      <div className="flex items-center gap-2 text-sm flex-wrap">
+        <span className="text-gray-600 dark:text-slate-300">Count a cycle as an idle gap when it is longer than</span>
+        <input type="number" min={1} max={24} step={1} className="input-field text-sm w-20"
+          value={days.idle_hours} onChange={e => setDays({ ...days, idle_hours: e.target.value })} />
+        <span className="text-xs text-gray-500">hours</span>
+      </div>
+
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+        <Stat label="New clips per day" value={fmtGB(perDay)} />
+        <Stat label="Total space held" value={fmtGB(total)} />
+        <Stat label="Space for clips" value={fmtGB(room)} sub={`${fmtGB(free)} free + ${fmtGB(clips)} of clips now`} />
+        <Stat label="Used" value={pct == null ? '—' : `${pct}%`} cls={tone} />
+      </div>
+      <div className="h-3 rounded bg-slate-200 dark:bg-slate-700 overflow-hidden">
+        <div className={`h-full ${barTone}`} style={{ width: `${Math.min(100, pct || 0)}%` }} />
+      </div>
+      <p className={`text-sm ${tone}`}>
+        {pct == null ? 'Measuring the clips already on disk… (runs in the background, refresh in a few minutes)'
+          : pct > 100 ? `Does not fit: needs ${fmtGB(total)}, only ${fmtGB(room)} available. Lower some days.`
+          : pct > 85 ? `Fits, but tight: ${pct}% of the space for clips.`
+          : `Fits: ${pct}% of the space for clips.`}
+      </p>
+      <p className="text-xs text-gray-400">
+        Full-length clips (no cap). Per-day numbers measured {vol?.measured_at || '—'}. Space for clips = free space + clips already kept
+        (old clips are cleaned by these same rules).
+        {!data?.by_kind_active && ' These days take effect when copy-mode clips are switched on; until then the single retention above is used.'}
+      </p>
+
+      <button className="btn-primary text-sm flex items-center gap-1" onClick={save} disabled={saving}>
+        <Save size={14} /> {saving ? 'Saving…' : 'Save clip retention'}
+      </button>
+    </div>
+  )
+}
+
+function Stat({ label, value, sub, cls = '' }) {
+  return (
+    <div className="rounded-lg bg-slate-100 dark:bg-slate-700/50 p-3">
+      <div className="text-xs text-gray-500 dark:text-slate-400">{label}</div>
+      <div className={`text-xl font-semibold ${cls}`}>{value}</div>
+      {sub && <div className="text-xs text-gray-400 mt-0.5">{sub}</div>}
     </div>
   )
 }

@@ -1,0 +1,326 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Open Issues Tracking Sheet (OITS)</title>
+    <style>
+        * {
+            box-sizing: border-box;
+            font-family: "Arial", sans-serif;
+        }
+
+        body {
+            background: #e9ecef;
+            margin: 0;
+            padding: 14px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+
+        .toolbar {
+            width: 100%;
+            max-width: 1480px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            background: #fff;
+            padding: 10px 18px;
+            border: 1px solid #ccc;
+            margin-bottom: 14px;
+            box-shadow: 0 2px 5px rgba(0, 0, 0, 0.08);
+        }
+
+        .toolbar button {
+            padding: 6px 15px;
+            font-weight: bold;
+            cursor: pointer;
+            border: 1px solid #333;
+            margin-left: 8px;
+            background: #fff;
+        }
+
+        .toolbar button.primary {
+            background: #0056b3;
+            color: #fff;
+            border-color: #004494;
+        }
+
+        .page-container {
+            width: 1480px;
+            background: #fff;
+            padding: 14px;
+            border: 2px solid #000;
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12);
+        }
+
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            border: 2px solid #000;
+            table-layout: fixed;
+        }
+
+        th,
+        td {
+            border: 1px solid #000;
+            padding: 4px;
+            vertical-align: middle;
+            text-align: center;
+            word-wrap: break-word;
+        }
+
+        /* Header Section */
+        .logo-cell {
+            padding: 6px;
+        }
+
+        .company-title {
+            font-size: 24px;
+            font-weight: bold;
+            letter-spacing: 0.6px;
+            height: 42px;
+        }
+
+        .sheet-title {
+            font-size: 20px;
+            font-weight: normal;
+            letter-spacing: 0.3px;
+            height: 32px;
+        }
+
+        .col-header th {
+            font-size: 13.5px;
+            font-weight: bold;
+            height: 62px;
+            background: #f8f9fa;
+            line-height: 1.25;
+            padding: 4px 5px;
+        }
+
+        /* Data Rows matching 76.5pt height */
+        .data-row td {
+            height: 78px;
+            padding: 3px;
+        }
+
+        .inp {
+            width: 100%;
+            height: 100%;
+            border: none;
+            outline: none;
+            background: transparent;
+            font-size: 13px;
+            font-family: inherit;
+            text-align: center;
+            padding: 2px;
+        }
+
+        .inp-bold {
+            font-weight: bold;
+        }
+
+        .txt {
+            width: 100%;
+            height: 100%;
+            border: none;
+            outline: none;
+            background: transparent;
+            resize: none;
+            font-size: 13px;
+            font-family: inherit;
+            text-align: left;
+            padding: 4px 5px;
+            line-height: 1.3;
+            vertical-align: top;
+        }
+
+        .txt-center {
+            text-align: center;
+        }
+
+        .inp:focus,
+        .txt:focus {
+            background: #fff9c4;
+        }
+
+        /* Interactive Status Cell (Red / Yellow / Green) */
+        .status-cell {
+            cursor: pointer;
+            user-select: none;
+            font-weight: bold;
+            font-size: 13px;
+            transition: background-color 0.15s ease;
+        }
+
+        .status-cell:hover {
+            opacity: 0.85;
+        }
+
+        .status-red {
+            background-color: #e53935 !important;
+            color: #fff;
+        }
+
+        .status-yellow {
+            background-color: #fdd835 !important;
+            color: #000;
+        }
+
+        .status-green {
+            background-color: #43a047 !important;
+            color: #fff;
+        }
+
+        @media print {
+            body {
+                padding: 0;
+                background: #fff;
+            }
+
+            .toolbar {
+                display: none;
+            }
+
+            .page-container {
+                border: none;
+                box-shadow: none;
+                padding: 0;
+                width: 100%;
+                max-width: 100%;
+            }
+
+            .col-header th,
+            .status-red,
+            .status-yellow,
+            .status-green {
+                -webkit-print-color-adjust: exact;
+                print-color-adjust: exact;
+            }
+
+            @page {
+                size: A3 landscape;
+                margin: 8mm;
+            }
+        }
+    </style>
+</head>
+
+<body>
+
+    <div class="toolbar">
+        <div>
+            <strong>Open Issues Tracking Sheet (OITS)</strong>
+            <span style="font-size:12px; color:#555; margin-left:10px;">(Status box par click karke Red / Yellow / Green
+                set karein)</span>
+        </div>
+        <div>
+            <button onclick="addRow()">+ Add Row</button>
+            <button onclick="location.reload()">Clear Data</button>
+            <button class="primary" onclick="window.print()">Print / Save PDF (A3)</button>
+        </div>
+    </div>
+
+    <div class="page-container">
+        <table>
+            <colgroup>
+                <col style="width: 3.7%;"> <!-- A: S.NO. -->
+                <col style="width: 5.6%;"> <!-- B: LINE -->
+                <col style="width: 8.4%;"> <!-- C: PROCESS -->
+                <col style="width: 16.0%;"> <!-- D: ISSUE -->
+                <col style="width: 14.1%;"> <!-- E: Action Taken -->
+                <col style="width: 7.6%;"> <!-- F: Raised / Observed By -->
+                <col style="width: 6.9%;"> <!-- G: Date opened [dd.mm.yy] -->
+                <col style="width: 13.5%;"> <!-- H: Countermeasure -->
+                <col style="width: 6.1%;"> <!-- I: Status (Red/Yellow/Green/) -->
+                <col style="width: 5.6%;"> <!-- J: Date closed -->
+                <col style="width: 6.9%;"> <!-- K: Person in charge -->
+                <col style="width: 5.6%;"> <!-- L: Due Date -->
+            </colgroup>
+
+            <thead>
+                <tr>
+                    <td colspan="2" rowspan="2" class="logo-cell">
+                        <svg viewBox="0 0 110 52" width="92" height="44" style="display:block; margin:0 auto;">
+                            <path d="M18,6 L62,6 L48,20 L38,20 L31,36 L21,36 L28,16 L18,16 Z" fill="#d32f2f" />
+                            <path d="M58,10 C72,8 84,13 82,20 C79,26 65,27 53,26 Z" fill="#d32f2f" />
+                            <path d="M49,28 C66,27 80,30 78,36 C75,43 56,44 42,42 Z" fill="#d32f2f" />
+                            <text x="55" y="50" text-anchor="middle" font-size="9.5" font-weight="bold"
+                                fill="#111">TOYOTA BOSHOKU</text>
+                        </svg>
+                    </td>
+                    <td colspan="10" class="company-title">TOYOTA BOSHOKU DEVICE INDIA PVT. LTD.</td>
+                </tr>
+                <tr>
+                    <td colspan="10" class="sheet-title">Open Issues Tracking Sheet (OITS)</td>
+                </tr>
+
+                <tr class="col-header">
+                    <th>S.NO.</th>
+                    <th>LINE</th>
+                    <th>PROCESS</th>
+                    <th>ISSUE</th>
+                    <th>Action Taken</th>
+                    <th>Raised / Observed By</th>
+                    <th>Date Opened<br>[dd.mm.yy]</th>
+                    <th>Countermeasure</th>
+                    <th>Status<br>(Red/Yellow/Green)</th>
+                    <th>Date Closed</th>
+                    <th>Person in charge</th>
+                    <th>Due Date</th>
+                </tr>
+            </thead>
+
+            <tbody id="oitsBody"></tbody>
+        </table>
+    </div>
+
+    <script>
+        const statusStates = [
+            { cls: "", text: "" },
+            { cls: "status-red", text: "RED" },
+            { cls: "status-yellow", text: "YELLOW" },
+            { cls: "status-green", text: "GREEN" }
+        ];
+
+        function cycleStatus(td) {
+            let idx = parseInt(td.getAttribute("data-state") || "0", 10);
+            idx = (idx + 1) % statusStates.length;
+            td.setAttribute("data-state", idx);
+            td.className = "status-cell " + statusStates[idx].cls;
+            td.textContent = statusStates[idx].text;
+        }
+
+        let rowCount = 0;
+
+        function addRow() {
+            rowCount++;
+            const tr = document.createElement("tr");
+            tr.className = "data-row";
+            tr.innerHTML = `
+      <td><input type="text" class="inp inp-bold" value="${rowCount}"></td>
+      <td><input type="text" class="inp"></td>
+      <td><textarea class="txt txt-center"></textarea></td>
+      <td><textarea class="txt"></textarea></td>
+      <td><textarea class="txt"></textarea></td>
+      <td><textarea class="txt txt-center"></textarea></td>
+      <td><input type="text" class="inp"></td>
+      <td><textarea class="txt"></textarea></td>
+      <td class="status-cell" data-state="0" onclick="cycleStatus(this)"></td>
+      <td><input type="text" class="inp"></td>
+      <td><textarea class="txt txt-center"></textarea></td>
+      <td><input type="text" class="inp"></td>
+    `;
+            document.getElementById("oitsBody").appendChild(tr);
+        }
+
+        for (let i = 0; i < 11; i++) {
+            addRow();
+        }
+    </script>
+
+</body>
+
+</html>

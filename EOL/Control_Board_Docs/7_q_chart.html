@@ -278,9 +278,12 @@
                         <table style="width:100%; border-collapse:collapse;">
                             <tr>
                                 <td class="info-text"
-                                    style="width:50%; border-top:2px solid #000; border-right:2px solid #000; padding:10px;">
+                                    style="width:34%; border-top:2px solid #000; border-right:2px solid #000; padding:10px;">
                                     CUSTOMER :- <input class="inp" value="KML/BSL"></td>
-                                <td class="info-text" style="width:50%; border-top:2px solid #000; padding:10px;">YEAR
+                                <!-- 2026-12-05 (operator): LINE beside CUSTOMER and YEAR, a dropdown: the line is changed right here -->
+                                <td class="info-text" style="width:33%; border-top:2px solid #000; border-right:2px solid #000; padding:10px;">LINE
+                                    :- <select class="inp cb-sel q-line-sel" id="q-line" title="Pick the line: its Q Chart opens here"><option value="">Pick a line</option></select></td>
+                                <td class="info-text" style="width:33%; border-top:2px solid #000; padding:10px;">YEAR
                                     :- <input class="inp" placeholder="e.g. 2026"></td>
                             </tr>
                         </table>
@@ -401,6 +404,59 @@
                 el.classList.add('bg-green');
             }
         }
+    </script>
+    <style>
+        .q-line-sel { width: auto; min-width: 150px; max-width: 220px; background: transparent; cursor: pointer; }
+        @media print { .q-line-sel { appearance: none; -webkit-appearance: none; } }
+    </style>
+    <script>
+        /* 2026-12-05 (operator): "q chart ke line input me dropdown laga de taki bar bar back na jana pade":
+           the LINE box is a line dropdown (the lines this login may see, zone by zone, from MES "cb-data");
+           a pick asks MES ("cb-select") for that line's Q Chart.  The Q Chart is filled by the Quality
+           in-charge: for everyone else MES sends a read-only reason (roWhy) and every locked box says it. */
+        (function () {
+            var sel = document.getElementById('q-line'), month = null, hasList = false;
+            function esc(t) { return String(t == null ? '' : t).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+            function relabelIf(re, text) {
+                setTimeout(function () {
+                    document.querySelectorAll('[data-cb-lock]').forEach(function (el) { if (re.test(el.getAttribute('data-cb-lock') || '')) el.setAttribute('data-cb-lock', text); });
+                }, 0);
+            }
+            function relabel(text) {
+                setTimeout(function () {
+                    document.querySelectorAll('[data-cb-lock]').forEach(function (el) { el.setAttribute('data-cb-lock', text); });
+                }, 0);
+            }
+            window.addEventListener('message', function (e) {
+                var d = e.data;
+                if (!d || e.source !== window.parent || !sel) return;
+                if (d.type === 'cb-data' && Array.isArray(d.lines)) {
+                    month = d.month || null; hasList = true;
+                    var groups = {}, order = [];
+                    d.lines.forEach(function (l) { var z = l.zone_name || 'No zone'; if (!groups[z]) { groups[z] = []; order.push(z); } groups[z].push(l); });
+                    var html = '<option value="">Pick a line</option>';
+                    order.forEach(function (z) {
+                        html += '<optgroup label="' + esc(z) + '">';
+                        groups[z].forEach(function (l) { html += '<option value="' + esc(l.line_id) + '">' + esc(l.line_name) + '</option>'; });
+                        html += '</optgroup>';
+                    });
+                    sel.innerHTML = html;
+                    sel.value = d.line_id ? String(d.line_id) : '';
+                } else if (d.type === 'cb-cells') {
+                    if (!hasList && typeof d.lineName === 'string' && d.lineName)
+                        sel.innerHTML = '<option value="">' + esc(d.lineName) + '</option>';
+                    if (d.roWhy) relabel(d.roWhy);
+                    else if (!sel.value && hasList) relabel('Pick the line in the LINE box first');
+                    // 2026-12-05 (operator): the Q Chart is filled for the PREVIOUS day (MES sends that day as "today")
+                    else if (/^\d{4}-\d{2}-\d{2}$/.test(d.today || ''))
+                        relabelIf(/^(Only today's column|Future dates)/, 'Q Chart is filled for the previous day: only ' +
+                                  d.today.slice(8, 10) + '-' + d.today.slice(5, 7) + '-' + d.today.slice(0, 4) + ' can be filled now');
+                }
+            });
+            if (sel) sel.addEventListener('change', function () {
+                try { parent.postMessage({ type: 'cb-select', line_id: sel.value ? Number(sel.value) : null, month: month }, '*'); } catch (x) { /* no parent */ }
+            });
+        })();
     </script>
 
 </body>

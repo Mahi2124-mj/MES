@@ -1758,6 +1758,18 @@ def sensor_health(
                         continue
                 applicable.append(dict(r))
 
+        # 2026-12-12 (operator: "sub assy ki line … sensor health check me jo waiting aa rhe … backend se uncheck krde …
+        # delete nhi Krna … only abhi ke liye hta") — sensor bits taken out of the health check, per line.  Nothing is
+        # deleted: the PY config and the collector are untouched; a row here only hides that bit (a PY whose every bit
+        # is hidden is left out).  Bring one back = delete its row.  Last query of the block: a missing table is
+        # rolled back and nothing is hidden.
+        hidden_bits = set()
+        try:
+            cur.execute("SELECT upper(bit) AS bit FROM mes_sensor_health_hidden WHERE line_id = %s", (line_id,))
+            hidden_bits = {r["bit"] for r in cur.fetchall()}
+        except Exception:
+            conn.rollback()
+
     # 3. Index sweep entries by bit name for fast lookup.
     sweep    = _SENSOR_SWEEP.get(line_id, {}) or {}
     swept_at = sweep.get("swept_at")
@@ -1771,9 +1783,16 @@ def sensor_health(
     # 4. Roll up each PY's status across its sensing bits.
     checks = []
     alive_n = stuck_n = unknown_n = 0
+    hidden_n = 0
     for py in applicable:
         sb_raw = (py.get("sensing_bits") or "").upper()
         bits   = REG_RE.findall(sb_raw)
+        if hidden_bits and bits:
+            kept = [b for b in bits if b.upper() not in hidden_bits]
+            if not kept:                       # every sensor of this PY is taken out of the check
+                hidden_n += 1
+                continue
+            bits = kept
         per_bit = []
         statuses = []
         stuck_durs = []
@@ -1853,7 +1872,9 @@ def sensor_health(
             "alive":   alive_n,
             "stuck":   stuck_n,
             "unknown": unknown_n,
+            "hidden":  hidden_n,
         },
+        "hidden_bits": sorted(hidden_bits),
         "checks":      checks,
     }
 
@@ -2787,22 +2808,49 @@ def slot_report_send_now(line_id: int, slot_label: str, admin=Depends(require_ad
 # POKA YOKE MASTER
 # ══════════════════════════════════════════════════════════════
 
+_PY_REGISTER_COLS_READY = False
+
+
 def _ensure_py_register_col(conn):
     """Make sure the extra columns on mes_py_master exist (and py_no is
     nullable, since D-bit is now the functional primary key).  Idempotent
-    via IF NOT EXISTS; the ALTER on py_no is a no-op once already nullable."""
+    via IF NOT EXISTS; the ALTER on py_no is a no-op once already nullable.
+
+    16-Nov-2026 — catalog check first, then at most once per process.  These
+    ALTERs ran on EVERY call of four PY endpoints; ADD COLUMN IF NOT EXISTS
+    takes ACCESS EXCLUSIVE even when the column exists, so when commits were
+    slow every reader of mes_py_master queued behind it (seen 16-Nov 11:57;
+    same class as the comments / energy_per_part lock convoys)."""
+    global _PY_REGISTER_COLS_READY
+    if _PY_REGISTER_COLS_READY:
+        return
     try:
         cur = conn.cursor()
+        cur.execute("""SELECT count(*) FILTER (WHERE attname IN ('register', 'register_count',
+                                                                 'zone_id', 'sensing_bits')),
+                              bool_or(attname = 'py_no' AND attnotnull)
+                         FROM pg_attribute
+                        WHERE attrelid = to_regclass('mes_py_master') AND attnum > 0
+                          AND NOT attisdropped""")
+        have, py_no_not_null = cur.fetchone() or (0, None)
+        conn.commit()
+        if have == 4 and not py_no_not_null:
+            _PY_REGISTER_COLS_READY = True
+            return
+        cur.execute("SET LOCAL lock_timeout = '3s'")
         cur.execute("ALTER TABLE mes_py_master ADD COLUMN IF NOT EXISTS register VARCHAR(50)")
         cur.execute("ALTER TABLE mes_py_master ADD COLUMN IF NOT EXISTS register_count INTEGER DEFAULT 1")
         cur.execute("ALTER TABLE mes_py_master ADD COLUMN IF NOT EXISTS zone_id INTEGER")
         cur.execute("ALTER TABLE mes_py_master ADD COLUMN IF NOT EXISTS sensing_bits VARCHAR(100)")
         # py_no was NOT NULL historically — make nullable so the UI can omit it.
         try:
+            cur.execute("SAVEPOINT py_no_nullable")
             cur.execute("ALTER TABLE mes_py_master ALTER COLUMN py_no DROP NOT NULL")
+            cur.execute("RELEASE SAVEPOINT py_no_nullable")
         except Exception:
-            pass
+            cur.execute("ROLLBACK TO SAVEPOINT py_no_nullable")
         conn.commit()
+        _PY_REGISTER_COLS_READY = True
     except Exception:
         try: conn.rollback()
         except Exception: pass
@@ -3429,16 +3477,21 @@ def update_model_master(model_id: int, body: ModelMasterUpdate, admin=Depends(re
         new_name = (updates.get("model_name") or old.get("model_name") or "").strip()
         if (old.get("bit_number") is not None and new_bit is not None
                 and (new_bit != old["bit_number"] or new_name != (old.get("model_name") or "").strip())):
+            # 16-Nov-2026 — lines whose models come from Model Master are not
+            # rewritten by a PY-model edit (routers/model_master.py).
+            from routers.model_master import managed_line_ids as _mm_ids
+            _mm_lines = _mm_ids(cur) or [-1]
             cur.execute("""
                 SELECT lm.line_id, l.line_name
                   FROM mes_model_mappings lm
                   LEFT JOIN mes_lines l ON l.id = lm.line_id
                  WHERE lm.model_number = %s
                    AND UPPER(BTRIM(lm.model_name)) = UPPER(BTRIM(%s))
+                   AND NOT (lm.line_id = ANY(%s))
                    AND EXISTS (SELECT 1 FROM mes_model_mappings o
                                 WHERE o.line_id = lm.line_id AND o.model_number = %s
                                   AND o.id <> lm.id)
-            """, (old["bit_number"], old.get("model_name") or "", new_bit))
+            """, (old["bit_number"], old.get("model_name") or "", _mm_lines, new_bit))
             clash = cur.fetchall()
             if clash:
                 conn.rollback()
@@ -3451,7 +3504,8 @@ def update_model_master(model_id: int, body: ModelMasterUpdate, admin=Depends(re
                    SET model_number = %s, model_name = %s
                  WHERE model_number = %s
                    AND UPPER(BTRIM(model_name)) = UPPER(BTRIM(%s))
-            """, (new_bit, new_name, old["bit_number"], old.get("model_name") or ""))
+                   AND NOT (line_id = ANY(%s))
+            """, (new_bit, new_name, old["bit_number"], old.get("model_name") or "", _mm_lines))
     return {"ok": True}
 
 
@@ -3590,6 +3644,8 @@ async def import_model_master(file: UploadFile = File(...),
         # Build zone name → id lookup (case-insensitive)
         cur.execute("SELECT id, zone_name FROM mes_zones")
         zone_map = {str(zn).strip().lower(): zid for zid, zn in cur.fetchall()}
+        # 16-Nov-2026: SEAT_SLIDER = "Seat Slider" (separators / case ignored)
+        zone_map.update({"".join(ch for ch in k if ch.isalnum()): v for k, v in list(zone_map.items())})
 
         for r_idx, row in enumerate(rows[1:], start=2):
             try:
@@ -3603,7 +3659,8 @@ async def import_model_master(file: UploadFile = File(...),
 
                 zone_id = None
                 if iZone is not None and row[iZone]:
-                    zone_id = zone_map.get(str(row[iZone]).strip().lower())
+                    zone_id = (zone_map.get(str(row[iZone]).strip().lower())
+                               or zone_map.get("".join(ch for ch in str(row[iZone]).lower() if ch.isalnum())))
                     if zone_id is None:
                         errors.append(f"Row {r_idx}: zone '{row[iZone]}' not found")
 
@@ -3730,6 +3787,8 @@ async def import_py_master(file: UploadFile = File(...),
         # Zone name → id  (case-insensitive)
         cur.execute("SELECT id, zone_name FROM mes_zones")
         zone_map = {str(zn).strip().lower(): zid for zid, zn in cur.fetchall()}
+        # 16-Nov-2026: SEAT_SLIDER = "Seat Slider" (separators / case ignored)
+        zone_map.update({"".join(ch for ch in k if ch.isalnum()): v for k, v in list(zone_map.items())})
 
         # Bit number → model id
         cur.execute("SELECT id, bit_number FROM mes_py_model_master "
@@ -3757,7 +3816,8 @@ async def import_py_master(file: UploadFile = File(...),
                 # Zone lookup
                 zone_id = None
                 if iZone is not None and row[iZone]:
-                    zone_id = zone_map.get(str(row[iZone]).strip().lower())
+                    zone_id = (zone_map.get(str(row[iZone]).strip().lower())
+                               or zone_map.get("".join(ch for ch in str(row[iZone]).lower() if ch.isalnum())))
                     if zone_id is None:
                         errors.append(f"Row {r_idx}: zone '{row[iZone]}' not found")
 

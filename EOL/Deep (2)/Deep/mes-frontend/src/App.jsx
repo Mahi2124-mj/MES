@@ -1,39 +1,49 @@
 import { useEffect, useState, lazy, Suspense } from "react";
-import { BrowserRouter, Routes, Route, Navigate, useLocation, useNavigate } from "react-router-dom";
+import { BrowserRouter, Routes, Route, Navigate, useLocation, useNavigate, useParams } from "react-router-dom";
+import { applyTheme } from "./utils/theme";
 import { record as recordTiming, setTimingToken } from "./api/timing";
 import { AuthProvider, useAuth } from "./context/AuthContext";
 import UpdateBanner from "./components/UpdateBanner";
 // 2026-10-09 — one assistant for every page (lazy: keeps the first load small)
 const AIAssistant = lazy(() => import("./components/AIAssistant"));
+// 2026-12-13 (operator): CIN reminder pop-up (Supervisor / Management / Control Board pages) — see CinReminderHost
+const CinReminder = lazy(() => import("./components/CinReminder"));
+// 2026-12-23 (operator): OITS open-issue reminder (Control Board / Supervisor pages) — see OitsReminderHost
+const OitsReminder = lazy(() => import("./components/OitsReminder"));
 import Layout from "./components/Layout";
 
 // Pages
 import Login      from "./pages/Login";
 const Dashboard = lazy(() => import("./pages/Dashboard"));
-const MaintenanceDashboard = lazy(() => import("./pages/MaintenanceDashboard"));
-const MaintenanceHistorical = lazy(() => import("./pages/MaintenanceHistorical"));
-const MaintenanceCAPA = lazy(() => import("./pages/MaintenanceCAPA"));
-const MaintenanceDeviations = lazy(() => import("./pages/MaintenanceDeviations"));
 const MaintenancePokaYoke = lazy(() => import("./pages/MaintenancePokaYoke"));
 const AirFlow = lazy(() => import("./pages/AirFlow"));  // 2026-10-10 Maintenance → Air Flow (chart + master)
 const PredictiveMaintenance = lazy(() => import("./pages/PredictiveMaintenance"));
+const RobotTeachPage = lazy(() => import("./pages/RobotTeachPage"));   // 2026-12-12 Maintenance → Robot Teach Log
 const MeetingVideos = lazy(() => import("./pages/MeetingVideos"));  // 2026-11-13 Local Meeting Video (cycle clips saved from the Supervisor wall, 10 days)  // 2026-11-12 Maintenance → Predictive Maintenance (Predictive Module :1006)
-const LogBook = lazy(() => import("./pages/LogBook"));
-const PMPanel = lazy(() => import("./pages/PMPanel"));
 const ProcessGraphs = lazy(() => import("./pages/ProcessGraphs"));
 const QualityDashboard = lazy(() => import("./pages/QualityDashboard"));
 const WeldMonitor = lazy(() => import("./pages/WeldMonitor"));
 const QualityDeviations = lazy(() => import("./pages/QualityDeviations"));
 const SaFiQualityHistory = lazy(() => import("./pages/SaFiQualityHistory"));
 const RedBinLock = lazy(() => import("./pages/RedBinLock"));
+const FinalRejectBits = lazy(() => import("./pages/FinalRejectBits"));
+const PartStatus = lazy(() => import("./pages/PartStatus"));
 // 2026-11-11 — Line Rejection: Red Bin portal rejections zone/line-wise (read-only)
 const LineRejection = lazy(() => import("./pages/LineRejection"));
+const RedBinEntry = lazy(() => import("./pages/RedBinEntry"));   // 2026-12-16 Red Bin Entry (the portal's Rejection Entry form)
 const CmsPortal = lazy(() => import("./pages/CmsPortal"));
 const CommentsHistory = lazy(() => import("./pages/CommentsHistory"));
 const ControlBoard = lazy(() => import("./pages/ControlBoard"));
 // 2026-11-07 — Control Board View: live line dashboard + board documents (pilot YNC-SS)
 const ControlBoardView = lazy(() => import("./pages/ControlBoardView"));
+// 2026-12-23 (operator) — Thin Rec management dashboard (Control Board View layout, no line in MES yet)
+const ThinRecView = lazy(() => import("./pages/ThinRecView"));
+const ChangeInfoNote = lazy(() => import("./pages/ChangeInfoNote"));   // 2026-11-14 Change Information Note
+const AwaitingApproval = lazy(() => import("./pages/AwaitingApproval")); // 2026-11-23 Hourly Sheet approval (shift in-charge)
+const ManpowerData = lazy(() => import("./pages/ManpowerData"));       // 2026-11-14 Manpower Data (CE / FTE / contract list)
+const HrmsAttendance = lazy(() => import("./pages/HrmsAttendance"));   // 2026-12-03 HRMS Attendance (Savvy HRMS API, In / Out, not-sent list)
 const Historical = lazy(() => import("./pages/Historical"));
+const LoadCapacity = lazy(() => import("./pages/LoadCapacity"));   // 2026-12-11 Production -> Load Capacity
 const Audit = lazy(() => import("./pages/Audit"));
 const WaitingTime = lazy(() => import("./pages/WaitingTime"));
 const Settings = lazy(() => import("./pages/Settings"));
@@ -60,6 +70,8 @@ const DeviceRegistry = lazy(() => import("./pages/DeviceRegistry"));
 const StorePage = lazy(() => import("./pages/StorePage"));
 const DispatchPage = lazy(() => import("./pages/DispatchPage"));
 const ShiftCalculator = lazy(() => import("./pages/ShiftCalculator"));
+const SalesCockpit = lazy(() => import("./pages/SalesCockpit"));      // 2026-12-02 the Sales Cockpit (tbdi.service) in the MES
+const SwctLive = lazy(() => import("./pages/SwctLive"));              // 2026-12-02 SWCT Live — YNC-SS Seat Track (swct-live.service :7490)
 const KanbanPage = lazy(() => import("./pages/KanbanPage"));
 const AnythingWrongPage = lazy(() => import("./pages/AnythingWrongPage"));
 const HeijunkaPage = lazy(() => import("./pages/HeijunkaPage"));
@@ -76,10 +88,13 @@ const PyBypass = lazy(() => import("./pages/PyBypass"));
 const FaultHistory = lazy(() => import("./pages/FaultHistory"));
 import { getApkInfo } from "./api/appVersion";
 import { LanRefreshBtn, useLanRefreshSlots } from "./components/LanRefresh";
+import { hasUnsavedWork, safeReload } from "./utils/safeReload";
+// 2026-11-29 — Admin → Admin → Idle Page Redirect: an idle screen goes back to the chosen page
+import IdleRedirect from "./components/IdleRedirect";
 
 // ─── Dashboard switch ──────────────────────────────────────────────────────
 // `/dashboard` shows different pages based on the logged-in user:
-//   • Maintenance department user → MaintenanceDashboard (ANDON, history, stats)
+//   • Maintenance department user → Production Dashboard (MaintenanceDashboard removed 16-Nov-2026)
 //   • everyone else (admin, plant_head, zone, operator, other dept users)
 //     → the regular Production Dashboard
 //
@@ -87,9 +102,8 @@ import { LanRefreshBtn, useLanRefreshSlots } from "./components/LanRefresh";
 // transparent so the URL is the same for every user.
 function DashboardForUser() {
   const { user } = useAuth();
-  if (user?.role === "department" && user?.departmentSlug === "maintenance") {
-    return <MaintenanceDashboard />;
-  }
+  // 16-Nov-2026 — the Maintenance Dashboard page was removed (operator); the
+  // maintenance department now gets the regular Production Dashboard here.
   if (user?.role === "department" && user?.departmentSlug === "quality") {
     return <QualityDashboard />;
   }
@@ -251,14 +265,88 @@ function NotifyPoller() {
 // 2026-10-31 — every OTHER page in the LAN app now runs at a plain 90 % zoom
 // too (operator: "poore app me 90%"). Non-LAN devices (site, phone app) stay
 // at 100 %.
+// 21-Nov-2026 — Control Board View 2 was removed (operator); a screen or
+// bookmark still on its URL opens Control Board View for the same line.
+function CbView2Removed() {
+  const { lineId } = useParams();
+  return <Navigate to={lineId ? `/control-board-view/${lineId}` : "/control-board-view"} replace />;
+}
+
+// 30-Nov-2026 (operator: "control board view page ka format, setting, layout and everything … management
+// wala dashboard … only seat slider zone me") — the MANAGEMENT address of a SEAT_SLIDER line (zone_id 1)
+// opens the Control Board View page, with its own format, settings and layout.  Every other zone keeps the
+// MANAGEMENT dashboard (Fullscreen.jsx, not changed).  The zone is looked up from the line and remembered
+// per address, so the right page opens at once next time (and PanelZoom below can read it).
+const MGMT_CBV_ZONES = new Set([1, 2, 3, 6, 7]);  // 4-Dec-2026 (operator): + RECLINER (zone 2), as Seat Slider
+// 9-Dec-2026 (operator: "Sub assembly aur loop pipe me bhi management dashboard ko control board view ke
+// jaisa kar de jaisa seat slider me kiya tha"): + LOOP_PIPE (zone 6) and SUB_ASSEMBLY (zone 7).
+// 18-Dec-2026 (operator: "Ywd zone me bhi management dashboard ko control board view page jaisa kar de jaisa
+// baki zone me kiya hai"): + YWD (zone 3: YWD_SS, YWD_RC, TWO_UA_GEAR_LIFT, TWO_UA_REC).  Every zone now opens
+// the Control Board View, so a first visit that cannot read the zone (API down) opens it too.
+const mgmtViewKey = (ref) => "mgmt_view_" + String(ref || "").trim().toUpperCase();
+function mgmtCachedView(ref) { try { return localStorage.getItem(mgmtViewKey(ref)) || ""; } catch { return ""; } }
+function ManagementView() {
+  const { lineId } = useParams();
+  const [view, setView] = useState(() => mgmtCachedView(lineId));
+  useEffect(() => {
+    let stop = false;
+    (async () => {
+      let v = "";
+      try {
+        let id = String(lineId || "");
+        if (!/^\d+$/.test(id)) {
+          const r = await fetch(`/api/lines/resolve-ref/${encodeURIComponent(id)}`);
+          const j = r.ok ? await r.json() : null;
+          id = j && j.line_id ? String(j.line_id) : "";
+        }
+        if (id) {
+          const r2 = await fetch(`/api/lines/${id}`);
+          const l = r2.ok ? await r2.json() : null;
+          if (l && l.zone_id != null) v = MGMT_CBV_ZONES.has(Number(l.zone_id)) ? "cbv" : "fs";
+        }
+      } catch { /* network: keep what was remembered */ }
+      if (stop) return;
+      if (!v) v = mgmtCachedView(lineId) || "cbv";
+      try { localStorage.setItem(mgmtViewKey(lineId), v); } catch { /* this visit only */ }
+      setView(v);
+      try { window.dispatchEvent(new Event("mes-mgmt-view")); } catch { /* old browser */ }
+    })();
+    return () => { stop = true; };
+  }, [lineId]);
+  if (view === "cbv") return <ControlBoardView />;
+  if (view === "fs") return <Fullscreen />;
+  return <div style={{ minHeight: "100vh", background: "#0b1220" }} />;
+}
+
+// 2026-11-26 — Settings → Theme: the dark theme is re-applied on every page change,
+// so the pages already drawn dark (TV wallboards, Supervisor / Management …, the
+// KEEP list in index.html) keep their own colours.
+function ThemeRoute() {
+  const { pathname } = useLocation();
+  useEffect(() => { applyTheme(); }, [pathname]);
+  return null;
+}
+
 function PanelZoom() {
   const { pathname } = useLocation();
+  const [mgmtTick, setMgmtTick] = useState(0);        // 30-Nov-2026: ManagementView picked its page
+  useEffect(() => {
+    const f = () => setMgmtTick(t => t + 1);
+    window.addEventListener("mes-mgmt-view", f);
+    return () => window.removeEventListener("mes-mgmt-view", f);
+  }, []);
   useEffect(() => {
     const isWallPath = (p) => (p || "").endsWith("/MANAGEMENT") || (p || "").endsWith("/SUPERVISOR") ||
                        (p || "").startsWith("/fullscreen/") || (p || "").startsWith("/ywd-fullscreen/") ||
                        (p || "").startsWith("/wallboard/left/");
+    // 30-Nov-2026 — a Seat Slider MANAGEMENT address shows the Control Board View: same zoom as that page
+    let mgmtCbv = false;
+    try {
+      const seg = (pathname || "").split("/");
+      mgmtCbv = seg.length === 3 && seg[2] === "MANAGEMENT" && mgmtCachedView(decodeURIComponent(seg[1])) === "cbv";
+    } catch { /* bad address */ }
     let lan = false; try { lan = getApkInfo().isLan; } catch {}
-    const wall = lan && isWallPath(pathname);
+    const wall = lan && isWallPath(pathname) && !mgmtCbv;
     // 2026-11-03 — html.mes-lan scopes LAN-app-only CSS (index.html) so a
     // panel layout fix never changes the website.
     try { document.documentElement.classList.toggle("mes-lan", lan); } catch {}
@@ -352,7 +440,7 @@ function PanelZoom() {
     const iv = wall ? setInterval(scaleText, 1500) : null;
     window.addEventListener("resize", apply);
     return () => { clearTimeout(t1); clearTimeout(t2); if (iv) clearInterval(iv); window.removeEventListener("resize", apply); };
-  }, [pathname]);
+  }, [pathname, mgmtTick]);
   return null;
 }
 
@@ -441,11 +529,18 @@ function LanWatchdog() {
   useEffect(() => {
     if (!isLan) return;
     const STALE_MS = 120000;
+    // 2026-12-07 — (1) "stale" now means the page IS asking the server and getting nothing back for 2 min; a page
+    // that simply makes no calls (an operator filling a form) used to count as frozen and was reloaded, wiping the
+    // typing.  (2) it reloads only once the server answers again (a reload against a dead server only shows an
+    // error page), (3) through safeReload: never over unsaved work, no blink (utils/safeReload.js).
     const iv = setInterval(() => {
       try {
-        const last = window.__mesLastApiOk;
-        if (last && (Date.now() - last) > STALE_MS) {
-          window.location.reload();
+        const last = window.__mesLastApiOk, tried = window.__mesLastApiTry || 0;
+        const t = Date.now();
+        if (last && (t - last) > STALE_MS && tried > last && (t - tried) < 60000 && !hasUnsavedWork()) {
+          fetch(`/?_v=${t}`, { cache: "no-store" })
+            .then((r) => { if (r.ok) safeReload(); })
+            .catch(() => {});
         }
       } catch {}
     }, 30000);
@@ -463,7 +558,7 @@ function LanWatchdog() {
 // fixes it for every restricted account, not just that one.
 const LANDING_PAGES = [
   ["dashboard",            "/dashboard"],
-  ["maintenance-dashboard","/maintenance-dashboard"],
+  ["maintenance-poka-yoke","/maintenance-poka-yoke"],   // was maintenance-dashboard (removed 16-Nov-2026)
   ["historical",           "/historical"],
   ["shift-compile",        "/shift-compile"],
   ["prod-breakdown-slip",  "/prod-breakdown-slip"],
@@ -474,11 +569,20 @@ const LANDING_PAGES = [
   ["operators",            "/operators"],
 ];
 function useFirstAllowedPath() {
-  const { canAccess } = useAuth();
+  // 2026-12-22: canAccessBase — the Old Breakdown Slip tab (open to every login) never makes Historical a home page
+  const { canAccess, canAccessBase } = useAuth();
+  const can = canAccessBase || canAccess;
   for (const [key, path] of LANDING_PAGES) {
-    try { if (canAccess(key)) return path; } catch { /* ignore */ }
+    try { if (can(key)) return path; } catch { /* ignore */ }
   }
   return null;               // nothing at all → caller shows a message, never loops
+}
+
+// 2026-11-29 — idle screens go back to the page set in Admin → Idle Page Redirect.
+// "Home page" there means each login's first allowed page, worked out here.
+function IdleRedirectHost() {
+  const home = useFirstAllowedPath();
+  return <IdleRedirect homePath={home} />;
 }
 
 function NoAccessScreen() {
@@ -544,7 +648,7 @@ function Protected({ children, requiredAccess, bare = false }) {
 // ─── Root redirect ──────────────────────────────────────────────────────────
 // Every authenticated user lands on /dashboard.  The Dashboard route
 // itself is a switch (DashboardForUser) — Maintenance department users
-// see MaintenanceDashboard there, everyone else sees the regular
+// see the Production Dashboard too (MaintenanceDashboard removed 16-Nov-2026) — the regular
 // Production Dashboard.  The "Maintenance Panel" (read-only PY) is
 // reachable from the slide-nav, not as the default landing page.
 function RootRedirect() {
@@ -568,6 +672,46 @@ function GlobalAssistant() {
   return <Suspense fallback={null}><AIAssistant global /></Suspense>;
 }
 
+// 2026-12-13 (operator): "ng qty … fill nahi karta hai toh next day CIN popup ke sath usko remind kara de …
+// monitoring day complete hone ke baad again popup se remind kara user ko quality ko send karne ke liye" —
+// the CIN reminder pop-up, only on the Supervisor, Management and Control Board pages (operator's choice) and
+// only for production logins (the server answers the others with no reminders too).  The pages themselves
+// are not changed; the pop-up's code loads only there.
+const CIN_REMIND_ROLES = new Set(["operator", "leader", "shift_incharge", "section_incharge", "production_incharge", "production"]);
+function cinRemindScope(pathname) {
+  const p = String(pathname || "");
+  if (/^\/control-board\/?$/.test(p)) return { all: true };
+  let m = p.match(/^\/([^/]+)\/(SUPERVISOR|MANAGEMENT)\/?$/);
+  if (m) return { ref: decodeURIComponent(m[1]) };
+  m = p.match(/^\/(?:wallboard\/left|fullscreen|ywd-fullscreen)\/([^/]+)\/?$/);
+  if (m) return { ref: decodeURIComponent(m[1]) };
+  return null;
+}
+function CinReminderHost() {
+  const { token, user } = useAuth();
+  const { pathname } = useLocation();
+  const scope = cinRemindScope(pathname);
+  if (!token || !user || !scope || !CIN_REMIND_ROLES.has(user.role)) return null;
+  return <Suspense fallback={null}><CinReminder scope={scope} /></Suspense>;
+}
+
+// 2026-12-23 (operator: "reminder ata rahe control board and supervisor page pe jaise cin ka aata hai") — the OITS
+// open-issue reminder, on the Control Board (every line of the login) and the Supervisor page (its line) only, for the
+// same logins as the CIN reminder.  The pages themselves are not changed.
+function oitsRemindScope(pathname) {
+  const p = String(pathname || "");
+  if (/^\/control-board\/?$/.test(p)) return { all: true };
+  const m = p.match(/^\/([^/]+)\/SUPERVISOR\/?$/);
+  return m ? { ref: decodeURIComponent(m[1]) } : null;
+}
+function OitsReminderHost() {
+  const { token, user } = useAuth();
+  const { pathname } = useLocation();
+  const scope = oitsRemindScope(pathname);
+  if (!token || !user || !scope || !CIN_REMIND_ROLES.has(user.role)) return null;
+  return <Suspense fallback={null}><OitsReminder scope={scope} /></Suspense>;
+}
+
 // ─── App ────────────────────────────────────────────────────────────────────
 function AppRoutes() {
   return (
@@ -576,15 +720,19 @@ function AppRoutes() {
         (not inside it — Routes only accepts Route children) and renders null. */}
     <PageTiming />
     <NotifyPoller />
+    <ThemeRoute />
     <PanelZoom />
     <PanelAutoLogin />
     <PanelAutoOpen />
     <LanRefreshButton />
     <LanWatchdog />
+    <IdleRedirectHost />
     <UpdateBanner />
     <GlobalAssistant />
+    <CinReminderHost />
+    <OitsReminderHost />
     <Suspense fallback={
-      <div style={{ position: "fixed", inset: 0, background: "#0f172a", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 9998 }}>
+      <div className="mes-theme-keep" style={{ position: "fixed", inset: 0, background: "#0f172a", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 9998 }}>
         <div style={{ width: 44, height: 44, borderRadius: "50%", border: "4px solid rgba(255,255,255,.2)", borderTopColor: "#3b82f6", animation: "mesBootSpin .9s linear infinite" }} />
       </div>
     }>
@@ -638,12 +786,16 @@ function AppRoutes() {
         <Protected bare><WallboardLeft /></Protected>
       } />
       <Route path="/:lineId/MANAGEMENT" element={
-        <Protected bare><Fullscreen /></Protected>
+        <Protected bare><ManagementView /></Protected>
       } />
 
       {/* Production + Admin */}
       <Route path="/historical" element={
         <Protected requiredAccess="historical"><Historical /></Protected>
+      } />
+      {/* 2026-12-11 — Load Capacity: the parts each line's lost time could have made (capacity improvement) */}
+      <Route path="/load-capacity" element={
+        <Protected requiredAccess="load-capacity"><LoadCapacity /></Protected>
       } />
       {/* 2026-09-07 — PEFF hourly-production check-sheet, hosted in an iframe. */}
       <Route path="/peff-sheet" element={
@@ -712,34 +864,29 @@ function AppRoutes() {
           route is role-aware and shows the Production Dashboard for admin —
           this gives them a separate slide-nav entry to view ANDON / history
           / stats for the Maintenance team). */}
-      <Route path="/maintenance-dashboard" element={
-        <Protected requiredAccess="maintenance-dashboard"><MaintenanceDashboard /></Protected>
-      } />
+      {/* 16-Nov-2026 — page removed (operator); old links land on the Dashboard */}
+      <Route path="/maintenance-dashboard" element={<Navigate to="/dashboard" replace />} />
 
       {/* Maintenance Historical Data — full slip archive + zone/line/
           machine roll-up of MTTR / MTBF / LTTR.  Reachable by Maintenance
           dept users and admin. */}
-      <Route path="/maintenance-historical" element={
-        <Protected requiredAccess="maintenance-historical"><MaintenanceHistorical /></Protected>
-      } />
+      {/* 16-Nov-2026 — page removed (operator); old links land on the Dashboard */}
+      <Route path="/maintenance-historical" element={<Navigate to="/dashboard" replace />} />
 
       {/* Maintenance Daily Log Book — fillable + printable 1:1 replica of
           the paper form (TBDI / MAINT. / F / 008).  Saved per date+shift. */}
-      <Route path="/maintenance-logbook" element={
-        <Protected requiredAccess="maintenance-logbook"><LogBook /></Protected>
-      } />
+      {/* 16-Nov-2026 — page removed (operator); old links land on the Dashboard */}
+      <Route path="/maintenance-logbook" element={<Navigate to="/dashboard" replace />} />
 
       {/* Preventive Maintenance check sheets — zone → machine → fill sheet,
           dashboard, admin point editing.  DB-backed (/api/pm/*). */}
-      <Route path="/maintenance-pm" element={
-        <Protected requiredAccess="maintenance-pm"><PMPanel /></Protected>
-      } />
+      {/* 16-Nov-2026 — page removed (operator); old links land on the Dashboard */}
+      <Route path="/maintenance-pm" element={<Navigate to="/dashboard" replace />} />
 
       {/* Maintenance CAPA — auto-detected threshold breaches + 8D-style
           Corrective / Preventive Action filings. */}
-      <Route path="/maintenance-capa" element={
-        <Protected requiredAccess="maintenance-capa"><MaintenanceCAPA /></Protected>
-      } />
+      {/* 16-Nov-2026 — page removed (operator); old links land on the Dashboard */}
+      <Route path="/maintenance-capa" element={<Navigate to="/dashboard" replace />} />
 
       {/* Maintenance Deviations — standalone page for the Maintenance dept
           to RAISE deviation requests + track their status (PENDING_QA →
@@ -747,9 +894,8 @@ function AppRoutes() {
           lands on Quality's queue (/quality-deviations) where QA Head
           approves, rejects, or extends it.  The Quality Dashboard
           (/quality-dashboard) also fires a toast on new requests. */}
-      <Route path="/maintenance-deviations" element={
-        <Protected requiredAccess="maintenance-deviations"><MaintenanceDeviations /></Protected>
-      } />
+      {/* 16-Nov-2026 — page removed (operator); old links land on the Dashboard */}
+      <Route path="/maintenance-deviations" element={<Navigate to="/dashboard" replace />} />
 
       {/* Process Graphs — per-machine bar charts (actual vs target)
           for each configured process.  Reachable by everyone who can
@@ -774,6 +920,9 @@ function AppRoutes() {
       <Route path="/line-rejection" element={
         <Protected requiredAccess="line-rejection"><LineRejection /></Protected>
       } />
+      <Route path="/redbin-entry" element={
+        <Protected requiredAccess="redbin-entry"><RedBinEntry /></Protected>
+      } />
       <Route path="/prod-breakdown-slip" element={
         <Protected requiredAccess="prod-breakdown-slip"><ProdBreakdownSlip /></Protected>
       } />
@@ -782,6 +931,15 @@ function AppRoutes() {
       } />
       <Route path="/plant-overview" element={
         <Protected requiredAccess="plant-overview"><PlantOverview /></Protected>
+      } />
+      <Route path="/sales-cockpit" element={
+        <Protected requiredAccess="sales-cockpit"><SalesCockpit /></Protected>
+      } />
+      <Route path="/swct-live" element={
+        <Protected requiredAccess="swct-live"><SwctLive /></Protected>
+      } />
+      <Route path="/swct-pareto" element={
+        <Protected requiredAccess="swct-pareto"><SwctLive view="pareto" /></Protected>
       } />
       <Route path="/operators" element={
         <Protected requiredAccess="operators"><OperatorMaster /></Protected>
@@ -860,6 +1018,10 @@ function AppRoutes() {
       <Route path="/maintenance-predictive" element={
         <Protected requiredAccess="maintenance-predictive"><PredictiveMaintenance /></Protected>
       } />
+      {/* 2026-12-12 — robot teach-mode count + biometric teaching person (also Historical Data → Robot Teach Log) */}
+      <Route path="/maintenance-robot-teach" element={
+        <Protected requiredAccess="maintenance-robot-teach"><RobotTeachPage /></Protected>
+      } />
 
       {/* Quality Dashboard — zone-tile health view.  Each zone tile rolls
           up its lines' PY pass/fail; click to expand and see lines with
@@ -890,6 +1052,18 @@ function AppRoutes() {
         <Protected requiredAccess="quality-dashboard"><RedBinLock /></Protected>
       } />
 
+      {/* 2026-12-04 — Final Reject Bits: Seat Slider Final Load Cell NG (L230) and Red Bin
+          lock (L240) bits — ON now, holds and the Final's result, switch on/off / change bit. */}
+      <Route path="/final-reject-bits" element={
+        <Protected requiredAccess="final-reject-bits"><FinalRejectBits /></Protected>
+      } />
+
+      {/* 2026-12-04 — Part Status: one part code -> OK / Semi-Auto (load cell) NG / Red Bin locked,
+          and what the Final did.  Own page key so it can be granted to any login. */}
+      <Route path="/part-status" element={
+        <Protected requiredAccess="part-status"><PartStatus /></Protected>
+      } />
+
       {/* 2026-06-18 — Weld Monitor (Quality): live robot weld current/voltage. */}
       <Route path="/weld-monitor" element={
         <Protected requiredAccess="quality-dashboard"><WeldMonitor /></Protected>
@@ -917,6 +1091,27 @@ function AppRoutes() {
       } />
       <Route path="/control-board-view/:lineId" element={
         <Protected bare requiredAccess="control-board-view"><ControlBoardView /></Protected>
+      } />
+      {/* 2026-12-23 (operator) — Thin Rec: the Control Board View layout for the Thin Recliner line,
+          without the Final CT graph and the TAKT Balance Chart, plus 8 station tiles.  Same permission. */}
+      <Route path="/thin-rec" element={
+        <Protected bare requiredAccess="control-board-view"><ThinRecView /></Protected>
+      } />
+      {/* 21-Nov-2026 — Control Board View 2 removed (operator); old links open View 1 */}
+      <Route path="/control-board-view-2" element={<CbView2Removed />} />
+      <Route path="/control-board-view-2/:lineId" element={<CbView2Removed />} />
+      {/* 2026-11-14 — Change Information Note (operator's CIN format, main menu) */}
+      <Route path="/change-info-note" element={
+        <Protected requiredAccess="change-info-note"><ChangeInfoNote /></Protected>
+      } />
+      <Route path="/awaiting-approval" element={
+        <Protected requiredAccess="awaiting-approval"><AwaitingApproval /></Protected>
+      } />
+      <Route path="/manpower-data" element={
+        <Protected requiredAccess="manpower-data"><ManpowerData /></Protected>
+      } />
+      <Route path="/hrms-attendance" element={
+        <Protected requiredAccess="hrms-attendance"><HrmsAttendance /></Protected>
       } />
 
       {/* Catch-all */}

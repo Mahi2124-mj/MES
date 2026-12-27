@@ -19,6 +19,7 @@ import { api } from "../api/client";
 import AIAssistant from "../components/AIAssistant";
 import PageTopbar from "../components/PageTopbar";
 import LineSelect from "../components/LineSelect";
+import DateInput from "../components/DateInput";
 
 const SHIFT_COLOR = { A: "#60a5fa", B: "#a78bfa", C: "#f472b6" };
 
@@ -164,7 +165,7 @@ export default function HeijunkaPage() {
             </LineSelect>
           </Field>
           <Field label="Date">
-            <input type="date" value={onDate} onChange={e => setOnDate(e.target.value)} style={glassSelect} />
+            <DateInput value={onDate} onChange={e => setOnDate(e.target.value)} style={glassSelect} />
           </Field>
           <div>
             <label style={lblStyle}>View</label>
@@ -250,7 +251,7 @@ export default function HeijunkaPage() {
                             <div style={{ display: "flex", gap: 6, marginTop: 8 }}>
                               <button onClick={() => setModal({ ...s, fg_part_id: s.fg_part_id })}
                                       style={{ ...glassBtn, padding: "3px 10px", fontSize: 10 }}>Edit</button>
-                              <button onClick={() => removeSlot(s.id)}
+                              <button data-delete onClick={() => removeSlot(s.id)}
                                       style={{ ...glassBtn, padding: "3px 10px", fontSize: 10, color: "#dc2626", borderColor: "#fecaca" }}>Delete</button>
                             </div>
                           )}
@@ -365,7 +366,7 @@ function SlotModal({ modal, parts, token, onClose, onSaved, onError }) {
         </div>
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
           <Field label="Date">
-            <input type="date" value={f.plan_date}
+            <DateInput value={f.plan_date}
                    onChange={e => setF({ ...f, plan_date: e.target.value })} style={glassSelect} />
           </Field>
           <Field label="Shift">

@@ -3,6 +3,8 @@ import { useAuth } from "../context/AuthContext";
 import { api } from "../api/client";
 import AIAssistant from "../components/AIAssistant";
 import LineSelect from "../components/LineSelect";
+import DateInput from "../components/DateInput";
+import ZoneSelect from "../components/ZoneSelect";   // 25-Dec-2026: one zone = picked + fixed
 
 
 // Required columns for import validation
@@ -316,7 +318,7 @@ export default function ImportExcel() {
           </div>
 
           {/* ── EXPORT SECTION ── */}
-          <div style={{ background: "#fff", border: "1px solid #e2e8f0", borderRadius: 14, padding: 28, marginBottom: 24, boxShadow: "0 1px 3px rgba(0,0,0,.05)" }}>
+          <div data-export style={{ background: "#fff", border: "1px solid #e2e8f0", borderRadius: 14, padding: 28, marginBottom: 24, boxShadow: "0 1px 3px rgba(0,0,0,.05)" }}>
             <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 24, paddingBottom: 16, borderBottom: "1px solid #f1f5f9" }}>
               <span style={{ fontSize: 22 }}>📤</span>
               <div>
@@ -330,10 +332,10 @@ export default function ImportExcel() {
               {/* Zone */}
               <div>
                 <label style={{ display: "block", fontSize: 10, fontWeight: 700, letterSpacing: ".1em", textTransform: "uppercase", color: "#64748b", marginBottom: 7 }}>Zone</label>
-                <select className="imp-input" value={expZone} onChange={e => { setExpZone(e.target.value); setExpLine(""); }} style={inputSt}>
+                <ZoneSelect className="imp-input" value={expZone} onChange={e => { setExpZone(e.target.value); setExpLine(""); }} style={inputSt}>
                   <option value="">All Zones</option>
                   {zones.map(z => <option key={z.id} value={z.id}>{z.zone_name}</option>)}
-                </select>
+                </ZoneSelect>
               </div>
 
               {/* Line */}
@@ -348,13 +350,13 @@ export default function ImportExcel() {
               {/* From */}
               <div>
                 <label style={{ display: "block", fontSize: 10, fontWeight: 700, letterSpacing: ".1em", textTransform: "uppercase", color: "#64748b", marginBottom: 7 }}>From Date *</label>
-                <input type="date" className="imp-input" value={expFrom} onChange={e => setExpFrom(e.target.value)} style={inputSt} />
+                <DateInput className="imp-input" value={expFrom} onChange={e => setExpFrom(e.target.value)} style={inputSt} />
               </div>
 
               {/* To */}
               <div>
                 <label style={{ display: "block", fontSize: 10, fontWeight: 700, letterSpacing: ".1em", textTransform: "uppercase", color: "#64748b", marginBottom: 7 }}>To Date *</label>
-                <input type="date" className="imp-input" value={expTo} onChange={e => setExpTo(e.target.value)} style={inputSt} />
+                <DateInput className="imp-input" value={expTo} onChange={e => setExpTo(e.target.value)} style={inputSt} />
               </div>
 
               {/* Format */}

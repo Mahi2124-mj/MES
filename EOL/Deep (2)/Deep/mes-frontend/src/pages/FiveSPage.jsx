@@ -18,6 +18,7 @@ import { api } from "../api/client";
 import AIAssistant from "../components/AIAssistant";
 import PageTopbar from "../components/PageTopbar";
 import LineSelect from "../components/LineSelect";
+import DateInput from "../components/DateInput";
 
 const PILLARS = [
   { key: "sort",          label: "Sort",          jp: "Seiri",     color: "#dc2626", icon: "🗑" },
@@ -205,7 +206,7 @@ function TodayTab({ token, showToast }) {
           </LineSelect>
         </Field>
         <Field label="Date">
-          <input type="date" value={auditDate} onChange={e => setAuditDate(e.target.value)} style={glassSelect} />
+          <DateInput value={auditDate} onChange={e => setAuditDate(e.target.value)} style={glassSelect} />
         </Field>
         <div style={{ flex: 1 }} />
         <div style={{
@@ -429,7 +430,7 @@ function ItemsTab({ token, showToast, isAdmin }) {
                   <td style={tdStyle}>{r.line_id ? (r.line_name || "—") : "ALL"}</td>
                   {isAdmin && (
                     <td style={tdStyle}>
-                      <button onClick={() => remove(r.id)}
+                      <button data-delete onClick={() => remove(r.id)}
                               style={{ ...glassBtn, padding: "3px 10px", fontSize: 10, color: "#dc2626", borderColor: "#fecaca" }}>Delete</button>
                     </td>
                   )}

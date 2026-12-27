@@ -34,6 +34,7 @@ import { useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import ManpowerAlertBanner from "../components/ManpowerAlertBanner";
 import { LanRefreshSlot } from "../components/LanRefresh";
+import DateInput from "../components/DateInput";
 
 const API = "";
 const api = {
@@ -309,9 +310,6 @@ function ZoneTile({ zone, lines, livePYByLine, isExpanded, onToggle, mailTo, mai
                                     whiteSpace:"nowrap", overflow:"hidden",
                                     textOverflow:"ellipsis" }}>
                       {line.line_name || "—"}
-                    </div>
-                    <div style={{ fontSize:10, color:"#94a3b8", marginTop:1 }}>
-                      {line.line_code || "—"}
                     </div>
                   </div>
                   <span style={{ fontSize:10, color:"#0f172a", fontWeight:700,
@@ -782,10 +780,10 @@ function NgRemarksSummary({ lineId, theme }) {
           NG PROCESS REMARKS · Summary
         </div>
         <div style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 12, flexWrap: "wrap" }}>
-          <label>From: <input type="date" value={dateFrom}
+          <label>From: <DateInput value={dateFrom}
                   onChange={e => setDateFrom(e.target.value)}
                   style={{ padding: 4, border: "1px solid #cbd5e1", borderRadius: 4 }}/></label>
-          <label>To: <input type="date" value={dateTo}
+          <label>To: <DateInput value={dateTo}
                   onChange={e => setDateTo(e.target.value)}
                   style={{ padding: 4, border: "1px solid #cbd5e1", borderRadius: 4 }}/></label>
           <label>Shift:

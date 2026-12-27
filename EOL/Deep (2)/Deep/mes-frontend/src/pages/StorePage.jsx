@@ -18,6 +18,7 @@ import { api } from "../api/client";
 import AIAssistant from "../components/AIAssistant";
 import PageTopbar from "../components/PageTopbar";
 import LineSelect from "../components/LineSelect";
+import { fmtDateTime } from "../utils/dateFmt";
 
 const MAT_TYPES = [
   { v: "RM",   label: "Raw Material" },
@@ -395,7 +396,7 @@ function GRNTab({ token, user, showToast }) {
                     {Number(r.qty).toFixed(1)} <span style={{ fontSize: 9, color: "#94a3b8" }}>{r.uom}</span>
                   </td>
                   <td style={tdStyle}>{r.supplier || "—"}</td>
-                  <td style={{ ...tdStyle, fontSize: 11 }}>{new Date(r.received_at).toLocaleString()}</td>
+                  <td style={{ ...tdStyle, fontSize: 11 }}>{fmtDateTime(r.received_at, { sec: true })}</td>
                   <td style={tdStyle}>{r.received_by || "—"}</td>
                 </tr>
               ))}
@@ -509,7 +510,7 @@ function IssueTab({ token, user, showToast }) {
                   <td style={{ ...tdStyle, textAlign: "right", fontWeight: 800, color: "#f59e0b" }}>
                     {Number(r.qty).toFixed(1)} <span style={{ fontSize: 9, color: "#94a3b8" }}>{r.uom}</span>
                   </td>
-                  <td style={{ ...tdStyle, fontSize: 11 }}>{new Date(r.issued_at).toLocaleString()}</td>
+                  <td style={{ ...tdStyle, fontSize: 11 }}>{fmtDateTime(r.issued_at, { sec: true })}</td>
                   <td style={tdStyle}>{r.issued_by || "—"}</td>
                   <td style={{ ...tdStyle, fontSize: 11, color: "#64748b" }}>{r.remarks || ""}</td>
                 </tr>
@@ -610,7 +611,7 @@ function MaterialsTab({ token, showToast, isAdmin }) {
             <button onClick={dlTemplate} style={glassBtn}>📄 Template</button>
             <button onClick={() => fileRef.current?.click()} style={glassBtn}>⬆ Import</button>
             <input ref={fileRef} type="file" accept=".xlsx,.xls" onChange={handleFile} style={{ display: "none" }} />
-            <button onClick={dlExport} style={glassBtn}>⬇ Export</button>
+            <button data-export onClick={dlExport} style={glassBtn}>⬇ Export</button>
             <button onClick={openNew} style={primaryBtn}>+ New Material</button>
           </>
         )}
@@ -654,7 +655,7 @@ function MaterialsTab({ token, showToast, isAdmin }) {
                 {isAdmin && (
                   <td style={{ ...tdStyle, display: "flex", gap: 6 }}>
                     <button onClick={() => openEdit(r)} style={{ ...glassBtn, padding: "4px 10px", fontSize: 11 }}>Edit</button>
-                    <button onClick={() => remove(r)} style={{ ...glassBtn, padding: "4px 10px", fontSize: 11, color: "#dc2626", borderColor: "#fecaca" }}>Delete</button>
+                    <button data-delete onClick={() => remove(r)} style={{ ...glassBtn, padding: "4px 10px", fontSize: 11, color: "#dc2626", borderColor: "#fecaca" }}>Delete</button>
                   </td>
                 )}
               </tr>

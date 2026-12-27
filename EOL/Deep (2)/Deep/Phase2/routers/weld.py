@@ -22,7 +22,26 @@ import random
 import threading
 from typing import Optional
 
+from datetime import date as _Date, datetime as _DT, timedelta as _TD
 from fastapi import APIRouter, Depends, Query
+from psycopg2.extensions import QueryCanceledError
+
+
+# 2026-11-18 — operator rule: ONE production date runs 08:30 → 08:30 the next
+# morning, so B-shift welds / cycles after midnight belong to the previous
+# date.  mes_weld_log.record_date is the CALENDAR date, so every date filter
+# on this router uses the time window below instead (read-side only; stored
+# data unchanged).  Times are IST (naive here; timestamptz columns are
+# compared through AT TIME ZONE 'Asia/Kolkata').
+PROD_DAY_START_H, PROD_DAY_START_M = 8, 30
+PROD_DAY_SQL = "interval '8 hours 30 minutes'"
+
+
+def _prod_window(d):
+    """(start, end) naive-IST datetimes of production date d (08:30 → 08:30)."""
+    day = _Date.fromisoformat(str(d)[:10])
+    start = _DT(day.year, day.month, day.day, PROD_DAY_START_H, PROD_DAY_START_M)
+    return start, start + _TD(days=1)
 
 from database import get_conn, dict_cursor
 from auth import get_current_user_optional
@@ -292,13 +311,30 @@ def weld_filters(weld_type: str = Query("robot"), user=Depends(get_current_user_
         _ensure_weld_table(conn)
         cur = dict_cursor(conn)
         cur.execute("""
-            SELECT DISTINCT station, zone, line_id, machine_name, shift,
-                   COALESCE(record_date, ts::date) AS d
+            SELECT DISTINCT station, zone, line_id, machine_name, shift
             FROM mes_weld_log WHERE weld_type = %s
         """, (weld_type,))
         rows = cur.fetchall() or []
-        cur.execute("SELECT id, line_code FROM mes_lines")
-        line_name = {r["id"]: r["line_code"] for r in (cur.fetchall() or [])}
+        # 2026-11-18 — dates are PRODUCTION dates (08:30 → 08:30): a calendar
+        # date with welds after 08:30 is that date; welds before 08:30 belong
+        # to the day before.  (Split query: faster than the old combined one.)
+        cur.execute("""
+            SELECT record_date,
+                   BOOL_OR((ts AT TIME ZONE 'Asia/Kolkata')::time <  time '08:30') AS early,
+                   BOOL_OR((ts AT TIME ZONE 'Asia/Kolkata')::time >= time '08:30') AS late
+              FROM mes_weld_log WHERE weld_type = %s AND record_date IS NOT NULL
+             GROUP BY record_date
+        """, (weld_type,))
+        _pd = set()
+        for r in (cur.fetchall() or []):
+            if r["late"]:
+                _pd.add(r["record_date"])
+            if r["early"]:
+                _pd.add(r["record_date"] - _TD(days=1))
+        cur.execute("SELECT id, line_code, line_name FROM mes_lines")
+        _lrows = cur.fetchall() or []
+        line_name = {r["id"]: r["line_code"] for r in _lrows}
+        line_full = {r["id"]: r["line_name"] for r in _lrows}   # 16-Nov-2026: show the line NAME, not the code
     def _uniq(key):
         return sorted({r[key] for r in rows if r.get(key) not in (None, "")})
     return {
@@ -306,9 +342,14 @@ def weld_filters(weld_type: str = Query("robot"), user=Depends(get_current_user_
         "zones":    _uniq("zone"),
         "machines": _uniq("machine_name"),
         "shifts":   _uniq("shift"),
-        "dates":    [str(d) for d in sorted({r["d"] for r in rows if r.get("d")}, reverse=True)][:60],
-        "lines":    [{"id": i, "line_code": line_name.get(i, str(i))}
+        "dates":    [str(d) for d in sorted(_pd, reverse=True)][:60],
+        "lines":    [{"id": i, "line_code": line_name.get(i, str(i)), "line_name": line_full.get(i) or line_name.get(i, str(i))}
                      for i in sorted({r["line_id"] for r in rows if r.get("line_id")})],
+        # 16-Nov-2026 — zone → line → machine cascade: which line sits in which
+        # zone and which machines each line has welds for.
+        "combos":   [{"zone": z, "line_id": li, "machine": m} for z, li, m in
+                     sorted({(r.get("zone") or "", r.get("line_id") or 0, r.get("machine_name") or "")
+                             for r in rows}, key=lambda t: (t[0], t[1], t[2]))],
     }
 
 
@@ -360,7 +401,10 @@ def weld_live(
         if line_id: where.append("line_id = %s");                    params.append(line_id)
         if zone:    where.append("zone = %s");                       params.append(zone)
         if machine: where.append("machine_name = %s");               params.append(machine)
-        if date:    where.append("COALESCE(record_date, ts::date) = %s"); params.append(date)
+        if date:    # production date 08:30 → 08:30 (2026-11-18)
+            _s, _e = _prod_window(date)
+            where.append("ts >= (%s::timestamp AT TIME ZONE 'Asia/Kolkata') AND ts < (%s::timestamp AT TIME ZONE 'Asia/Kolkata')")
+            params += [_s, _e]
 
         cur.execute(
             "SELECT id, ts, weld_seq, weld_current, weld_voltage, weld_peak_a,"
@@ -521,7 +565,7 @@ def gas_readings(minutes: int = Query(30, ge=1, le=720),
 def air_cycles(station: str,
                date: Optional[str] = None,
                shift: Optional[str] = None,
-               limit: int = Query(300, ge=1, le=2000),
+               limit: int = Query(6000, ge=1, le=10000),
                user=Depends(get_current_user_optional)):
     with get_conn() as conn:
         _ensure_master_table(conn)
@@ -541,8 +585,11 @@ def air_cycles(station: str,
         if not (cur.fetchone() or {}).get("t"):
             conn.rollback()
             return {"configured": False, "rows": [], "dates": [], "note": f"no cycle log ({ct})"}
-        cur.execute(f'SELECT DISTINCT record_date FROM "{ct}" ORDER BY record_date DESC LIMIT 60')
-        dates = [str(r["record_date"]) for r in (cur.fetchall() or [])]
+        # production dates 08:30 → 08:30 (2026-11-18); ct_log.ts is naive IST.
+        cur.execute(f'''SELECT DISTINCT (ts - {PROD_DAY_SQL})::date AS d FROM "{ct}"
+                         WHERE ts > localtimestamp - interval '120 days'
+                         ORDER BY d DESC LIMIT 60''')
+        dates = [str(r["d"]) for r in (cur.fetchall() or [])]
         d = date or (dates[0] if dates else None)
         meta = {"configured": True, "station": station, "unit": m.get("unit") or "L/min",
                 "machine": m.get("machine_name"), "line": m.get("line_name"),
@@ -551,29 +598,46 @@ def air_cycles(station: str,
         if not d:
             conn.rollback()
             return {**meta, "rows": []}
-        params = [m["card_ip"], m["channel"], d]
+        # 2026-11-18 — the cycles are picked FIRST (date [+ shift], newest
+        # first, limit), then each cycle's air window is looked up on its own
+        # (LATERAL, ts index).  The old single join let the planner match the
+        # whole day's cycles against the whole gas log: with Shift = All it ran
+        # for minutes (9 stuck queries cancelled 18-Nov), the page got no reply,
+        # so the Date list stayed empty.  A whole day now takes < 1 s.  The
+        # limit is raised so a full date / shift is shown (was 300), and a
+        # statement timeout makes sure a slow plan can never pile up again.
+        _s, _e = _prod_window(d)          # 08:30 → 08:30 production date
+        params = [_s, _e]
         shift_cond = ""
         if shift in ("A", "B"):
-            shift_cond = "AND c.shift_name = %s"
+            shift_cond = "AND shift_name = %s"
             params.append(shift)
-        params.append(int(limit))
-        cur.execute(f'''
-            SELECT c.ts, c.record_date, c.shift_name, ROUND(c.ct_value, 1) AS ct,
-                   c.part_code, c.is_ng,
-                   ROUND(AVG(g.value)::numeric, 1) AS air_avg,
-                   ROUND(MIN(g.value)::numeric, 1) AS air_min,
-                   ROUND(MAX(g.value)::numeric, 1) AS air_max,
-                   COUNT(g.*) AS samples
-              FROM "{ct}" c
-              LEFT JOIN mes_gas_log g
-                ON g.card_ip = %s AND g.channel = %s
-               AND g.ts >  c.ts - (COALESCE(c.ct_value, 0) * interval '1 second')
-               AND g.ts <= c.ts
-             WHERE c.record_date = %s {shift_cond}
-             GROUP BY c.id, c.ts, c.record_date, c.shift_name, c.ct_value, c.part_code, c.is_ng
-             ORDER BY c.ts DESC
-             LIMIT %s
-        ''', params)
+        params += [int(limit), m["card_ip"], m["channel"]]
+        cur.execute("SET LOCAL statement_timeout = '25s'")
+        try:
+            cur.execute(f'''
+                SELECT c.ts, c.record_date, c.shift_name, ROUND(c.ct_value, 1) AS ct,
+                       c.part_code, c.is_ng,
+                       a.air_avg, a.air_min, a.air_max, a.samples
+                  FROM (SELECT ts, record_date, shift_name, ct_value, part_code, is_ng
+                          FROM "{ct}"
+                         WHERE ts >= %s AND ts < %s {shift_cond}
+                         ORDER BY ts DESC
+                         LIMIT %s) c
+                  LEFT JOIN LATERAL (
+                       SELECT ROUND(AVG(g.value)::numeric, 1) AS air_avg,
+                              ROUND(MIN(g.value)::numeric, 1) AS air_min,
+                              ROUND(MAX(g.value)::numeric, 1) AS air_max,
+                              COUNT(*) AS samples
+                         FROM mes_gas_log g
+                        WHERE g.ts >  c.ts - (COALESCE(c.ct_value, 0) * interval '1 second')
+                          AND g.ts <= c.ts
+                          AND g.card_ip = %s AND g.channel = %s) a ON TRUE
+                 ORDER BY c.ts DESC
+            ''', params)
+        except QueryCanceledError:
+            conn.rollback()
+            return {**meta, "rows": [], "error": "The cycle list took too long. Please try again."}
         rows = [{"ts": r["ts"].isoformat() if r["ts"] else None,
                  "shift": r["shift_name"],
                  "ct": float(r["ct"]) if r["ct"] is not None else None,
@@ -595,7 +659,7 @@ def air_cycles(station: str,
 def current_cycles(station: str,
                    date: Optional[str] = None,
                    shift: Optional[str] = None,
-                   limit: int = Query(300, ge=1, le=2000),
+                   limit: int = Query(6000, ge=1, le=10000),
                    user=Depends(get_current_user_optional)):
     # 2026-10-13 — grouped by the welding machine's OWN part counter
     # (mes_weld_log.part_count = one welded part = one cycle at the station),
@@ -614,10 +678,10 @@ def current_cycles(station: str,
         if not m:
             conn.rollback()
             return {"configured": False, "rows": [], "dates": [], "note": "weld-current station not found"}
-        cur.execute("SELECT DISTINCT record_date FROM mes_weld_log "
-                    "WHERE station = %s AND record_date IS NOT NULL "
-                    "ORDER BY record_date DESC LIMIT 60", (station,))
-        dates = [str(r["record_date"]) for r in (cur.fetchall() or [])]
+        # production dates 08:30 → 08:30 (2026-11-18); weld ts is timestamptz.
+        cur.execute(f"SELECT DISTINCT ((ts AT TIME ZONE 'Asia/Kolkata') - {PROD_DAY_SQL})::date AS d "
+                    "FROM mes_weld_log WHERE station = %s ORDER BY d DESC LIMIT 60", (station,))
+        dates = [str(r["d"]) for r in (cur.fetchall() or [])]
         d = date or (dates[0] if dates else None)
         meta = {"configured": True, "station": station, "unit": "A",
                 "machine": m.get("machine_name"), "line": m.get("line_name"),
@@ -632,47 +696,74 @@ def current_cycles(station: str,
         gas_ip = grow["card_ip"] if grow else None
         gas_ch = grow["channel"] if grow else None
         shift_cond = ""
-        params = [station, d]
+        # production date 08:30 → 08:30: the window's welds carry calendar
+        # record_date d or d+1 (that keeps the record_date index in use).
+        _s, _e = _prod_window(d)
+        params = [station, _s.date(), _s.date() + _TD(days=1), _s, _e]
         if shift in ("A", "B"):
             shift_cond = "AND shift = %s"
             params.append(shift)
-        params += [gas_ip, gas_ch, int(limit)]
+        params += [int(limit), gas_ip, gas_ch]
         # parts = welds grouped by the machine's part counter; ct_s = time since
         # the previous part (actual cycle time, incl. idle gaps); gas avg/peak
         # from mes_gas_log over the part's weld window.  mes_weld_log.ts is
         # tz-aware, mes_gas_log.ts is naive IST -> cast the weld window to naive
         # IST for the gas join.
-        cur.execute(f'''
-            WITH parts AS (
-              SELECT part_count, MIN(ts) AS t0, MAX(ts) AS t1, MAX(shift) AS shift,
-                     COUNT(*) AS welds,
-                     ROUND(AVG(weld_current)::numeric, 1) AS cur_avg,
-                     ROUND(MIN(weld_current)::numeric, 1) AS cur_min,
-                     ROUND(MAX(weld_current)::numeric, 1) AS cur_max,
-                     ROUND(MAX(weld_peak_a)::numeric, 1)  AS peak,
-                     BOOL_OR(is_ng) AS is_ng,
-                     MAX(part_code) AS part_code, MAX(model) AS model
-                FROM mes_weld_log
-               WHERE station = %s AND record_date = %s {shift_cond}
-               GROUP BY part_count
-            ), ranked AS (
-              SELECT *, ROUND(EXTRACT(EPOCH FROM (t1 - LAG(t1) OVER (ORDER BY t1)))::numeric, 1) AS ct_s
-                FROM parts
-            )
-            SELECT r.part_count, r.t1 AS ts, r.shift, r.welds, r.ct_s,
-                   r.cur_avg, r.cur_min, r.cur_max, r.peak, r.is_ng, r.part_code, r.model,
-                   ROUND(AVG(gl.value)::numeric, 1) AS gas_avg,
-                   ROUND(MAX(gl.value)::numeric, 1) AS gas_max
-              FROM ranked r
-              LEFT JOIN mes_gas_log gl
-                ON gl.card_ip = %s AND gl.channel = %s
-               AND gl.ts >= (r.t0 AT TIME ZONE 'Asia/Kolkata')
-               AND gl.ts <= (r.t1 AT TIME ZONE 'Asia/Kolkata')
-             GROUP BY r.part_count, r.t1, r.shift, r.welds, r.ct_s,
-                      r.cur_avg, r.cur_min, r.cur_max, r.peak, r.is_ng, r.part_code, r.model
-             ORDER BY r.t1 DESC
-             LIMIT %s
-        ''', params)
+        # 2026-11-18 — (1) a part = a RUN of welds with the same part_count in
+        # time order, not every weld with that number: the counter restarts
+        # each shift (and at 03:15 on B), so with Shift = All part 5 of A and
+        # part 5 of B were merged into one row (506 of 507 B parts on 17-Nov).
+        # (2) the parts are picked first (newest first, limit) and each part's
+        # gas window is looked up on its own (LATERAL, ts index); the old
+        # whole-day join took 16 s with Shift = All.  Limit raised so a full
+        # date / shift is shown (was 300); statement timeout as a safety net.
+        cur.execute("SET LOCAL statement_timeout = '25s'")
+        try:
+            cur.execute(f'''
+                WITH w AS (
+                  SELECT ts, part_count, shift, weld_current, weld_peak_a, is_ng, part_code, model,
+                         CASE WHEN part_count IS DISTINCT FROM LAG(part_count) OVER (ORDER BY ts, id)
+                              THEN 1 ELSE 0 END AS brk, id
+                    FROM mes_weld_log
+                   WHERE station = %s AND record_date BETWEEN %s AND %s
+                     AND ts >= (%s::timestamp AT TIME ZONE 'Asia/Kolkata')
+                     AND ts <  (%s::timestamp AT TIME ZONE 'Asia/Kolkata') {shift_cond}
+                ), g AS (
+                  SELECT *, SUM(brk) OVER (ORDER BY ts, id) AS grp FROM w
+                ), parts AS (
+                  SELECT grp, MAX(part_count) AS part_count, MIN(ts) AS t0, MAX(ts) AS t1,
+                         MAX(shift) AS shift, COUNT(*) AS welds,
+                         ROUND(AVG(weld_current)::numeric, 1) AS cur_avg,
+                         ROUND(MIN(weld_current)::numeric, 1) AS cur_min,
+                         ROUND(MAX(weld_current)::numeric, 1) AS cur_max,
+                         ROUND(MAX(weld_peak_a)::numeric, 1)  AS peak,
+                         BOOL_OR(is_ng) AS is_ng,
+                         MAX(part_code) AS part_code, MAX(model) AS model
+                    FROM g
+                   GROUP BY grp
+                ), ranked AS (
+                  SELECT *, ROUND(EXTRACT(EPOCH FROM (t1 - LAG(t1) OVER (ORDER BY t1)))::numeric, 1) AS ct_s
+                    FROM parts
+                   ORDER BY t1 DESC
+                   LIMIT %s
+                )
+                SELECT r.part_count, r.t1 AS ts, r.shift, r.welds, r.ct_s,
+                       r.cur_avg, r.cur_min, r.cur_max, r.peak, r.is_ng, r.part_code, r.model,
+                       gz.gas_avg, gz.gas_max
+                  FROM ranked r
+                  LEFT JOIN LATERAL (
+                       SELECT ROUND(AVG(gl.value)::numeric, 1) AS gas_avg,
+                              ROUND(MAX(gl.value)::numeric, 1) AS gas_max
+                         FROM mes_gas_log gl
+                        WHERE gl.ts >= (r.t0 AT TIME ZONE 'Asia/Kolkata')
+                          AND gl.ts <= (r.t1 AT TIME ZONE 'Asia/Kolkata')
+                          AND gl.card_ip = %s AND gl.channel = %s) gz ON TRUE
+                 ORDER BY r.t1 DESC
+            ''', params)
+        except QueryCanceledError:
+            conn.rollback()
+            return {**meta, "rows": [], "error": "The cycle list took too long. Please try again.",
+                    "has_gas": gas_ip is not None}
         _f = lambda v: float(v) if v is not None else None
         rows = [{"part": r["part_count"],
                  "ts": r["ts"].isoformat() if r["ts"] else None,

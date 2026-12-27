@@ -18,6 +18,8 @@
  * so a printed copy still reads identical to today's hard-copy.
  */
 import { useEffect, useState } from "react";
+import DateInput from "../components/DateInput";
+import { fmtDate } from "../utils/dateFmt";
 
 const API = "";
 const api = {
@@ -87,7 +89,7 @@ function buildEmpty(prev = {}) {
 }
 
 export default function DeviationForm({ deviation, token, mode = "raise",
-                                          onClose, onSaved }) {
+                                          onClose, onSaved, adminEdit = false }) {
   const [data, setData] = useState(() => buildEmpty(deviation || {}));
   const [saving, setSaving] = useState(false);
   const [extOpen, setExtOpen] = useState(false);
@@ -96,7 +98,10 @@ export default function DeviationForm({ deviation, token, mode = "raise",
   const isView   = mode === "view";
   const isReview = mode === "review";
   const isRaise  = mode === "raise";
-  const readOnly = isView;
+  // 2026-11-20 — admin / plant_head may correct a decided deviation (status,
+  // approval and dates stay; no mail).
+  const adminFix = isView && adminEdit && !!deviation?.id;
+  const readOnly = isView && !adminFix;
 
   const set    = (k, v) => setData(d => ({...d, [k]: v}));
   const setArr = (group, i, k, v) => setData(d => {
@@ -114,7 +119,11 @@ export default function DeviationForm({ deviation, token, mode = "raise",
       if (isRaise && !deviation?.id) {
         saved = await api.post("/api/quality/deviations", data, token);
       } else {
-        saved = await api.put(`/api/quality/deviations/${deviation.id}`, data, token);
+        const body = adminFix
+          ? Object.fromEntries(Object.entries(data).map(([k, v]) =>
+              [k, (v === "" && ["deviation_qty", "deviation_upto_qty", "deviation_upto_date"].includes(k)) ? null : v]))
+          : data;
+        saved = await api.put(`/api/quality/deviations/${deviation.id}`, body, token);
       }
       onSaved?.(saved);
     } catch (e) { alert(e.message || "Save failed"); }
@@ -271,7 +280,7 @@ export default function DeviationForm({ deviation, token, mode = "raise",
               </div>
               <div className="dev-cell lbl" style={{flex:0.3}}>DATE :-</div>
               <div className="dev-cell" style={{flex:0.4}}>
-                {deviation?.created_at ? new Date(deviation.created_at).toLocaleDateString() : new Date().toLocaleDateString()}
+                {deviation?.created_at ? fmtDate(deviation.created_at) : fmtDate(new Date())}
               </div>
             </div>
             <div className="dev-row">
@@ -315,7 +324,7 @@ export default function DeviationForm({ deviation, token, mode = "raise",
                        onChange={e => set("deviation_upto_qty", e.target.value)}/>
               </div>
               <div className="dev-cell" style={{flex:0.16}}>
-                <input type="date" value={data.deviation_upto_date} disabled={readOnly}
+                <DateInput value={data.deviation_upto_date} disabled={readOnly}
                        onChange={e => set("deviation_upto_date", e.target.value)}/>
               </div>
               <div className="dev-cell lbl" style={{flex:0.16}}>Initiated By</div>
@@ -424,7 +433,7 @@ export default function DeviationForm({ deviation, token, mode = "raise",
                       <td><input type="text" value={r.action} disabled={readOnly} onChange={e=>setArr("containment_actions",i,"action",e.target.value)}/></td>
                       <td><input type="text" value={r.resp} disabled={readOnly} onChange={e=>setArr("containment_actions",i,"resp",e.target.value)}/></td>
                       <td><input type="text" value={r.deptt} disabled={readOnly} onChange={e=>setArr("containment_actions",i,"deptt",e.target.value)}/></td>
-                      <td><input type="date" value={r.tgt_date} disabled={readOnly} onChange={e=>setArr("containment_actions",i,"tgt_date",e.target.value)}/></td>
+                      <td><DateInput value={r.tgt_date} disabled={readOnly} onChange={e=>setArr("containment_actions",i,"tgt_date",e.target.value)}/></td>
                       <td><input type="text" value={r.approver} disabled={readOnly} onChange={e=>setArr("containment_actions",i,"approver",e.target.value)}/></td>
                       <td><input type="text" value={r.remarks} disabled={readOnly} onChange={e=>setArr("containment_actions",i,"remarks",e.target.value)}/></td>
                     </tr>
@@ -458,7 +467,7 @@ export default function DeviationForm({ deviation, token, mode = "raise",
                       <td><input type="text" value={r.action} disabled={readOnly} onChange={e=>setArr("permanent_actions",i,"action",e.target.value)}/></td>
                       <td><input type="text" value={r.resp} disabled={readOnly} onChange={e=>setArr("permanent_actions",i,"resp",e.target.value)}/></td>
                       <td><input type="text" value={r.deptt} disabled={readOnly} onChange={e=>setArr("permanent_actions",i,"deptt",e.target.value)}/></td>
-                      <td><input type="date" value={r.tgt_date} disabled={readOnly} onChange={e=>setArr("permanent_actions",i,"tgt_date",e.target.value)}/></td>
+                      <td><DateInput value={r.tgt_date} disabled={readOnly} onChange={e=>setArr("permanent_actions",i,"tgt_date",e.target.value)}/></td>
                       <td><input type="text" value={r.approver} disabled={readOnly} onChange={e=>setArr("permanent_actions",i,"approver",e.target.value)}/></td>
                       <td><input type="text" value={r.remarks} disabled={readOnly} onChange={e=>setArr("permanent_actions",i,"remarks",e.target.value)}/></td>
                     </tr>
@@ -512,7 +521,7 @@ export default function DeviationForm({ deviation, token, mode = "raise",
                 <div className="dev-cell lbl" style={{flex:0.18}}>Closure Remarks</div>
                 <div className="dev-cell" style={{flex:0.82}}>
                   <textarea rows={2} value={data.closure_remarks}
-                             disabled={status === "CLOSED"}
+                             disabled={status === "CLOSED" && !adminFix}
                              onChange={e => set("closure_remarks", e.target.value)}/>
                 </div>
               </div>
@@ -527,7 +536,7 @@ export default function DeviationForm({ deviation, token, mode = "raise",
           <div style={{fontSize:11, color:"#64748b"}}>
             {isRaise   && "Maintenance fills upper half. Quality reviews next."}
             {isReview  && "Quality Sec Head — review fields above, approve or reject below."}
-            {isView    && "Read-only viewer."}
+            {isView    && (adminFix ? "Admin correction — change any field and Save; status and approval stay." : "Read-only viewer.")}
           </div>
           <div style={{display:"flex", gap:8, flexWrap:"wrap"}}>
             <button onClick={printForm}
@@ -565,6 +574,15 @@ export default function DeviationForm({ deviation, token, mode = "raise",
                   {saving ? "Approving…" : "✓ Approve"}
                 </button>
               </>
+            )}
+
+            {adminFix && (
+              <button onClick={save} disabled={saving}
+                      title="Saves your corrections; the status, approval and dates do not change and no mail is sent"
+                      style={{background:"#7c3aed", color:"#fff", border:"none", padding:"7px 16px",
+                               borderRadius:8, fontWeight:800, fontSize:12, cursor:"pointer"}}>
+                {saving ? "Saving…" : "✎ Save admin correction"}
+              </button>
             )}
 
             {(status === "APPROVED" || status === "EXTENDED") && (

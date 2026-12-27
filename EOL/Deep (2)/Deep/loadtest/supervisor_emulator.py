@@ -171,13 +171,9 @@ PAGE_CATALOGUE = [
     ("Quality KPI",       "/api/quality/kpi"),
     ("Breakdowns",        "/api/breakdowns/active"),
     ("Andon history",     "/api/andon/history"),
-    ("Maintenance KPI",   "/api/maintenance-kpi/"),
-    ("PM dashboard",      "/api/pm/dashboard"),
-    ("CAPA",              "/api/capa/"),
     ("Operators",         "/api/operators/shift-summary?line_id={L}&date={D}&shift=A"),
     ("Leaders",           "/api/leaders/"),
     ("Breakdown history", "/api/breakdowns/history"),
-    ("CAPA pending",      "/api/capa/pending"),
     ("Shift Compile hist","/api/shift-compile/historical"),
 ]
 

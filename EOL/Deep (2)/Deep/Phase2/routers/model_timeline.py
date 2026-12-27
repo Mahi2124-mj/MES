@@ -51,6 +51,22 @@ def has_timeline(cur, line_id) -> bool:
     return ok
 
 
+# 2026-12-18 (operator: "ideal ct se 0.1 sec jyada tak ct jaye toh green hi rahe, uske baad red"; answers: the colours
+# AND the over-target counts, "aaj se"): a cycle is over target only when its CT is more than ideal + CT_TOL, on
+# production days from CT_TOL_FROM (earlier days keep the exact ideal, so their counts do not change).  The
+# dashboards colour with the same rule (mes-frontend/src/utils/ctTolerance.js).
+CT_TOL = 0.1
+CT_TOL_FROM = "2026-12-18"
+
+
+def over_sql(ct_col: str, thr_sql: str, date_col: str) -> str:
+    """SQL condition 'ct_col is over target': above thr_sql (+ CT_TOL from CT_TOL_FROM, by the cycle's production
+    date date_col).  The arguments are column names / SQL written in code (thr_sql may hold %s / %(x)s
+    placeholders: it appears once, where it was), never user text."""
+    return (f"({ct_col} > ({thr_sql}) + CASE WHEN {date_col} >= DATE '{CT_TOL_FROM}' "
+            f"THEN {CT_TOL + 1e-6!r} ELSE 0 END)")
+
+
 def ideal_expr(ts_col: str, line_id: int, fallback: float) -> str:
     """SQL for the ideal CT of the model running at `ts_col`, falling back to
     `fallback` before the timeline starts.  line_id / fallback are inlined as

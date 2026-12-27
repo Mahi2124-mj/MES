@@ -29,12 +29,13 @@ READ_ROLES = {"admin", "plant_head", "production_incharge", "section_incharge",
 WAIT_S = 12.0
 
 # (column, label, length column) — every address-type field a machine can carry
+# 16-Nov-2026 — "OK bit" / "NG bit" dropped: every machine counts from its OK / NG
+# count registers (register mode), so the bit fields are not read or shown.
 FIELDS = [
-    ("ok_bit_address", "OK bit", None), ("ng_bit_address", "NG bit", None),
     ("ok_data_register", "OK count register", None), ("ng_data_register", "NG count register", None),
     ("status_address", "Status", None), ("model_address", "Model", None),
-    ("sensor_ok_address", "Sensor OK", None), ("process_seq_address", "Process sequence", None),
-    ("override_address", "Override", None), ("shift_reset_bit", "Shift reset bit", None),
+    # Sensor OK / Override / Process sequence dropped 16-Nov (not used by MES)
+    ("shift_reset_bit", "Shift reset bit", None),
     ("reject_bit", "Reject bit", None), ("fi_fetch_bit", "Final fetch bit", None),
     ("fi_sa_ng_bit", "Final SA-NG bit", None),
     ("sa_fetch_bit", "SA fetch bit", None), ("sa_ok_bit", "SA OK bit", None),

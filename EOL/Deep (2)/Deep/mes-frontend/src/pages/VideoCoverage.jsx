@@ -9,6 +9,8 @@ import { useAuth } from "../context/AuthContext";
 import { api } from "../api/client";
 import PageTopbar from "../components/PageTopbar";
 import LineSelect from "../components/LineSelect";
+import DateInput from "../components/DateInput";
+import ZoneSelect from "../components/ZoneSelect";   // 25-Dec-2026: one zone = picked + fixed
 
 const localDay = (d = new Date()) =>
   `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
@@ -346,8 +348,8 @@ export default function VideoCoverage() {
 
       {/* filters */}
       <div style={{ ...card, display: "flex", gap: 10, flexWrap: "wrap", alignItems: "flex-end" }}>
-        {[["From", <input type="date" value={from} max={to} onChange={e => setFrom(e.target.value)} style={inp} />],
-          ["To", <input type="date" value={to} min={from} onChange={e => setTo(e.target.value)} style={inp} />],
+        {[["From", <DateInput value={from} max={to} onChange={e => setFrom(e.target.value)} style={inp} />],
+          ["To", <DateInput value={to} min={from} onChange={e => setTo(e.target.value)} style={inp} />],
           ["Shift", <select value={shift} onChange={e => setShift(e.target.value)} style={inp}>
                       <option value="ALL">All shifts</option><option value="A">Shift A</option><option value="B">Shift B</option></select>],
           ["Line", <LineSelect value={lineId} onChange={e => setLineId(e.target.value)} style={{ ...inp, minWidth: 170 }}>
@@ -359,7 +361,7 @@ export default function VideoCoverage() {
         <button onClick={() => loadTab()} disabled={busy}
                 style={{ ...btn, background: C.accent, color: "#fff", border: "none", fontWeight: 800, minWidth: 80 }}>
           {busy ? "Loading…" : "Load"}</button>
-        <button onClick={download} style={btn}>⬇ Excel</button>
+        <button data-export onClick={download} style={btn}>⬇ Excel</button>
         <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12.5, color: C.sub, paddingBottom: 7 }}>
           <input type="checkbox" checked={auto} onChange={e => setAuto(e.target.checked)} /> Auto-refresh
         </label>
@@ -401,7 +403,7 @@ export default function VideoCoverage() {
                 return sum.reasons.map(r => {
                   const [lb, col] = REASON[r.key] || [r.label, C.sub];
                   return (
-                    <div key={r.key} onClick={() => openMissing(r.key)} title="Show these cycles"
+                    <div key={r.key} className="vc-rrow" onClick={() => openMissing(r.key)} title="Show these cycles"
                          style={{ display: "grid", gridTemplateColumns: "minmax(210px,1.6fr) 2fr 64px 40px", alignItems: "center",
                                   gap: 10, padding: "5px 0", cursor: "pointer", fontSize: 12.5 }}>
                       <span style={{ display: "flex", alignItems: "center", gap: 7 }}>
@@ -419,7 +421,7 @@ export default function VideoCoverage() {
               {/* Phone: name + bar + "clips / cycles" did not fit one row (the
                   row pushed the page sideways), so the count drops to a second
                   line under the name. */}
-              <style>{`@media (max-width:600px){.vc-zrow{grid-template-columns:minmax(80px,1fr) auto !important;row-gap:2px !important}.vc-zrow>span:last-child{grid-column:1 / -1;text-align:left !important;font-size:11px}}`}</style>
+              <style>{`@media (max-width:600px){.vc-zrow{grid-template-columns:minmax(80px,1fr) auto !important;row-gap:2px !important}.vc-zrow>span:last-child{grid-column:1 / -1;text-align:left !important;font-size:11px}.vc-rrow{grid-template-columns:minmax(0,1.7fr) minmax(24px,1fr) 56px 34px !important;gap:8px !important}}`}</style>
               {!zonesSum.length ? <Empty>No checked cycles yet.</Empty> : zonesSum.map(z => (
                 <div key={z.zone} className="vc-zrow" style={{ display: "grid", gridTemplateColumns: "minmax(110px,1fr) 1.6fr 120px", alignItems: "center",
                                            gap: 10, padding: "6px 0", fontSize: 12.5, borderBottom: `1px solid ${C.zone}` }}>
@@ -554,9 +556,9 @@ export default function VideoCoverage() {
                 <option value="">Any camera state</option>
                 {Object.entries(STATE).map(([s, [lb]]) => <option key={s} value={s}>{lb}</option>)}
               </select>
-              <select value={csZone} onChange={e => setCsZone(e.target.value)} style={inp}>
+              <ZoneSelect value={csZone} onChange={e => setCsZone(e.target.value)} style={inp}>
                 <option value="">All zones</option>{zones.map(z => <option key={z} value={z}>{z}</option>)}
-              </select>
+              </ZoneSelect>
               <input value={csSearch} onChange={e => setCsSearch(e.target.value)} placeholder="Search IP / machine" style={{ ...inp, minWidth: 170 }} />
               <span style={{ marginLeft: "auto", display: "flex", gap: 6 }}>
                 <button onClick={recoverHung} disabled={recovering || !K.hung}

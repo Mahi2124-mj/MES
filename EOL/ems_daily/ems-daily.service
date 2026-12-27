@@ -1,0 +1,8 @@
+[Unit]
+Description=EMS daily consumption (total, VCB, DG, Solar, MLTP) -> Electric DB utility.daily_consumption
+After=network-online.target
+[Service]
+Type=oneshot
+ExecStart=/home/server/ems_daily_run.sh
+Nice=10
+TimeoutStartSec=1800

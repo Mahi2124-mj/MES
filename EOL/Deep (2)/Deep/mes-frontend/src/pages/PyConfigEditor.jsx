@@ -21,6 +21,8 @@ import { useState, useEffect, useCallback } from "react";
 import { useAuth } from "../context/AuthContext";
 import { api } from "../api/client";
 import LineSelect from "../components/LineSelect";
+import { useMaintSel, useApplyOnce } from "../components/MaintSelect";
+import { fmtDateTime } from "../utils/dateFmt";
 
 const C = { border:"#e2e8f0", text:"#0f172a", sub:"#64748b", blue:"#1e40af",
             blueBg:"#eff6ff", red:"#dc2626", green:"#16a34a", head:"#f8fafc" };
@@ -82,6 +84,16 @@ export default function PyConfigEditor({ readOnly = false, toast } = {}) {
   };
 
   useEffect(() => { api.get("/api/py-config/meta/lines", token).then(setLines).catch(fail); }, [token]);
+
+  // 16-Nov-2026 — follow the Maintenance Panel's top Line → Machine No selection
+  // (the machine sets the station filter: YNC_SS_08 → SS_08).
+  const msel = useMaintSel();
+  useApplyOnce(msel?.lineId, (lines || []).some((l) => String(l.id) === msel?.lineId),
+               () => { setLineId(String(msel.lineId)); setStationFilter(""); setModelFilter(""); });
+  const stationOf = (no) => (stations || []).find((s) => s.stationCode && String(no || "").endsWith("_" + s.stationCode));
+  useApplyOnce(msel?.machineNo && `${msel.lineId}|${msel.machineNo}`,
+               String(lineId) === msel?.lineId && !!stationOf(msel?.machineNo),
+               () => setStationFilter(stationOf(msel.machineNo).stationCode));
 
   useEffect(() => {
     if (!lineId) { setModels([]); setStations([]); setPyMaster([]); setRows([]); return; }
@@ -253,7 +265,7 @@ export default function PyConfigEditor({ readOnly = false, toast } = {}) {
           <LineSelect style={{ ...inp, width:210 }} value={lineId}
             onChange={(e)=>{ setLineId(e.target.value); setStationFilter(""); setModelFilter(""); cancel(); }}>
             <option value="">— select line —</option>
-            {lines.map((l)=><option key={l.id} value={l.id}>{l.lineCode} — {l.lineName}</option>)}
+            {lines.map((l)=><option key={l.id} value={l.id}>{l.lineName || l.lineCode}</option>)}
           </LineSelect>
         </div>
         <div><div style={lbl}>Station</div>
@@ -289,7 +301,7 @@ export default function PyConfigEditor({ readOnly = false, toast } = {}) {
               <div style={{ fontSize:10, color:C.sub }}>
                 {pubSt.published
                   ? `last update: ${pubSt.publishedAt
-                       ? new Date(pubSt.publishedAt).toLocaleString("en-IN") : "—"}`
+                       ? fmtDateTime(pubSt.publishedAt, { sec: true }) : "—"}`
                   : "never pushed — line still runs the draft"}
               </div>
             </div>
@@ -362,7 +374,7 @@ export default function PyConfigEditor({ readOnly = false, toast } = {}) {
                   <td style={{ ...td, whiteSpace:"nowrap" }}>
                     {!readOnly && <>
                       <button style={btn("#e2e8f0", C.text)} onClick={()=>startEdit(r)}>Edit</button>{" "}
-                      <button style={btn("#fee2e2", C.red)} onClick={()=>remove(r.id)}>Del</button>
+                      <button data-delete style={btn("#fee2e2", C.red)} onClick={()=>remove(r.id)}>Del</button>
                     </>}
                   </td>
                 </tr>
@@ -373,7 +385,7 @@ export default function PyConfigEditor({ readOnly = false, toast } = {}) {
       )}
       {lineId && rows.length>0 &&
         <div style={{ marginTop:8, fontSize:11.5, color:C.sub }}>
-          {rows.length} PY output row(s){selLine?` · ${selLine.lineCode}`:""}
+          {rows.length} PY output row(s){selLine?` · ${selLine.lineName || selLine.lineCode}`:""}
           {stationFilter?` · ${stationFilter}`:""}{modelFilter?` · model ${modelFilter}`:""}.
         </div>}
     </div>

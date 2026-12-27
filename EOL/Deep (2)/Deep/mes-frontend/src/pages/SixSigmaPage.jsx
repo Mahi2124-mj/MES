@@ -12,6 +12,7 @@ import { api } from "../api/client";
 import { useAuth } from "../context/AuthContext";
 import PageTopbar from "../components/PageTopbar";
 import LineSelect from "../components/LineSelect";
+import DateInput from "../components/DateInput";
 
 const card = { background: "#fff", border: "1px solid #e2e8f0", borderRadius: 14, padding: 16, marginBottom: 18 };
 const lbl  = { fontSize: 11.5, fontWeight: 700, color: "#334155", marginBottom: 4 };
@@ -173,7 +174,8 @@ export default function SixSigmaPage({ toast }) {
           <div style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "flex-end", marginBottom: 12 }}>
             <div>
               <div style={lbl}>Seat Slider line</div>
-              <LineSelect value={lineId} onChange={e => setLineId(e.target.value)} style={{ ...inp, minWidth: 170 }}>
+              <LineSelect value={lineId} onChange={e => { setLineId(e.target.value); setMachinePlc(""); }}
+                          style={{ ...inp, minWidth: 170 }}>
                 <option value="">— pick line —</option>
                 {lines.map(l => <option key={l.id} value={l.id}>{l.line_name}</option>)}
               </LineSelect>
@@ -231,7 +233,7 @@ export default function SixSigmaPage({ toast }) {
                       <td style={td}>{c.retention_days} days</td>
                       <td style={td}>
                         <button onClick={() => edit(c)} style={{ fontSize: 12, border: "1px solid #cbd5e1", background: "#fff", borderRadius: 7, padding: "4px 10px", cursor: "pointer", marginRight: 6 }}>Edit</button>
-                        <button onClick={() => del(c.line_id)} style={{ fontSize: 12, border: "1px solid #fecaca", color: "#dc2626", background: "#fff", borderRadius: 7, padding: "4px 10px", cursor: "pointer" }}>Delete</button>
+                        <button data-delete onClick={() => del(c.line_id)} style={{ fontSize: 12, border: "1px solid #fecaca", color: "#dc2626", background: "#fff", borderRadius: 7, padding: "4px 10px", cursor: "pointer" }}>Delete</button>
                       </td>
                     </tr>
                   ))}
@@ -255,7 +257,7 @@ export default function SixSigmaPage({ toast }) {
           </div>
           <div>
             <div style={lbl}>Date</div>
-            <input type="date" value={date} onChange={e => setDate(e.target.value)} style={inp} />
+            <DateInput value={date} onChange={e => setDate(e.target.value)} style={inp} />
           </div>
           <div>
             <div style={lbl}>Shift</div>

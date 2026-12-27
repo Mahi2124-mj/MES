@@ -358,6 +358,9 @@ async def materials_import(file: UploadFile = File(...), admin=Depends(require_a
         cur.execute("SELECT id, line_name FROM mes_lines")
         lines = cur.fetchall()
         line_by_name = {(l["line_name"] or "").strip().lower(): l["id"] for l in lines}
+        # 16-Nov-2026: also the old names / any separator (YNC-SS = YNC_SS)
+        import maint_master
+        line_by_any = maint_master.line_ids_by_any_name(cur)
 
         cur2 = conn.cursor()
         for ridx, row in enumerate(rows[1:], start=2):
@@ -381,8 +384,11 @@ async def materials_import(file: UploadFile = File(...), admin=Depends(require_a
                 line_id = None
                 if "line_name" in idx and row[idx["line_name"]]:
                     ln = str(row[idx["line_name"]]).strip().lower()
+                    _k = "".join(ch for ch in ln.upper() if ch.isalnum())
                     if ln in line_by_name:
                         line_id = line_by_name[ln]
+                    elif _k in line_by_any:
+                        line_id = line_by_any[_k]
                     else:
                         # fuzzy prefix
                         for k, v in line_by_name.items():

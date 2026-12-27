@@ -1,0 +1,1102 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Standard Work Monitoring Check Sheet</title>
+    <style>
+        * {
+            box-sizing: border-box;
+            font-family: "Arial", sans-serif;
+        }
+
+        body {
+            background: #f4f4f4;
+            margin: 0;
+            padding: 15px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+
+        .toolbar {
+            width: 100%;
+            max-width: 1300px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            background: #fff;
+            padding: 12px 20px;
+            border: 1px solid #ccc;
+            margin-bottom: 15px;
+            box-shadow: 0 2px 5px rgba(0, 0, 0, 0.1);
+        }
+
+        .toolbar button {
+            padding: 6px 16px;
+            font-weight: bold;
+            cursor: pointer;
+            border: 1px solid #333;
+            margin-left: 8px;
+        }
+
+        .page-container {
+            width: 1300px;
+            background: #fff;
+            padding: 15px;
+            border: 2px solid #000;
+            box-shadow: 0 4px 10px rgba(0, 0, 0, 0.15);
+            font-size: 12px;
+        }
+
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            border: 2px solid #000;
+            table-layout: fixed;
+        }
+
+        th,
+        td {
+            border: 1px solid #000;
+            padding: 4px;
+            vertical-align: middle;
+            text-align: center;
+        }
+
+        .left-align {
+            text-align: left;
+            padding-left: 8px;
+        }
+
+        .right-align {
+            text-align: right;
+            padding-right: 8px;
+        }
+
+        .bold {
+            font-weight: bold;
+        }
+
+        .bg-light {
+            background-color: #f4f4f4;
+        }
+
+        .title-text {
+            font-size: 18px;
+            text-align: left;
+            padding-left: 10px;
+            color: #b30000;
+        }
+
+        .sub-title {
+            font-size: 16px;
+            text-align: left;
+            padding-left: 10px;
+            text-decoration: underline;
+        }
+
+        /* Input fields */
+        .inp-trans {
+            width: 100%;
+            height: 100%;
+            border: none;
+            outline: none;
+            background: transparent;
+            font-size: 12px;
+            font-family: inherit;
+            text-align: center;
+        }
+
+        .inp-left {
+            text-align: left;
+            padding-left: 5px;
+        }
+
+        .inp-trans:focus {
+            background-color: #fff9c4;
+        }
+
+        /* Circle Checkbox */
+        .circle-cell {
+            cursor: pointer;
+        }
+
+        .circle-cell:hover {
+            background-color: #eee;
+        }
+
+        .circle-btn {
+            width: 16px;
+            height: 16px;
+            border: 1.5px solid #222;
+            border-radius: 50%;
+            margin: 0 auto;
+            background-color: transparent;
+            transition: background-color 0.1s;
+        }
+
+        /* Fill Class Triggered via JS */
+        .circle-btn.filled {
+            background-color: #111;
+        }
+
+        .circle-cell[data-state="1"] .circle-btn,
+        .circle-cell[data-state="2"] .circle-btn {
+            background-color: #111;
+        }
+
+        .circle-cell[data-state="2"] .circle-btn {
+            position: relative;
+        }
+
+        .circle-cell[data-state="2"] .circle-btn::after {
+            content: "⁕";
+            position: absolute;
+            top: -8px;
+            right: -7px;
+            font-size: 12px;
+            line-height: 1;
+            color: #000;
+        }
+
+        tr.cb-blank:not(.cb-named) .circle-cell:not([data-state]) .circle-btn {
+            visibility: hidden;
+        }
+
+        tr.cb-blank:not(.cb-named) .circle-cell:not([data-state]) {
+            cursor: default;
+            background: transparent;
+        }
+
+        @media print {
+            body {
+                padding: 0;
+                background: #fff;
+            }
+
+            .toolbar {
+                display: none;
+            }
+
+            .page-container {
+                border: none;
+                box-shadow: none;
+                padding: 0;
+                width: 100%;
+                max-width: 100%;
+                margin-top: 0;
+            }
+
+            table {
+                -webkit-print-color-adjust: exact;
+                print-color-adjust: exact;
+            }
+
+            @page {
+                size: A4 landscape;
+                margin: 10mm;
+            }
+        }
+    </style>
+</head>
+
+<body>
+
+    <div class="toolbar">
+        <div>
+            <strong>STANDARD WORK MONITORING CHECK SHEET</strong>
+        </div>
+        <div>
+            
+            <button class="cb-pdf-btn" onclick="cbSavePdf()" style="background:#0056b3; color:#fff;">Save PDF</button><button onclick="window.print()">Print</button>
+        </div>
+    </div>
+
+    <div class="page-container">
+        <table>
+            <colgroup>
+                <col style="width: 3.5%;"> <!-- S.NO -->
+                <col style="width: 25.2%;"> <!-- PROCESS -->
+                <!-- 31 columns for days -->
+                <script>
+                    for (let i = 1; i <= 31; i++) document.write(`<col style="width: 2.3%;">`);
+                </script>
+            </colgroup>
+
+            <thead>
+                <tr style="height: 40px;">
+                    <td colspan="22" class="bold title-text"><div style="display:flex; align-items:center; gap:16px;"><div style="width:118px; flex:none; padding:3px 0;"><div style="text-align:center; line-height:1;"><img src="data:image/png;base64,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" alt="Toyota Boshoku" style="display:block; margin:0 auto; height:44px; max-width:100%; object-fit:contain;"><div style="margin-top:3px; font-size:9px; font-weight:bold; color:#000; letter-spacing:0.3px; white-space:nowrap;">TOYOTA BOSHOKU</div></div></div><span>TOYOTA BOSHOKU DEVICE INDIA PVT. LTD.</span></div></td>
+                    <td colspan="3" class="bold right-align" style="font-size:14px;">LINE :-</td>
+                    <td colspan="8"><input type="text" class="inp-trans inp-left" style="font-size:14px;"></td>
+                </tr>
+                <tr style="height: 40px;">
+                    <td colspan="22" class="bold sub-title">DAILY STANDARD WORK MONITORING CHECK SHEET</td>
+                    <td colspan="3" class="bold right-align" style="font-size:14px;">MONTH :-</td>
+                    <td colspan="8"><input type="text" class="inp-trans inp-left" style="font-size:14px;"></td>
+                </tr>
+
+                <tr class="bg-light bold" style="height: 35px;">
+                    <td rowspan="2">S.NO</td>
+                    <td rowspan="2">PROCESS</td>
+                    <td colspan="31">DATE</td>
+                </tr>
+                <tr class="bg-light bold" style="height: 30px;">
+                    <script>
+                        for (let i = 1; i <= 31; i++) document.write(`<td>${i}</td>`);
+                    </script>
+                </tr>
+            </thead>
+
+            <tbody>
+                <script>
+                    // Recliner: the 5 SWCT processes (operator's Recliner SWCT, 12-Dec-2026) + 5 blank rows for adding extra processes manually
+                    const processes = [
+                        "WASHER WELDING + ROUND RECLINER WELDING",
+                        "HOOK SPRING WELDING + HING PIN INSERTING M/C",
+                        "RELEASE ARM WELDING + SPRING INSERTING M/C",
+                        "FINAL INSPECTION M/C",
+                        "OILING PROCESS",
+                        "", "", "", "", ""
+                    ];
+
+                    processes.forEach((proc, index) => {
+                        let html = `<tr style="height: 38px;"${proc === "" ? ' class="cb-blank"' : ""}>
+            <td class="bold">${index + 1}</td>
+            <td class="left-align bold">${proc !== "" ? proc : `<input type="text" class="inp-trans inp-left">`}</td>`;
+
+                        // Injecting circles ONLY if the process name exists
+                        for (let i = 1; i <= 31; i++) {
+                            if (proc !== "") {
+                                html += `<td class="circle-cell" id="rc${index + 1}-d${i}" onclick="toggleFill(this)">
+                         <div class="circle-btn"></div>
+                       </td>`;
+                            } else {
+                                html += `<td class="circle-cell" id="rc${index + 1}-d${i}" onclick="toggleFill(this)"><div class="circle-btn"></div></td>`;
+                            }
+                        }
+                        html += `</tr>`;
+                        document.write(html);
+                    });
+                </script>
+            </tbody>
+
+            <tfoot>
+                <!-- Checked By (Daily Signatures 1 to 31) -->
+                <tr style="height: 40px;">
+                    <td colspan="2" class="left-align bold">CHECKED BY :- SIGN ( ENGG / LINE LEADER )</td>
+                    <script>
+                        for (let i = 1; i <= 31; i++) document.write(`<td><input type="text" class="inp-trans"></td>`);
+                    </script>
+                </tr>
+
+                <!-- Verified By (Weekly Signatures exactly matching the merged column span in Excel) -->
+                <tr style="height: 40px;">
+                    <td colspan="2" class="left-align bold">VERIFIED BY :- PRODUCTION MANAGER( WEEKLY )</td>
+                    <td colspan="7"><input type="text" class="inp-trans" placeholder="Week 1"></td>
+                    <td colspan="7"><input type="text" class="inp-trans" placeholder="Week 2"></td>
+                    <td colspan="7"><input type="text" class="inp-trans" placeholder="Week 3"></td>
+                    <td colspan="7"><input type="text" class="inp-trans" placeholder="Week 4"></td>
+                    <td colspan="3"><input type="text" class="inp-trans" placeholder="Week 5"></td>
+                </tr>
+
+                <!-- Photo Exact Legends Section -->
+                <tr>
+                    <td colspan="33" style="padding: 8px 15px;">
+                        <div style="display: flex; align-items: center; justify-content: space-between; width: 100%;">
+
+                            <div class="bold" style="font-size: 14px;">LEGENDS :-</div>
+
+                            <!-- PLAN & ACTUAL Boxes -->
+                            <div
+                                style="display: flex; flex-direction: column; align-items: flex-end; margin-left: 15%;">
+                                <div style="display: flex; align-items: center; margin-bottom: 3px;">
+                                    <span class="bold" style="margin-right: 12px; font-size: 12px;">PLAN</span>
+                                    <div style="border: 1px solid #000; padding: 2px 14px; background: #fff;">
+                                        <div
+                                            style="width: 16px; height: 16px; border: 2px solid #000; border-radius: 50%;">
+                                        </div>
+                                    </div>
+                                </div>
+                                <div style="display: flex; align-items: center;">
+                                    <span class="bold" style="margin-right: 12px; font-size: 12px;">ACTUAL</span>
+                                    <div style="border: 1px solid #000; padding: 2px 14px; background: #fff;">
+                                        <div
+                                            style="width: 16px; height: 16px; background-color: #000; border-radius: 50%;">
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <!-- Abnormal Box with Yellow Star -->
+                            <div style="display: flex; align-items: center; margin-right: 5%;">
+                                <div style="border: 1px solid #000; padding: 5px 12px; font-size: 12px; background: #fff;"
+                                    class="bold">
+                                    IF FOUND ABNORMAL :-
+                                </div>
+                                <div
+                                    style="border: 1px solid #000; padding: 3px 18px; margin-left: 8px; display: flex; align-items: center; background: #fff;">
+
+                                    <div style="position: relative; width: 18px; height: 18px;">
+
+                                        <!-- Dark Circle -->
+                                        <div
+                                            style="width: 16px; height: 16px; background-color: #000; border-radius: 50%;">
+                                        </div>
+
+                                        <!-- Star -->
+                                        <span
+                                            style="position: absolute; top: -5px; right: -3px; color: #000; font-size: 12px; line-height: 1;">⁕</span>
+
+                                    </div>
+
+                                </div>
+                            </div>
+
+                        </div>
+                    </td>
+                </tr>
+
+                <!-- Prepared By & Approved By -->
+                <tr style="border: none;">
+                    <td colspan="33" style="border: none; padding: 20px 20px 10px 20px;">
+                        <div
+                            style="display: flex; justify-content: space-between; font-weight: bold; width: 100%; font-size: 14px;">
+                            <div style="display:flex;">PREPARED BY :- <input type="text" class="inp-trans"
+                                    style="border-bottom: 1px dashed #000; width: 250px; margin-left:10px;"></div>
+                            <div style="display:flex;">APPROVED BY :- <input type="text" class="inp-trans"
+                                    style="border-bottom: 1px dashed #000; width: 250px; margin-left:10px;"></div>
+                        </div>
+                    </td>
+                </tr>
+            </tfoot>
+        </table>
+    </div>
+
+    <script>
+        // Simple JS to toggle circle fill (Black background on/off)
+        // MES: plan ○ → actual ● → abnormal ●⁕ → plan (kept on the cell, so it is saved)
+        function toggleFill(td) {
+            var s = td.getAttribute('data-state') || '';
+            var n = s === '' ? '1' : (s === '1' ? '2' : '');
+            if (n) td.setAttribute('data-state', n); else td.removeAttribute('data-state');
+        }
+    </script>
+
+
+<script src="cb-pdf.js?v=1a9152d0"></script>
+
+<script>
+/* MES Control Board: fit-to-width zoom requested by the page around this frame. */
+(function () {
+  var ok = window.CSS && CSS.supports && CSS.supports("zoom", "0.5");
+  window.addEventListener("message", function (e) {
+    if (e.source !== window.parent || !e.data || e.data.type !== "cb-zoom" || !ok) return;
+    var z = Number(e.data.zoom) || 1;
+    document.documentElement.style.zoom = (z === 1) ? "" : String(z);
+    try { window.parent.postMessage({ type: "cb-zoom-ok", zoom: z }, "*"); } catch (x) {}
+  });
+})();
+</script>
+
+<script>
+/* MES Control Board: line / month dropdowns (lines posted in by the Control Board). */
+(function () {
+  var CFG = {"title": "Standard Work Monitoring Check Sheet", "four": false};
+  var MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+  function norm(t) { return String(t || "").replace(/\s+/g, " ").trim().toUpperCase(); }
+  function field(re) {
+    var tds = document.querySelectorAll("td");
+    for (var i = 0; i < tds.length; i++) {
+      if (!re.test(norm(tds[i].textContent))) continue;
+      var nx = tds[i].nextElementSibling;
+      return tds[i].querySelector("input") || (nx && nx.querySelector("input")) || null;
+    }
+    return null;
+  }
+  var f = {};
+  if (CFG.four) {
+    var hi = document.querySelectorAll("#tbody4M tr:nth-child(2) input.header-input");
+    f = { line: hi[0], month: hi[1], year: hi[2] };
+  } else {
+    f = { line: field(/^LINE( NAME)? ?:-?$/), month: field(/^MONTH ?:-?$/) };
+  }
+  if (!f.line && !f.month) return;
+  var css = document.createElement("style");
+  css.textContent = "select.cb-sel{background:transparent;cursor:pointer;outline:none;padding:0 15px 0 6px;box-sizing:border-box;" +
+    "max-width:100%;-webkit-appearance:none;-moz-appearance:none;appearance:none;background-image:url(data:image/svg+xml;base64,PHN2ZyB4bWxucz0naHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmcnIHdpZHRoPScxMCcgaGVpZ2h0PSc2JyB2aWV3Qm94PScwIDAgMTAgNic+PHBhdGggZD0nTTEgMWw0IDQgNC00JyBmaWxsPSdub25lJyBzdHJva2U9JyMxMTEnIHN0cm9rZS13aWR0aD0nMS42JyBzdHJva2UtbGluZWNhcD0ncm91bmQnIHN0cm9rZS1saW5lam9pbj0ncm91bmQnLz48L3N2Zz4=);background-repeat:no-repeat;background-position:right 3px center;background-size:10px 6px}select.cb-sel:focus{background-color:#fff9c4}select.cb-sel::-ms-expand{display:none}" +
+    "@media print{select.cb-sel{background-image:none}}";
+  document.head.appendChild(css);
+  // a dropdown in place of the text box: same font, as wide as the cell allows
+  function toSelect(input) {
+    if (!input) return null;
+    var cs = getComputedStyle(input), td = input.parentNode, sel = document.createElement("select");
+    var room = td.getBoundingClientRect().right - input.getBoundingClientRect().left - 6;
+    sel.className = "cb-sel";
+    sel.style.cssText = "font-family:" + cs.fontFamily + ";font-size:" + cs.fontSize + ";font-weight:" + cs.fontWeight +
+      ";color:" + cs.color + ";width:" + Math.max(input.offsetWidth, Math.floor(room)) + "px;height:" +
+      Math.max(22, input.offsetHeight) + "px;border:none;border-bottom:" + cs.borderBottomWidth + " " +
+      cs.borderBottomStyle + " " + cs.borderBottomColor + ";text-align:" + cs.textAlign + ";text-align-last:" + cs.textAlign;
+    td.replaceChild(sel, input);
+    return sel;
+  }
+  var lineSel = toSelect(f.line), monthSel = toSelect(f.month), yearSel = toSelect(f.year);
+  var now = new Date(), Y = now.getFullYear(), M = now.getMonth();
+  function two(n) { return (n < 10 ? "0" : "") + n; }
+  if (monthSel && yearSel) {
+    monthSel.innerHTML = MONTHS.map(function (m, i) { return '<option value="' + two(i + 1) + '">' + m + "</option>"; }).join("");
+    yearSel.innerHTML = [Y, Y - 1].map(function (y) { return '<option value="' + y + '">' + y + "</option>"; }).join("");
+    monthSel.value = two(M + 1); yearSel.value = String(Y);
+  } else if (monthSel) {
+    var h = "";
+    for (var yy = Y; yy >= Y - 1; yy--) for (var mm = 11; mm >= 0; mm--)
+      h += '<option value="' + yy + "-" + two(mm + 1) + '">' + MONTHS[mm] + " " + yy + "</option>";
+    monthSel.innerHTML = h; monthSel.value = Y + "-" + two(M + 1);
+  }
+  if (lineSel) lineSel.innerHTML = '<option value="">Select line</option>';
+  function month() {
+    if (monthSel && yearSel) return yearSel.value + "-" + monthSel.value;
+    return monthSel ? monthSel.value : "";
+  }
+  function setMonth(ym) {
+    if (!ym || !/^\d{4}-\d{2}$/.test(ym)) return;
+    if (monthSel && yearSel) {
+      if (![].some.call(yearSel.options, function (o) { return o.value === ym.slice(0, 4); }))
+        yearSel.insertAdjacentHTML("beforeend", '<option value="' + ym.slice(0, 4) + '">' + ym.slice(0, 4) + "</option>");
+      yearSel.value = ym.slice(0, 4); monthSel.value = ym.slice(5, 7);
+    } else if (monthSel) {
+      if (![].some.call(monthSel.options, function (o) { return o.value === ym; }))
+        monthSel.insertAdjacentHTML("beforeend", '<option value="' + ym + '">' + MONTHS[+ym.slice(5, 7) - 1] + " " + ym.slice(0, 4) + "</option>");
+      monthSel.value = ym;
+    }
+  }
+  function sel() { return { line_id: lineSel ? lineSel.value : "", month: month() }; }
+  function tell() { try { window.parent.postMessage({ type: "cb-select", line_id: sel().line_id, month: sel().month }, "*"); } catch (x) {} }
+  // 2026-11-26: a name longer than its box (e.g. TWO_UA_GEAR_LIFT) is drawn a little smaller
+  // (down to 65 %) so it is never cut off; the PDF copies the size.
+  var selFitBox = document.createElement("span");
+  selFitBox.style.cssText = "position:absolute;left:-9999px;top:0;visibility:hidden;white-space:pre";
+  function selFit(s) {
+    if (!s) return;
+    if (!s.getAttribute("data-fs")) s.setAttribute("data-fs", getComputedStyle(s).fontSize);
+    var base = parseFloat(s.getAttribute("data-fs")) || 14, o = s.options[s.selectedIndex];
+    s.style.fontSize = base + "px";
+    if (!o || !o.text || !s.parentNode) return;
+    var cs = getComputedStyle(s);
+    selFitBox.style.fontFamily = cs.fontFamily; selFitBox.style.fontWeight = cs.fontWeight; selFitBox.style.fontSize = base + "px";
+    selFitBox.style.letterSpacing = cs.letterSpacing; selFitBox.textContent = o.text;
+    s.parentNode.appendChild(selFitBox);
+    var w = selFitBox.offsetWidth, room = s.clientWidth - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0) - 2;
+    s.parentNode.removeChild(selFitBox);
+    if (w > room && room > 20) s.style.fontSize = Math.max(Math.round(base * 0.65), Math.floor(base * room / w)) + "px";
+  }
+  function fitAll() { [lineSel, monthSel, yearSel].forEach(selFit); }
+  [lineSel, monthSel, yearSel].forEach(function (s) { if (s) s.addEventListener("change", function () { selFit(s); tell(); }); });
+  function buildLine(lines, pick) {
+    if (!lineSel) return;
+    var keep = pick != null ? String(pick) : lineSel.value, zone = null;
+    var html = '<option value="">Select line</option>';
+    lines.forEach(function (l) {
+      var z = l.zone_name || "No zone";
+      if (z !== zone) { html += (zone === null ? "" : "</optgroup>") + '<optgroup label="' + z.replace(/"/g, "&quot;") + '">'; zone = z; }
+      html += '<option value="' + l.line_id + '">' + String(l.line_name || "").replace(/</g, "&lt;") + "</option>";
+    });
+    lineSel.innerHTML = html + (zone === null ? "" : "</optgroup>");
+    lineSel.value = keep;
+    if (lineSel.value !== keep) lineSel.value = "";
+  }
+  // status note in the toolbar (screen only, like the toolbar)
+  var bar = document.querySelector(".toolbar > div"), note = document.createElement("span");
+  note.style.cssText = "margin-left:14px;font-size:12px;font-weight:600;color:#475569";
+  if (bar) bar.appendChild(note);
+  window.cbNote = function (t) { note.textContent = t || ""; };
+  window.addEventListener("message", function (e) {
+    if (e.source !== window.parent || !e.data || e.data.type !== "cb-data") return;
+    buildLine(Array.isArray(e.data.lines) ? e.data.lines : [], e.data.line_id);
+    setMonth(e.data.month);
+    fitAll();
+    if (typeof window.cbOnData === "function") window.cbOnData(e.data, sel());
+  });
+  // Save PDF file name: "<sheet> - <line> - <Mon YYYY>"
+  window.cbPdfName = function () {
+    var ln = lineSel && lineSel.value ? lineSel.options[lineSel.selectedIndex].text : "";
+    var m = month(), mo = /^\d{4}-\d{2}$/.test(m) ? MONTHS[+m.slice(5, 7) - 1] + " " + m.slice(0, 4) : "";
+    return [CFG.title, window.cbTitleExtra || "", ln, mo].filter(Boolean).join(" - ");
+  };
+})();
+</script>
+
+<script>
+/* MES Control Board: Standard Work Monitoring Check Sheet — an added process row
+   (blank in the format) shows its day circles once it has a process name. */
+(function () {
+  function nameOf(tr) { return tr.querySelector("td:nth-child(2) input"); }
+  function sync(tr) { var i = nameOf(tr); tr.classList.toggle("cb-named", !!(i && i.value.trim())); }
+  [].forEach.call(document.querySelectorAll("tr.cb-blank"), function (tr) {
+    var i = nameOf(tr);
+    sync(tr);
+    if (i) { i.addEventListener("input", function () { sync(tr); }); i.addEventListener("change", function () { sync(tr); }); }
+  });
+  document.addEventListener("click", function (e) {
+    var td = e.target && e.target.closest ? e.target.closest("td.circle-cell") : null, tr = td && td.parentNode;
+    if (tr && tr.classList.contains("cb-blank") && !tr.classList.contains("cb-named") && !td.hasAttribute("data-state")) {
+      e.stopPropagation(); e.preventDefault();
+    }
+  }, true);
+})();
+</script>
+
+<script>
+/* MES Control Board: auto-save what the user types or clicks (2026-11-12).
+   Every input / text box / editable text / click mark of the sheet is keyed (its
+   id, else its position) and, a moment after the user changes it, posted to the
+   Control Board ("cb-cells-save"), which saves it for the sheet's line and
+   period.  Saved entries come back as "cb-cells" and are put in again after
+   every MES fill.  Values MES fills itself (read-only boxes) are never sent, and
+   only the box the user changed is saved (no formula or MES values).
+   2026-11-13 (operator): only TODAY can be entered.  The Control Board sends the
+   line's production day ("today"), the day each saved value was entered ("set")
+   and the period; the sheet says which day a box belongs to (window.cbDateOf:
+   "YYYY-MM-DD", "W:<from>:<to>" for a weekly box, "" for the whole period,
+   "X" never).  Everything else is locked (read-only, clicks blocked); today's
+   boxes get an orange frame on screen (not in the PDF). */
+(function () {
+  if (window.__cbCells) return;
+  window.__cbCells = true;
+  var SKIP = ".toolbar, .no-print, .cb-hov, .cb-tip, .cb-xrow, .cb-mesadm";   // 2026-12-21: + Defect sheet extra rows, Track Record admin boxes
+  var applying = false, canSave = false, scope = "", dirty = {}, timer = null, seq = 0, pend = {}, retry = {};
+  var base = {}, init = null, applied = {};
+  var mine = {};                            // 2026-12-07: {key: {v, t}} our own last saved value, kept 90 s
+  var curInfo = null;                       // 2026-12-07: the info MES sent with the cells (5S, Q Chart)
+  var today = "", setOn = {}, open = true, P = {}, noteAt = 0, admin = false;
+  var reopen = [];                          // 2026-11-28: rejected weeks [[from, to]], open again
+  // 2026-12-01 (operator): Safety Chart - today's box opens 5 min before the night shift (or its OT)
+  // ends.  opensAt = local time (ms) it opens, from the Control Board; 0 = no hold.
+  var opensAt = 0, opensWhy = "", openTimer = null;
+  function skip(el) { return !!(el.closest && el.closest(SKIP)); }
+  function isForm(el) { return /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName); }
+  function isEdit(el) {
+    if (el.hasAttribute && el.hasAttribute("data-cb-ce")) return true;      // ours, locked for now
+    var a = el.getAttribute && el.getAttribute("contenteditable");
+    if (a === "" || a === "true") { el.setAttribute("data-cb-ce", "1"); return true; }
+    return false;
+  }
+  var lcss = document.createElement("style");
+  lcss.textContent = "[data-cb-lock]{cursor:not-allowed!important}" +
+    "[data-cb-lock]:focus{background:transparent!important;outline:none!important}" +
+    ".cb-today.cb-screen{outline:2px solid #f59e0b!important;outline-offset:-2px}";
+  document.head.appendChild(lcss);
+  function two(n) { return (n < 10 ? "0" : "") + n; }
+  window.cbYmd = function (y, m, d) { return y + "-" + two(m) + "-" + two(d); };
+  function dmy(iso) { return iso ? iso.slice(8, 10) + "-" + iso.slice(5, 7) + "-" + iso.slice(0, 4) : ""; }
+  function pinfo(period, kind) {
+    var p = String(period || "");
+    if (kind === "year" && /^\d{4}$/.test(p)) return { kind: kind, y: +p };
+    if (kind === "fy" && /^\d{4}-\d{2}$/.test(p)) return { kind: kind, y0: +p.slice(0, 4) };
+    if (/^\d{4}-\d{2}$/.test(p)) return { kind: "month", y: +p.slice(0, 4), m: +p.slice(5, 7) };
+    return {};
+  }
+  function dateOf(el) {
+    try { return typeof window.cbDateOf === "function" ? String(window.cbDateOf(el, P) || "") : ""; }
+    catch (err) { return "X"; }
+  }
+  function why(k, el) {                     // "" = may be changed, else the reason
+    if (!today) return "";                  // older API without the day rule: as before
+    if (!canSave) return scope ? "Saved copy: read-only" : "Pick a line in the Control Board filter to enter data";
+    var dk = dateOf(el), w = /^W:(.{10}):(.{10})$/.exec(dk);
+    if (dk === "X") return "This box cannot be filled";
+    // 2026-11-14 (operator): a future day is never filled, admin included
+    if ((/^\d{4}-\d{2}-\d{2}$/.test(dk) && dk > today) || (w && w[1] > today)) return "Future dates cannot be filled";
+    if (admin) return "";                   // admin: any earlier day too
+    // 2026-11-28 (operator): a weekly sheet rejected by the section in-charge goes back to the line
+    // leader — that week's day boxes open again until it is sent for approval again
+    if (/^\d{4}-\d{2}-\d{2}$/.test(dk) && reopen.some(function (r) { return r && r[0] <= dk && dk <= r[1]; })) return "";
+    if (!open) return "Only today's entries (" + dmy(today) + ") can be made: this sheet is for another period";
+    if (/^\d{4}-\d{2}-\d{2}$/.test(dk) && dk !== today) return "Only today's column (" + dmy(today) + ") can be changed";
+    if (opensAt && dk === today && Date.now() < opensAt) return opensWhy || "Not open yet";
+    if (w && !(w[1] <= today && today <= w[2])) return "Only the current week's box can be signed";
+    if (setOn[k] && setOn[k] < today) return "Entered on " + dmy(setOn[k]) + ": it cannot be changed";
+    return "";
+  }
+  function setLock(el, reason) {
+    var lock = !!reason;
+    if (isForm(el)) {
+      if (lock) {
+        if (!el.readOnly || el.hasAttribute("data-cb-lock")) { el.readOnly = true; el.setAttribute("data-cb-lock", reason); }
+      } else if (el.hasAttribute("data-cb-lock")) { el.removeAttribute("data-cb-lock"); el.readOnly = false; }
+      if (el.tagName === "SELECT" || /^(checkbox|radio)$/i.test(el.type || "")) el.disabled = el.hasAttribute("data-cb-lock");
+    } else if (el.hasAttribute("data-cb-ce")) {
+      el.setAttribute("contenteditable", lock ? "false" : "true");
+      if (lock) el.setAttribute("data-cb-lock", reason); else el.removeAttribute("data-cb-lock");
+    } else if (lock) el.setAttribute("data-cb-lock", reason);
+    else el.removeAttribute("data-cb-lock");
+  }
+  function lockAll() {
+    var m = keyed();
+    for (var k in m) {
+      var el = m[k], r = why(k, el), mine = !r && !!today && dateOf(el) === today && !(isForm(el) && el.readOnly);
+      setLock(el, r);
+      el.classList.toggle("cb-today", mine);
+      if (mine) el.classList.add("cb-screen");
+    }
+  }
+  function lockNote(el, text) {
+    var t = Date.now();
+    if (t - noteAt < 1500) return;
+    noteAt = t;
+    status(text || el.getAttribute("data-cb-lock") || "Locked", "error");
+  }
+  // a locked click mark does nothing; a locked box says why
+  document.addEventListener("click", function (e) {
+    var t = e.target, el = t && t.closest ? t.closest("[data-cb-lock]") : null;
+    if (!el && t && isForm(t) && t.readOnly && today && !skip(t) && !t.classList.contains("cb-rj-link")) {
+      lockNote(t, "Filled automatically: it cannot be changed");      // MES value / formula
+      return;
+    }
+    if (!el || skip(el)) return;
+    if (!isForm(el) && !el.hasAttribute("data-cb-ce")) { e.stopPropagation(); e.preventDefault(); }
+    lockNote(el);
+  }, true);
+  function keyed() {
+    var m = {}, n = 0;
+    [].forEach.call(document.querySelectorAll("input, textarea, select"), function (el) {
+      if (skip(el) || el.classList.contains("cb-sel")) return;
+      if (/^(button|submit|reset|file|hidden|image)$/i.test(el.type || "")) return;
+      if (el.id) m["#" + el.id] = el; else m["f" + (n++)] = el;
+    });
+    var e = 0;
+    [].forEach.call(document.querySelectorAll("[contenteditable]"), function (el) { if (!skip(el) && isEdit(el)) m["e" + (e++)] = el; });
+    var k = 0;
+    [].forEach.call(document.querySelectorAll("[onclick]"), function (el) {
+      if (skip(el) || /^(BUTTON|A|INPUT|SELECT|TEXTAREA)$/.test(el.tagName) || (el.closest && el.closest("button"))) return;
+      m[el.id ? "#" + el.id : "k" + (k++)] = el;
+    });
+    return m;
+  }
+  function read(el) {
+    if (isForm(el)) return /^(checkbox|radio)$/i.test(el.type || "") ? (el.checked ? "1" : "") : String(el.value == null ? "" : el.value);
+    if (isEdit(el)) return el.innerText;
+    // our screen-only marks (today's frame) are not part of the saved value
+    var c = String(el.className || "").replace(/(^|\s)cb-(today|screen)(?=\s|$)/g, " ").replace(/\s+/g, " ").trim();
+    return JSON.stringify({ c: c, s: el.getAttribute("data-state"), t: el.children.length ? null : el.textContent });
+  }
+  function write(el, v) {
+    if (isForm(el)) {
+      if (/^(checkbox|radio)$/i.test(el.type || "")) el.checked = v === "1"; else el.value = v;
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+      el.dispatchEvent(new Event("change", { bubbles: true }));
+    } else if (isEdit(el)) {
+      el.innerText = v;
+    } else {
+      try {
+        var o = JSON.parse(v);
+        el.className = o.c || "";
+        if (o.s == null) el.removeAttribute("data-state"); else el.setAttribute("data-state", o.s);
+        if (o.t != null && !el.children.length) el.textContent = o.t;
+      } catch (err) { /* not a mark */ }
+    }
+  }
+  function snap(m) { var b = {}; for (var k in m) b[k] = read(m[k]); return b; }
+  function status(text, state) {
+    try { parent.postMessage({ type: "cb-cells-status", text: text, state: state || "" }, "*"); } catch (e) { /* no parent */ }
+  }
+  function apply(cells, sc) {
+    var m = keyed();
+    if (!init) init = snap(m);
+    // 2026-12-07 (5S, operator: "kuchh right tick apne aap remove ho jate hai"): a change the user made that
+    // is not saved yet (waiting for its 600 ms save, or on its way) keeps its value AND its "before", and a
+    // copy older than the user's own last save is not put back over it.  Before, every incoming copy (the
+    // echo after each save, the minute refresh) reset "before" to what was on screen, so a tick made within
+    // ~1 s after another save looked saved and was never sent: 8-10 of 20 ticks lost at a reading pace.
+    var same = sc === scope, now = Date.now(), held = {};
+    if (same) {
+      for (var kd in dirty) held[kd] = 1;
+      for (var sq in pend) if (pend[sq]) for (var kq in pend[sq]) held[kq] = 1;
+    }
+    var shown = {};
+    applying = true;
+    try {
+      if (sc !== scope) {                  // another line / period: its typed entries go
+        for (var k0 in applied) if (!(k0 in cells) && m[k0] && init[k0] != null) {
+          if (!(isForm(m[k0]) && m[k0].readOnly && !m[k0].hasAttribute("data-cb-lock"))) write(m[k0], init[k0]);
+        }
+        dirty = {};
+      }
+      for (var k in cells) {
+        var el = m[k];
+        shown[k] = cells[k];
+        // MES has a value there (read-only, not by our lock): MES wins
+        if (!el || (isForm(el) && el.readOnly && !el.hasAttribute("data-cb-lock"))) continue;
+        if (held[k]) { shown[k] = read(el); continue; }                    // the user's change, still being saved
+        var my = same ? mine[k] : null;
+        if (my && now - my.t < 90000 && cells[k] !== my.v) { shown[k] = my.v; continue; }   // older than our save
+        if (read(el) !== cells[k]) write(el, cells[k]);
+      }
+      // 2026-12-07: a sheet may give a click mark with NOTHING saved a default (window.cbDefaults: Q Chart green
+      // on working days).  Applied here, before the "before" snapshot, so a default never counts as a change
+      // (a toolbar click would otherwise try to save every default) — only the user's own change is saved.
+      if (typeof window.cbDefaults === "function") {
+        for (var kd2 in m) {
+          if (kd2.charAt(0) !== "k" || (kd2 in cells) || held[kd2]) continue;
+          try { window.cbDefaults(m[kd2], curInfo, P); } catch (err) { /* a default never breaks the sheet */ }
+        }
+      }
+    } finally { applying = false; }
+    if (!same) mine = {};
+    scope = sc; applied = shown;
+    var before = base;
+    base = snap(keyed());
+    if (same) for (var kh in dirty) { if (kh in before) base[kh] = before[kh]; else delete base[kh]; }
+  }
+  // 2026-11-19 (SWCT sheets): after a sheet rebuilds its rows (another process)
+  window.cbCellsReapply = function () {
+    var m = keyed();
+    for (var k in m) {
+      var v = read(m[k]);
+      if (init && !(k in init)) init[k] = v;
+      if (!(k in base)) base[k] = v;
+    }
+    if (scope) { apply(applied, scope); lockAll(); }
+  };
+  // ... and sends what was typed a moment ago before it rebuilds them
+  window.cbCellsFlush = function () { clearTimeout(timer); flush(); };
+  function mark(el) {
+    if (applying || !el) return;
+    var m = keyed();
+    for (var k in m) if (m[k] === el) { dirty[k] = el; break; }
+    clearTimeout(timer); timer = setTimeout(flush, 600);
+  }
+  function markAllMarks() {                // a button changed many marks at once (all safe / reset)
+    if (applying) return;
+    var m = keyed();
+    for (var k in m) if (k.charAt(0) === "k" && read(m[k]) !== base[k]) dirty[k] = m[k];
+    clearTimeout(timer); timer = setTimeout(flush, 600);
+  }
+  // 2026-12-14 (operator, Skill Matrix: "sheet par ek save button bhi laga de"): a sheet's Save button sends every box
+  // that differs from what was last saved / loaded (a change the auto-save did not see is saved too).  Returns how many.
+  window.cbSaveAll = function () {
+    if (applying) return 0;
+    var m = keyed(), n = 0;
+    for (var k in m) {
+      var el = m[k];
+      if (!el.isConnected || (isForm(el) && el.readOnly)) continue;
+      if (read(el) !== base[k]) { dirty[k] = el; n++; }
+    }
+    clearTimeout(timer);
+    if (!n) {
+      if (canSave) status("All saved", "done");
+      else status(scope ? "Not saved: read-only" : "Not saved: pick a line in the Control Board filter", "error");
+      return 0;
+    }
+    flush();
+    return n;
+  };
+  function flush() {
+    var ch = {}, any = false;
+    for (var k in dirty) {
+      var el = dirty[k];
+      if (!el.isConnected || (isForm(el) && el.readOnly)) continue;
+      var v = read(el);
+      if (v !== base[k]) { ch[k] = v; any = true; }
+    }
+    dirty = {};
+    if (!any) return;
+    if (!canSave) { status(scope ? "Not saved: read-only" : "Not saved: pick a line in the Control Board filter", "error"); return; }
+    var s = ++seq, m2 = keyed(), dts = {};
+    for (var k3 in ch) dts[k3] = m2[k3] ? dateOf(m2[k3]) : "";
+    pend[s] = ch;
+    status("Saving…", "busy");
+    parent.postMessage({ type: "cb-cells-save", seq: s, changes: ch, dates: dts, scope: scope }, "*");
+  }
+  document.addEventListener("input", function (e) {
+    var t = e.target;
+    if (!t || skip(t)) return;
+    if (isForm(t)) mark(t);
+    else { var ce = t.closest && t.closest("[contenteditable]"); if (ce && isEdit(ce)) mark(ce); }
+  }, true);
+  document.addEventListener("change", function (e) { var t = e.target; if (t && isForm(t) && !skip(t) && !t.classList.contains("cb-sel")) mark(t); }, true);
+  document.addEventListener("click", function (e) {      // bubble phase: after the sheet's own onclick
+    var t = e.target, el = t && t.closest ? t.closest("[onclick]") : null;
+    // 2026-12-14 (operator, Skill Matrix: "auto me data save nahi ho raha hai"): the sheet's own onclick may redraw the
+    // box it is on (Skill Matrix circle: innerHTML) - the tapped node is then out of the page with no box above it, and
+    // the tap was never saved (only taps on the cell's edge were).  The box is found on the path the click took.
+    if (!el && t && t.isConnected === false && e.composedPath) {
+      var pth = e.composedPath();
+      for (var pi = 0; pi < pth.length; pi++) {
+        var pe = pth[pi];
+        if (pe && pe.nodeType === 1 && pe.hasAttribute("onclick")) { if (pe.isConnected) el = pe; break; }
+      }
+    }
+    if (!el) return;
+    // a button (toolbar too: "Mark all safe", reset) may change many marks at once
+    if (/^(BUTTON|A)$/.test(el.tagName) || el.closest("button")) { setTimeout(markAllMarks, 0); return; }
+    if (skip(el)) return;
+    mark(el);
+  });
+  // the sheet's own Clear button (removed 2026-11-13; the server refuses a clear now)
+  if (false && typeof window.clearSheet === "function") {
+    var clear0 = window.clearSheet;
+    window.clearSheet = function () {
+      var conf0 = window.confirm, said = false;
+      window.confirm = function (msg) { said = conf0.call(window, msg); return said; };
+      try { clear0.apply(this, arguments); } finally { window.confirm = conf0; }
+      if (said && canSave) {
+        var s = ++seq;
+        pend[s] = null;
+        status("Clearing…", "busy");
+        parent.postMessage({ type: "cb-cells-save", seq: s, changes: {}, clear: true, scope: scope }, "*");
+      }
+    };
+  }
+  window.addEventListener("message", function (e) {
+    var d = e.data;
+    if (!d || e.source !== window.parent) return;
+    if (d.type === "cb-cells") {
+      canSave = !!d.canSave;
+      today = /^\d{4}-\d{2}-\d{2}$/.test(d.today || "") ? d.today : "";
+      setOn = d.set || {};
+      open = d.open !== false;
+      admin = !!d.admin;
+      reopen = Array.isArray(d.reopen) ? d.reopen : [];
+      opensAt = +d.opensAt || 0;
+      opensWhy = String(d.opensWhy || "");
+      clearTimeout(openTimer);
+      if (opensAt > Date.now()) openTimer = setTimeout(lockAll, Math.min(opensAt - Date.now() + 500, 86400000));
+      P = pinfo(d.period, d.pkind);
+      curInfo = d.info || null;
+      apply(d.cells || {}, String(d.scope || ""));
+      lockAll();
+    } else if (d.type === "cb-cells-ack") {
+      var ch = pend[d.seq];
+      delete pend[d.seq];
+      if (d.ok) {
+        if (ch) for (var k in ch) { base[k] = ch[k]; applied[k] = ch[k]; if (today && String(ch[k]).trim()) setOn[k] = setOn[k] || today; mine[k] = { v: ch[k], t: Date.now() }; }
+        status("Saved", "done");
+      } else if (d.locked) {                  // the day rule said no: put the saved value back
+        status("Not saved: " + (d.error || "locked"), "error");
+        if (ch) {
+          var m1 = keyed();
+          applying = true;
+          try { for (var k1 in ch) if (m1[k1] && base[k1] != null) write(m1[k1], base[k1]); }
+          finally { applying = false; }
+          lockAll();
+        }
+      } else {
+        status("Not saved: " + (d.error || "error"), "error");
+        if (ch) {                             // try again once after 5 s
+          var m = keyed();
+          for (var k2 in ch) if (m[k2] && !retry[k2]) { retry[k2] = 1; dirty[k2] = m[k2]; }
+          clearTimeout(timer); timer = setTimeout(function () { flush(); retry = {}; }, 5000);
+        }
+      }
+    }
+  });
+})();
+</script>
+
+<script>
+(function () {
+  // day circles: tbody rows (S.NO, PROCESS, 31 days); CHECKED BY: label + 31 days;
+  // VERIFIED BY: weekly boxes "Week n"
+  window.cbDateOf = function (el, P) {
+    if (!P.y || !P.m) return "";
+    var dim = new Date(P.y, P.m, 0).getDate(), wk = /^Week (\d)$/.exec(el.placeholder || "");
+    if (wk) {
+      var a = 7 * (+wk[1]) - 6, b = +wk[1] === 5 ? dim : Math.min(dim, 7 * (+wk[1]));
+      return a > dim ? "X" : "W:" + cbYmd(P.y, P.m, a) + ":" + cbYmd(P.y, P.m, b);
+    }
+    var td = el.tagName === "TD" ? el : (el.closest && el.closest("td")), tr = td && td.parentNode;
+    if (!tr || !tr.parentNode) return "";
+    // cells only: the format's own <script> tags sit inside some rows
+    var tds = [].filter.call(tr.children, function (c) { return c.tagName === "TD"; });
+    var n = tds.length, i = tds.indexOf(td), sec = tr.parentNode.tagName, d = 0;
+    if (sec === "TBODY" && n === 33 && i >= 2) d = i - 1;
+    else if (sec === "TFOOT" && n === 32 && i >= 1) d = i;
+    if (!d) return "";
+    return d <= dim ? cbYmd(P.y, P.m, d) : "X";
+  };
+})();
+</script>
+
+<style>
+.cb-wsign{display:flex;align-items:center;justify-content:center;gap:3px;width:100%;box-sizing:border-box;
+  overflow:hidden;padding:1px 2px;font:bold 11px/1.1 Arial,Helvetica,sans-serif;color:#0f172a;text-transform:uppercase;
+  white-space:nowrap}
+.cb-wsign img{max-height:100%;max-width:100%;object-fit:contain;display:block}
+.cb-wwait{display:none}
+.cb-wwait.cb-screen{display:block;width:100%;text-align:center;font:italic 10px Arial,Helvetica,sans-serif;color:#94a3b8;
+  white-space:nowrap;overflow:hidden}
+.cb-wchip{display:inline-flex;align-items:center;gap:2px;height:100%;margin:0 3px}
+.cb-wchip b{font-size:9px;color:#475569}
+@media print{.cb-wwait{display:none!important}}
+/* 2026-12-16 (operator: "browser me jis bhi sheet par signature box hai uski jagah approve button ana chahiye, signature box
+   only lan app and android apk me rahe"): in the browser a sign box is a ✓ Approve button (the MES posts approve: true; only the
+   sheet's approver gets it); screen only, never printed or in the PDF (cb-screen comes off for the PDF) */
+.cb-wap{display:none}
+.cb-wap.cb-screen{display:inline-flex;align-items:center;justify-content:center;margin:1px auto;padding:1px 9px;border:1px solid #15803d;
+  border-radius:4px;background:#16a34a;color:#fff;font:bold 10.5px/1.35 Arial,Helvetica,sans-serif;white-space:nowrap;cursor:pointer;
+  text-transform:none;font-style:normal;letter-spacing:0}
+.cb-wapw{display:flex;align-items:center;justify-content:center;width:100%;box-sizing:border-box;overflow:hidden;cursor:pointer}
+@media print{.cb-wap{display:none!important}}
+</style>
+<script>
+(function () {
+  function dm(iso) { var m = /^(\d{4})-(\d{2})-(\d{2})T?(\d{2})?:?(\d{2})?/.exec(String(iso || "")); return m ? m[3] + "-" + m[2] + (m[4] ? " " + m[4] + ":" + m[5] : "") : ""; }
+  function signEl(s, h) {
+    var d = document.createElement("div");
+    d.className = "cb-wsign";
+    d.style.height = Math.max(14, h || 20) + "px";
+    d.title = s.status === "SIGNED" ? "Signed on the sheet" + (s.at ? " · " + dm(s.at) : "")
+      : "Weekly sign: " + String(s.name || "").toUpperCase() + (s.at ? " · " + dm(s.at) : "");
+    if (s.image) { var im = document.createElement("img"); im.src = s.image; im.alt = s.name || ""; d.appendChild(im); }
+    else d.textContent = String(s.name || "").toUpperCase();
+    return d;
+  }
+  function waitEl(rej) {
+    var w = document.createElement("div"); w.className = "cb-wwait cb-screen";
+    // 2026-12-02 (operator): who rejected it, with the remark
+    var by = rej && rej.by ? " by " + String(rej.by).toUpperCase() : "";
+    w.textContent = rej ? "Rejected" + by + (rej.reason ? ": " + rej.reason : "") : "Awaiting approval";
+    if (rej) { w.style.color = "#b91c1c"; w.style.fontWeight = "bold"; w.title = "Rejected" + by + ": " + (rej.reason || ""); }
+    return w;
+  }
+  function clear(host) {
+    [].slice.call(host.parentNode ? host.parentNode.querySelectorAll(".cb-wsign[data-cbw], .cb-wwait[data-cbw], .cb-wapw[data-cbw]") : [])
+      .forEach(function (x) { if (x.getAttribute("data-cbw") === host.getAttribute("data-cbw-id")) x.parentNode.removeChild(x); });
+  }
+  var seq = 0;
+  // 2026-12-02 (operator): sign a week box directly on the sheet (Control Board page: can_sign) —
+  // a tap opens the sign box of the page; a week signed here is not sent for approval
+  var canSign = false;
+  var apMode = false;                 // 2026-12-16: browser — ✓ Approve instead of the sign pad (the MES decides)
+  var unsign = false;                 // 2026-12-18: the admin's × on a sign (SIGN_DEL)
+  function delX(d, s) { if (unsign && window.cbSignDel) window.cbSignDel(d, { slot: slotOf(s), label: wlabel(s) }); }
+  function apBtn() { var b = document.createElement("span"); b.className = "cb-wap cb-screen"; b.textContent = "✓ Approve"; return b; }
+  function slotOf(s) { return "w" + s.week + (s.box === "B" ? "B" : ""); }
+  function wlabel(s) { return "Week " + s.week + (s.from ? " (" + dm(s.from) + " to " + dm(s.to) + ")" : "")
+    + (s.box ? " · " + s.box + " shift" : ""); }
+  // 2026-12-08 (operator: "jis signature box me sign karu only usi me sign hona chahiye"): a sheet with an
+  // A-shift and a B-shift box per week (Track Record, Defect Recording) gets one sign PER BOX from the MES
+  // (s.boxes {A, B}, s.box_signable); a box shows only its own sign, or the approver's once the week is approved
+  function boxKey(el) { return el.getAttribute("data-cbw-box") || (/^B-/.test(el.id || "") ? "B" : "A"); }
+  function view(s, k) {
+    if (!s.boxes) return s;                                   // one box per week: as before
+    var own = s.boxes[k], v = { week: s.week, from: s.from, to: s.to, box: k, reason: s.reason, by: s.by };
+    if (own) { v.status = "SIGNED"; v.image = own.image; v.at = own.at; }
+    else if (s.status === "APPROVED") { v.status = "APPROVED"; v.image = s.image; v.at = s.at; v.name = s.name; }
+    else v.status = s.status === "SIGNED" ? "OPEN" : s.status;
+    v.signable = !!(s.box_signable && s.box_signable[k]);
+    return v;
+  }
+  function hook(el, s) {
+    var on = canSign && !!s.signable;
+    el.setAttribute("data-cbs-slot", on ? "w" + s.week + (s.box === "B" ? "B" : "") : "");
+    el.setAttribute("data-cbs-label", on ? wlabel(s) : "");
+    el.style.cursor = on ? "pointer" : "";
+    if (on) el.title = (apMode ? "Tap to approve " : "Tap to sign ") + wlabel(s);
+    if (el.tagName === "INPUT") {
+      if (on) { el.readOnly = true; el.setAttribute("data-cbs-ro", "1"); }
+      else if (el.hasAttribute("data-cbs-ro")) { el.readOnly = false; el.removeAttribute("data-cbs-ro"); }
+    }
+    if (!el.hasAttribute("data-cbs-click")) {
+      el.setAttribute("data-cbs-click", "1");
+      el.addEventListener("click", function () {
+        var sl = el.getAttribute("data-cbs-slot");
+        if (sl) try { window.parent.postMessage({ type: "cb-sign-open", slot: sl, label: el.getAttribute("data-cbs-label") || "" }, "*"); } catch (x) {}
+      });
+    }
+  }
+  function applyInput(el, s) {
+    if (!el.getAttribute("data-cbw-id")) { el.setAttribute("data-cbw-id", "w" + (++seq)); el.setAttribute("data-cbw-ph", el.placeholder || ""); }
+    var h = el.offsetHeight || (el.parentNode && el.parentNode.offsetHeight) || 20;
+    clear(el);
+    if (s.status === "APPROVED" || s.status === "SIGNED") {
+      var d = signEl(s, h);
+      d.setAttribute("data-cbw", el.getAttribute("data-cbw-id"));
+      delX(d, s);
+      el.style.display = "none"; el.readOnly = true; el.setAttribute("data-cb-wsigned", "1");
+      el.parentNode.insertBefore(d, el.nextSibling);
+    } else {
+      if (el.hasAttribute("data-cb-wsigned")) { el.style.display = ""; el.removeAttribute("data-cb-wsigned"); el.readOnly = false; }
+      if (el.hasAttribute("data-cb-wap")) { el.style.display = ""; el.removeAttribute("data-cb-wap"); }
+      el.placeholder = s.status === "REJECTED" && !el.value ? "Rejected" + (s.by ? " by " + String(s.by).toUpperCase() : "") + (s.reason ? ": " + s.reason : "")
+        : el.getAttribute("data-cbw-ph");   // 2026-11-28; 2026-12-02 by + remark
+      if (canSign && s.signable && !el.value && s.status !== "REJECTED") {
+        if (apMode) {                                                    // 2026-12-16: a ✓ Approve button in the box
+          var w = document.createElement("div"), sl = slotOf(s), lb = wlabel(s);
+          w.className = "cb-wapw"; w.style.height = Math.max(14, h || 20) + "px"; w.title = "Tap to approve " + lb;
+          w.setAttribute("data-cbw", el.getAttribute("data-cbw-id"));
+          w.appendChild(apBtn());
+          w.addEventListener("click", function () { try { window.parent.postMessage({ type: "cb-sign-open", slot: sl, label: lb }, "*"); } catch (x) {} });
+          el.style.display = "none"; el.setAttribute("data-cb-wap", "1");
+          el.parentNode.insertBefore(w, el.nextSibling);
+        } else el.placeholder = "✍ " + el.getAttribute("data-cbw-ph");   // 2026-12-02: no "Awaiting approval" in a sign box
+      }
+    }
+    hook(el, s);
+  }
+  function applyCell(td, s) {
+    if (!td.getAttribute("data-cbw-id")) td.setAttribute("data-cbw-id", "w" + (++seq));
+    var h = td.offsetHeight || 24;
+    [].slice.call(td.querySelectorAll(".cb-wsign, .cb-wwait, .cb-wap")).forEach(function (x) { td.removeChild(x); });
+    if (s.status === "APPROVED" || s.status === "SIGNED") { var sd = signEl(s, h - 4); td.appendChild(sd); delX(sd, s); }
+    else if (s.status === "REJECTED") td.appendChild(waitEl(s));         // 2026-11-28
+    if (canSign && s.signable && apMode) td.appendChild(apBtn());       // 2026-12-16: browser
+    else if (canSign && s.signable) {                                     // 2026-12-02
+      var hw = td.querySelector(".cb-wwait");
+      if (hw) hw.textContent += " · ✍ tap to sign";
+      else { hw = document.createElement("div"); hw.className = "cb-wwait cb-screen"; hw.textContent = "✍ tap to sign"; td.appendChild(hw); }
+    }
+    hook(td, s);
+  }
+  function boxes(week) {
+    var re = new RegExp("^Week " + week + "( Sign)?$");
+    return [].filter.call(document.querySelectorAll("input"), function (el) {
+      return re.test(el.getAttribute("data-cbw-ph") || el.placeholder || "");
+    });
+  }
+  window.addEventListener("message", function (e) {
+    if (e.source !== window.parent || !e.data || e.data.type !== "cb-week-signs") return;
+    var signs = Array.isArray(e.data.signs) ? e.data.signs : [];
+    canSign = !!e.data.can_sign; apMode = !!e.data.approve; unsign = !!e.data.unsign;
+    try {
+      if (typeof window.cbWeekRender === "function") { window.cbWeekRender(signs); return; }
+      signs.forEach(function (s) {
+        var list = typeof window.cbWeekBoxes === "function" ? window.cbWeekBoxes(s) : boxes(s.week);
+        (list || []).forEach(function (el) { var v = view(s, boxKey(el)); if (el.tagName === "TD") applyCell(el, v); else applyInput(el, v); });
+      });
+    } catch (x) { try { console.error("week signs", x); } catch (y) {} }
+  });
+})();
+</script>
+
+<style>
+.cb-sdel{display:none}
+.cb-sdel.cb-screen{display:flex;position:absolute;top:1px;right:1px;z-index:6;width:14px;height:14px;box-sizing:border-box;
+  align-items:center;justify-content:center;padding:0;border:1px solid #c30010;border-radius:50%;background:#fff;color:#c30010;
+  font:bold 11px/1 Arial,Helvetica,sans-serif;cursor:pointer;user-select:none}
+.cb-sdel.cb-screen:hover{background:#c30010;color:#fff}
+@media print{.cb-sdel{display:none!important}}
+</style>
+<script>
+window.cbSignDel = function (host, msg) {
+  if (!host) return;
+  [].slice.call(host.children).forEach(function (x) { if (x.classList && x.classList.contains("cb-sdel")) host.removeChild(x); });
+  if (!msg || !msg.slot) return;
+  var b = document.createElement("span");
+  b.className = "cb-sdel cb-screen"; b.setAttribute("role", "button"); b.setAttribute("data-delete", "icon");
+  b.textContent = "\u00d7"; b.title = "Delete this sign (admin)";
+  b.addEventListener("click", function (e) {
+    e.preventDefault(); e.stopPropagation();
+    var m = { type: "cb-sign-delete", slot: msg.slot, label: msg.label || "" };
+    if (msg.sm) { m.sm = 1; m.month = msg.month; }
+    try { window.parent.postMessage(m, "*"); } catch (x) { /* no MES page around the sheet */ }
+  });
+  try { if (window.getComputedStyle(host).position === "static") host.style.position = "relative"; } catch (x) {}
+  host.appendChild(b);
+};
+</script>
+</body>
+
+</html>

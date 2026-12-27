@@ -27,6 +27,7 @@ else only their assigned lines (floor roles with none see nothing).
 from datetime import date, datetime, timedelta, time as _time
 import re
 import threading
+import maint_compat              # 25-Nov-2026: maintenance_db schema change -> old column names via maint_compat.src()
 import time
 
 from fastapi import APIRouter, Depends
@@ -251,8 +252,8 @@ def _andon_names(lines):
     keys = list(_expand_keys(set(by_norm)))
     def name_of(raw):
         k = _norm(raw)
-        k = ANDON_LINE_ALIAS.get(k, k)
-        return by_norm.get(k, raw)
+        # 16-Nov-2026: MES names = andon box names; the alias covers old names
+        return by_norm.get(k) or by_norm.get(ANDON_LINE_ALIAS.get(k, k), raw)
     return keys, name_of
 
 
@@ -260,20 +261,21 @@ def _breakdowns(lines, ws, we):
     """Closed + open Maintenance/Toolroom andon calls that started in [ws, we)."""
     if not lines:
         return {"count": 0, "minutes": 0, "longest": []}
-    from routers.andon import _maint_conn
+    from routers.andon import _maint_conn, andon_col
     keys, name_of = _andon_names(lines)
     norm = "UPPER(REGEXP_REPLACE(COALESCE(line,''),'[^A-Za-z0-9]','','g'))"
     with _maint_conn() as m:
         mc = m.cursor()
+        _hf, _sf = andon_col(m, "andon_history", "fault"), andon_col(m, "andon_system", "fault")
         mc.execute(f"""
-            SELECT line, machine_no, display_name, fault, started_at,
+            SELECT line, machine_no, display_name, {_hf}, started_at,
                    COALESCE(duration_seconds,
                             EXTRACT(EPOCH FROM (COALESCE(ended_at, LOCALTIMESTAMP) - started_at)))
-              FROM andon_history
+              FROM {maint_compat.src(m, "andon_history")}
              WHERE display_name = ANY(%s) AND {norm} = ANY(%s)
                AND started_at >= %s AND started_at < %s
             UNION ALL
-            SELECT line, machine_no, display_name, fault, started_at,
+            SELECT line, machine_no, display_name, {_sf}, started_at,
                    EXTRACT(EPOCH FROM (LOCALTIMESTAMP - started_at))
               FROM andon_system
              WHERE state = 'OPEN' AND display_name = ANY(%s) AND {norm} = ANY(%s)
@@ -291,12 +293,13 @@ def _breakdowns(lines, ws, we):
 def _andon_open(lines):
     if not lines:
         return []
-    from routers.andon import _maint_conn
+    from routers.andon import _maint_conn, andon_col
     keys, name_of = _andon_names(lines)
     norm = "UPPER(REGEXP_REPLACE(COALESCE(line,''),'[^A-Za-z0-9]','','g'))"
     with _maint_conn() as m:
         mc = m.cursor()
-        mc.execute(f"""SELECT line, machine_no, display_name, fault, started_at,
+        _sf = andon_col(m, "andon_system", "fault")
+        mc.execute(f"""SELECT line, machine_no, display_name, {_sf}, started_at,
                               EXTRACT(EPOCH FROM (LOCALTIMESTAMP - started_at)), acknowledged_at
                          FROM andon_system
                         WHERE state = 'OPEN' AND {norm} = ANY(%s)

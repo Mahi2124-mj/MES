@@ -1,0 +1,8 @@
+[Unit]
+Description=Daily 08:40 - save the finished 08:30->08:30 day to utility.daily_consumption
+[Timer]
+OnCalendar=*-*-* 08:40:00
+AccuracySec=1min
+Persistent=true
+[Install]
+WantedBy=timers.target

@@ -6,10 +6,13 @@
 // poka-yoke is working again.  This page shows the live state; the decision is
 // taken in the mail.  Admins can set the per-line bit here.
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import useZoneLineMachine from "../hooks/useZoneLineMachine";
 import { useAuth } from "../context/AuthContext";
 import { api } from "../api/client";
 import PageTopbar from "../components/PageTopbar";
 import LineSelect from "../components/LineSelect";
+import DateInput from "../components/DateInput";
+import ZoneSelect from "../components/ZoneSelect";   // 25-Dec-2026: one zone = picked + fixed
 
 const REFRESH_MS = 20000;
 const fsel = { padding: "6px 10px", border: "1px solid #cbd5e1", borderRadius: 7, fontSize: 12.5 };
@@ -55,8 +58,8 @@ function History({ token }) {
   const today = new Date().toISOString().slice(0, 10);
   const weekAgo = new Date(Date.now() - 6 * 864e5).toISOString().slice(0, 10);
   const [f, setF] = useState({ date_from: weekAgo, date_to: today, zone_id: "", line_id: "",
-                               shift: "", status: "", machine: "", q: "" });
-  const [machineOpts, setMachineOpts] = useState([]);
+                               shift: "", status: "", machine_no: "", q: "" });
+  const [machineOpts, setMachineOpts] = useState([]);   // [{ no, label, line_id, zone_id }]
   const [d, setD] = useState(null);
   const [page, setPage] = useState(1);
   const [busy, setBusy] = useState(false);
@@ -76,10 +79,18 @@ function History({ token }) {
       const r = await api.get(`/api/py-bypass/history?${qs}`, token);
       setD(r);
       //  Machine list comes from what the range actually contains, so the
-      //  dropdown never offers a machine with nothing behind it.
-      if (!f.machine) {
-        setMachineOpts([...new Set((r?.rows || [])
-          .map(x => x.machine_label).filter(Boolean))].sort());
+      //  dropdown never offers a machine with nothing behind it.  16-Nov-2026:
+      //  keyed by the case's machine_no and kept with its line, so the list
+      //  follows the Zone and Line picked (zone → line → machine_no).
+      if (!f.machine_no) {
+        const m = new Map();
+        for (const x of (r?.rows || [])) {
+          if (x.machine_no && !m.has(x.machine_no)) {
+            m.set(x.machine_no, { no: x.machine_no, line_id: x.line_id, zone_id: x.zone_id,
+                                  label: x.machine_label ? `${x.machine_no} · ${x.machine_label}` : x.machine_no });
+          }
+        }
+        setMachineOpts([...m.values()].sort((a, b) => a.no.localeCompare(b.no, undefined, { numeric: true })));
       }
     } catch (e) { setD({ rows: [], total: 0, error: e?.message || "Could not load history." }); }
     setBusy(false);
@@ -94,12 +105,21 @@ function History({ token }) {
   const linesFor = useMemo(
     () => meta.lines.filter(l => !f.zone_id || String(l.zone_id) === String(f.zone_id)),
     [meta.lines, f.zone_id]);
+  const zlm = useZoneLineMachine(token, { line: f.line_id });
+  const machinesFor = useMemo(() => {
+    const lab = new Map(zlm.machines.map(m => [m.machine_no, m.label]));
+    return machineOpts
+      .filter(m => (!f.line_id || String(m.line_id) === String(f.line_id))
+                && (!f.zone_id || String(m.zone_id) === String(f.zone_id)))
+      .map(m => ({ ...m, label: lab.get(m.no) || m.label }));
+  }, [machineOpts, f.line_id, f.zone_id, zlm.machines]);
 
   const rows = d?.rows || [];
   const total = d?.total || 0;
   const pages = Math.max(1, Math.ceil(total / 200));
   const set = (k) => (e) => setF(x => ({ ...x, [k]: e.target.value,
-                                         ...(k === "zone_id" ? { line_id: "" } : {}) }));
+                                         ...(k === "zone_id" ? { line_id: "", machine_no: "" } : {}),
+                                         ...(k === "line_id" ? { machine_no: "" } : {}) }));
   const inp = { padding: "6px 9px", border: "1px solid #cbd5e1", borderRadius: 7, fontSize: 12.5 };
   const th2 = { textAlign: "left", padding: "9px 10px", borderBottom: "1px solid #e2e8f0", whiteSpace: "nowrap" };
   const td2 = { padding: "8px 10px", verticalAlign: "top" };
@@ -113,17 +133,17 @@ function History({ token }) {
     <div>
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "flex-end", marginBottom: 12 }}>
         <label style={{ display: "grid", gap: 3, fontSize: 10.5, fontWeight: 700, color: "#64748b" }}>FROM
-          <input type="date" value={f.date_from} max={f.date_to} onChange={set("date_from")} style={inp} /></label>
+          <DateInput value={f.date_from} max={f.date_to} onChange={set("date_from")} style={inp} /></label>
         <label style={{ display: "grid", gap: 3, fontSize: 10.5, fontWeight: 700, color: "#64748b" }}>TO
-          <input type="date" value={f.date_to} min={f.date_from} onChange={set("date_to")} style={inp} /></label>
+          <DateInput value={f.date_to} min={f.date_from} onChange={set("date_to")} style={inp} /></label>
         <label style={{ display: "grid", gap: 3, fontSize: 10.5, fontWeight: 700, color: "#64748b" }}>ZONE
-          <select value={f.zone_id} onChange={set("zone_id")} style={{ ...inp, minWidth: 140 }}>
+          <ZoneSelect value={f.zone_id} onChange={set("zone_id")} style={{ ...inp, minWidth: 140 }}>
             <option value="">All zones</option>
             {zones.map(([id, nm]) => <option key={id} value={id}>{nm}</option>)}
-          </select></label>
+          </ZoneSelect></label>
         <label style={{ display: "grid", gap: 3, fontSize: 10.5, fontWeight: 700, color: "#64748b" }}>LINE
-          <select value={f.line_id} onChange={set("line_id")} style={{ ...inp, minWidth: 160 }}>
-            <option value="">All lines</option>
+          <select value={f.line_id} onChange={set("line_id")} style={{ ...inp, minWidth: 160 }} disabled={!f.zone_id}>
+            <option value="">{f.zone_id ? "All lines" : "All lines (pick a zone)"}</option>
             {linesFor.map(l => <option key={l.id} value={l.id}>{l.line_name}</option>)}
           </select></label>
         <label style={{ display: "grid", gap: 3, fontSize: 10.5, fontWeight: 700, color: "#64748b" }}>SHIFT
@@ -132,9 +152,9 @@ function History({ token }) {
             {meta.shifts.map(x => <option key={x} value={x}>{x}</option>)}
           </select></label>
         <label style={{ display: "grid", gap: 3, fontSize: 10.5, fontWeight: 700, color: "#64748b" }}>MACHINE
-          <select value={f.machine} onChange={set("machine")} style={{ ...inp, minWidth: 160 }}>
-            <option value="">All machines</option>
-            {machineOpts.map(mn => <option key={mn} value={mn}>{mn}</option>)}
+          <select value={f.machine_no} onChange={set("machine_no")} style={{ ...inp, minWidth: 160 }} disabled={!f.line_id}>
+            <option value="">{f.line_id ? "All machines" : "All (pick a line)"}</option>
+            {machinesFor.map(m => <option key={m.no} value={m.no}>{m.label}</option>)}
           </select></label>
         <label style={{ display: "grid", gap: 3, fontSize: 10.5, fontWeight: 700, color: "#64748b" }}>STATUS
           <select value={f.status} onChange={set("status")} style={inp}>
@@ -174,7 +194,7 @@ function History({ token }) {
                 <td style={td2}>{c.shift_name || "—"}</td>
                 <td style={td2}><b>{c.line_name || c.line_id}</b>
                   <div style={{ color: "#94a3b8", fontSize: 11 }}>{c.zone_name}</div></td>
-                <td style={td2}>{c.machine_label || "—"}</td>
+                <td style={td2} title={c.machine_label || ""}>{c.machine_no || c.machine_label || "—"}</td>
                 <td style={td2}>{c.py_name || "—"}
                   <div style={{ color: "#94a3b8", fontSize: 11, fontFamily: "monospace" }}>{c.py_no}</div></td>
                 <td style={{ ...td2, fontFamily: "monospace", fontSize: 12 }}>
@@ -617,17 +637,17 @@ export default function PyBypass() {
 
       {tab !== "history" && (
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginBottom: 10 }}>
-          <select value={fz} onChange={e => { setFz(e.target.value); setFl(""); setFm(""); }}
+          <ZoneSelect value={fz} onChange={e => { setFz(e.target.value); setFl(""); setFm(""); }}
                   style={fsel}>
             <option value="">All zones</option>
             {zoneOpts.map(([id, nm]) => <option key={id} value={id}>{nm}</option>)}
-          </select>
-          <select value={fl} onChange={e => { setFl(e.target.value); setFm(""); }} style={fsel}>
-            <option value="">All lines</option>
+          </ZoneSelect>
+          <select value={fl} onChange={e => { setFl(e.target.value); setFm(""); }} style={fsel} disabled={!fz}>
+            <option value="">{fz ? "All lines" : "All lines (pick a zone)"}</option>
             {lineOpts.map(([id, nm]) => <option key={id} value={id}>{nm}</option>)}
           </select>
-          <select value={fm} onChange={e => setFm(e.target.value)} style={fsel}>
-            <option value="">All machines</option>
+          <select value={fm} onChange={e => setFm(e.target.value)} style={fsel} disabled={!fl}>
+            <option value="">{fl ? "All machines" : "All (pick a line)"}</option>
             {machineOpts.map(mn => <option key={mn} value={mn}>{mn}</option>)}
           </select>
           {(fz || fl || fm) && (

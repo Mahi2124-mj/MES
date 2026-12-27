@@ -51,6 +51,8 @@ class UserCreate(BaseModel):
     password:      str
     role:          str                       # see VALID_ROLES
     department_id: Optional[int] = None      # required iff role == 'department'
+    emp_id:        Optional[str] = None      # required (2026-11-26), unique across logins
+    plant_id:      Optional[int] = None      # 21-Dec-2026: Bawal 1 / Bawal 2; None = Bawal 1
 
 
 class UserUpdate(BaseModel):
@@ -63,6 +65,61 @@ class UserEdit(BaseModel):
     password:      Optional[str] = None      # admin reset; re-hashed + plaintext record
     role:          Optional[str] = None
     department_id: Optional[int] = None
+    emp_id:        Optional[str] = None      # None = unchanged; once set it cannot be blanked
+    plant_id:      Optional[int] = None      # 21-Dec-2026: None = unchanged
+
+
+# 2026-11-26 (operator): "Id and username ke beech me ek emp id ka section … name same ho skte h
+# lekin emp id unique rhegi … new user create ho tb emp id jruri ho … phle jo id h agr vo koi
+# dale to already use aa jaye".  One emp ID list for every login: mes_leader_meta.employee_code,
+# the column Employee Master already keeps for leaders (so a leader's code and a user's emp ID
+# can never clash, and neither page needs a second copy).  IDs are numeric at the plant
+# (emp_master.emp_code is an integer), so 0133 and 133 are the same ID.
+def emp_key(emp) -> str:
+    s = " ".join(str(emp or "").split()).lower()
+    return (s.lstrip("0") or "0") if s.isdigit() else s
+
+
+def clean_emp_id(emp) -> str:
+    s = " ".join(str(emp or "").split())
+    if len(s) > 30:
+        raise HTTPException(400, "Emp ID is too long (30 characters at most)")
+    return s
+
+
+def emp_id_owner(cur, emp, exclude_id=None):
+    """The username already holding this emp ID (any login), else None."""
+    k = emp_key(emp)
+    if not k:
+        return None
+    cur.execute("""SELECT a.id, a.username, m.employee_code
+                     FROM mes_leader_meta m JOIN mes_admin a ON a.id = m.admin_id
+                    WHERE btrim(coalesce(m.employee_code, '')) <> ''""")
+    for row in cur.fetchall():
+        rid, uname, code = (row["id"], row["username"], row["employee_code"]) if isinstance(row, dict) else row[:3]
+        if rid != (exclude_id or -1) and emp_key(code) == k:
+            return uname
+    return None
+
+
+def _set_emp_id(cur, user_id: int, emp: str) -> None:
+    cur.execute("""INSERT INTO mes_leader_meta (admin_id, trained, employee_code, updated_at)
+                   VALUES (%s, FALSE, %s, now())
+                   ON CONFLICT (admin_id) DO UPDATE SET employee_code = EXCLUDED.employee_code,
+                                                        updated_at = now()""", (user_id, emp))
+
+
+def _check_plant_id(plant_id: Optional[int]) -> None:
+    """21-Dec-2026 — a login's plant must be an active plant."""
+    if plant_id is None:
+        return
+    with get_conn() as conn:
+        cur = conn.cursor()
+        cur.execute("SELECT 1 FROM mes_plants WHERE id = %s AND is_active", (plant_id,))
+        ok = cur.fetchone() is not None
+        conn.rollback()
+    if not ok:
+        raise HTTPException(400, "Unknown plant")
 
 
 def _validate_role(role: Optional[str]) -> None:
@@ -89,11 +146,13 @@ def list_users(admin=Depends(require_admin)):
         cur = dict_cursor(conn)
         cur.execute("""
             SELECT u.id, u.username, u.role, u.last_login, u.created_at,
-                   u.department_id, u.password_plain,
+                   u.department_id, u.password_plain, COALESCE(u.plant_id, 1) AS plant_id,
                    d.name AS department_name,
-                   d.slug AS department_slug
+                   d.slug AS department_slug,
+                   NULLIF(btrim(m.employee_code), '') AS emp_id
               FROM mes_admin u
               LEFT JOIN mes_departments d ON d.id = u.department_id
+              LEFT JOIN mes_leader_meta m ON m.admin_id = u.id
              ORDER BY u.id
         """)
         return cur.fetchall()
@@ -109,23 +168,32 @@ def create_user(body: UserCreate, admin=Depends(require_admin)):
         raise HTTPException(400, "Department user must have department_id set")
     _check_department_id(dept_id)
 
+    emp = clean_emp_id(body.emp_id)
+    if not emp:
+        raise HTTPException(400, "Emp ID is required")
     check_password_length(body.password)   # A17
+    _check_plant_id(body.plant_id)
     password_hash = hash_password(body.password)
     with get_conn() as conn:
         cur = conn.cursor()
+        owner = emp_id_owner(cur, emp)
+        if owner:
+            conn.rollback()
+            raise HTTPException(409, f"Emp ID {emp} is already used by {owner}")
         try:
             cur.execute("""
-                INSERT INTO mes_admin (username, password_hash, password_plain, role, department_id)
-                VALUES (%s, %s, %s, %s, %s)
+                INSERT INTO mes_admin (username, password_hash, password_plain, role, department_id, plant_id)
+                VALUES (%s, %s, %s, %s, %s, %s)
                 RETURNING id
-            """, (body.username, password_hash, body.password, body.role, dept_id))
+            """, (body.username, password_hash, body.password, body.role, dept_id, body.plant_id))
             user_id = cur.fetchone()[0]
+            _set_emp_id(cur, user_id, emp)
             conn.commit()
         except Exception as e:
             conn.rollback()
             raise HTTPException(400, f"Create failed (username conflict?): {e}")
     return {"id": user_id, "username": body.username, "role": body.role,
-            "department_id": dept_id}
+            "department_id": dept_id, "emp_id": emp, "plant_id": body.plant_id or 1}
 
 
 @router.put("/{user_id}")
@@ -162,14 +230,37 @@ def edit_user(user_id: int, body: UserEdit, admin=Depends(require_admin)):
     elif body.department_id is not None and not is_builtin:
         _check_department_id(body.department_id)
         upd.append("department_id = %s"); params.append(body.department_id)
+    if body.plant_id is not None:                  # 21-Dec-2026: Bawal 1 / Bawal 2
+        _check_plant_id(body.plant_id)
+        upd.append("plant_id = %s"); params.append(body.plant_id)
 
-    if not upd:
-        return {"ok": True, "updated": False}
-    params.append(user_id)
+    emp = clean_emp_id(body.emp_id) if body.emp_id is not None else None
     with get_conn() as conn:
         cur = conn.cursor()
+        if emp is not None:
+            cur.execute("SELECT NULLIF(btrim(employee_code), '') FROM mes_leader_meta WHERE admin_id = %s", (user_id,))
+            row = cur.fetchone()
+            had = row[0] if row else None
+            if not emp:
+                if had:
+                    conn.rollback()
+                    raise HTTPException(400, f"Emp ID cannot be removed (it is {had}); enter the correct one")
+                emp = None                       # still not set: nothing to change
+            elif emp == had:
+                emp = None
+            else:
+                owner = emp_id_owner(cur, emp, exclude_id=user_id)
+                if owner:
+                    conn.rollback()
+                    raise HTTPException(409, f"Emp ID {emp} is already used by {owner}")
+        if not upd and not emp:
+            conn.rollback()
+            return {"ok": True, "updated": False}
         try:
-            cur.execute(f"UPDATE mes_admin SET {', '.join(upd)} WHERE id = %s", params)
+            if upd:
+                cur.execute(f"UPDATE mes_admin SET {', '.join(upd)} WHERE id = %s", params + [user_id])
+            if emp:
+                _set_emp_id(cur, user_id, emp)
             conn.commit()
         except Exception as e:
             conn.rollback()

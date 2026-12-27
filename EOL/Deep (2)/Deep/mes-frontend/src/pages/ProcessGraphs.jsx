@@ -34,6 +34,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useAuth } from "../context/AuthContext";
 import { LanRefreshSlot } from "../components/LanRefresh";
+import ZoneSelect from "../components/ZoneSelect";   // 25-Dec-2026: one zone = picked + fixed
 
 const API = "";
 const api = {
@@ -519,12 +520,12 @@ export default function ProcessGraphs() {
           <div className="pg-filters">
             <div className="pg-fld">
               <label>Zone</label>
-              <select value={selZone} onChange={e => setSelZone(e.target.value)}>
+              <ZoneSelect value={selZone} onChange={e => setSelZone(e.target.value)}>
                 <option value="">— Select Zone —</option>
                 {zones.map(z => (
                   <option key={z.id} value={z.id}>{z.zone_name}</option>
                 ))}
-              </select>
+              </ZoneSelect>
             </div>
             <div className="pg-fld">
               <label>Line</label>

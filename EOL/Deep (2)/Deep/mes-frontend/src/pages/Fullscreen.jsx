@@ -5,7 +5,11 @@ import { startTimer } from "../api/timing";
 import axios from "axios";
 import VideoProgressBar from "../components/VideoProgressBar";
 import { CombinedRobotCharts } from "../components/CombinedMachineView";
+import { isOverCt, ctLimit } from "../utils/ctTolerance";   // 2026-12-18: green up to ideal + 0.1 s
 import SlideNav from "../components/SlideNav";
+import { FourMPill } from "../components/FourMPendingBox";   // 2026-12-10 — 4M pending (header pill)
+// 18-Nov-2026 (operator): machine NAME only on this dashboard (no machine no.)
+import { machineOnly, shownNames } from "../utils/machineName";
 // 2026-10-16 — full breakdown slip from the Loss Remark card (loaded on first use)
 const BreakdownSlipPaper = lazy(() => import("../components/BreakdownSlipPaper"));
 
@@ -201,6 +205,8 @@ const STATUS_CLR = {
   "SPEED_LOSS":    "#22c55e",
   "SPEED LOSS":    "#22c55e",
   "BREAK":         "#7dd3fc",
+  // 2026-11-30 — between shifts, once closed on Shift Compile (operator: orange)
+  "SHIFT CLOSED":  "#f97316",
 };
 
 // Speed loss always renders green on the timeline bar
@@ -239,7 +245,7 @@ function CtDistributionChart({ data, idealCt, bgDeep, border, text, textMut, tex
     const peak   = data.peak_bucket;
     const colors = buckets.map(b => {
       if (Math.abs(b.ct - peak) < 0.05) return "#fbbf24";
-      if (b.ct > idealCt + 0.05)        return "rgba(239,68,68,0.85)";
+      if (b.ct > ctLimit(idealCt) + 0.05) return "rgba(239,68,68,0.85)";   // 2026-12-18: + 0.1 s tolerance
       if (b.ct < idealCt - 0.05)        return "rgba(34,197,94,0.85)";
       return "rgba(245,158,11,0.85)";
     });
@@ -335,7 +341,7 @@ function CtDistributionChart({ data, idealCt, bgDeep, border, text, textMut, tex
             ctx.setLineDash([]);
             ctx.fillStyle = idealColor;
             ctx.font      = "bold 10px monospace";
-            ctx.fillText(`ideal ${idealCt}s`, xPx + 4, yScale.top + 12);
+            ctx.fillText(`ideal ${Number(idealCt).toFixed(2)}s`, xPx + 4, yScale.top + 12);
             ctx.restore();
           }
 
@@ -935,6 +941,13 @@ export default function Fullscreen() {
     } catch { return []; }
   });
   const [machineMenuOpen,setMachineMenuOpen]= useState(false);
+  // 18-Nov-2026 (operator) — each machine's name as shown: the machine no.
+  // dropped, two machines with one name numbered 1, 2 (utils/machineName.js).
+  const machineShown = useMemo(() => {
+    const ns = shownNames(machines), out = {};
+    machines.forEach((m, i) => { out[m.id] = ns[i]; });
+    return out;
+  }, [machines]);
   // 2026-07-13 — Zone line-switcher (YWD/2UA only): when this line belongs
   // to the YWD/2UA zone, the header MACHINE pill turns into a LINE switcher
   // listing every active line in that zone so the operator can hop between
@@ -1265,6 +1278,20 @@ export default function Fullscreen() {
     return () => clearInterval(t);
   }, [fetchData]);
 
+  // 2026-12-22 (operator): an ideal CT edit shows without a page reload - the line record is re-read every
+  // 60 s and replaced only when its CT figures changed.
+  useEffect(() => {
+    if (!lineId) return undefined;
+    const sig = x => (x ? `${x.ideal_cycle_time}|${x.plc_config?.ideal_cycle_time}|${x.plc_config?.max_allowed_cycle}` : "");
+    const t = setInterval(async () => {
+      try {
+        const r = await api.get(`/api/lines/${lineId}`);
+        if (r && r.data && lineRef.current && sig(r.data) !== sig(lineRef.current)) { lineRef.current = r.data; setLine(r.data); }
+      } catch { /* next round */ }
+    }, 60000);
+    return () => clearInterval(t);
+  }, [lineId]);
+
   // ── Stale-data watchdog: shop-floor TV must self-heal ─────────
   // 2026-06-01 — Backend + Vite proxy are proven bulletproof (50
   // concurrent /realtime → all 200 in <30ms), so a frozen count is
@@ -1381,16 +1408,15 @@ export default function Fullscreen() {
       const all = Array.isArray(r.data) ? r.data : [];
       const cur = all.find(l => String(l.id) === String(lineId));
       setZoneName((cur && cur.zone_name) || "");
-      if (cur && cur.zone_name === "YWD/2UA") {
+      // 16-Nov-2026 — zones and lines follow the maintenance master, so the
+      // old YWD/2UA zone is gone; the five lines are kept together by id
+      // (same set and order as before): YWD-SS, YWD Recliner, Gear Lifter,
+      // 2UA Recliner, Nut Lifting.
+      const YWD_GROUP = ["6", "10", "7", "8", "9"];
+      if (cur && YWD_GROUP.includes(String(cur.id))) {
         setZoneLines(
-          // 2026-10-27 — operator order (same as the Dashboard): YWD-SS, YWD
-          // Recliner, Gear Lifter, 2UA Recliner, Nut Lifting; others after, by id.
-          all.filter(l => l.zone_name === "YWD/2UA" && l.is_active)
-             .sort((a, b) => {
-               const ORD = ["YWD-SS", "YWD RECLINER", "GEAR LIFTER", "2UA RECLINER", "NUT LIFTING"];
-               const r = (l) => { const i = ORD.indexOf(String(l.line_name || "").trim().toUpperCase()); return i < 0 ? 999 : i; };
-               return (r(a) - r(b)) || (a.id - b.id);
-             })
+          all.filter(l => YWD_GROUP.includes(String(l.id)) && l.is_active)
+             .sort((a, b) => YWD_GROUP.indexOf(String(a.id)) - YWD_GROUP.indexOf(String(b.id)))
         );
       } else {
         setZoneLines([]);
@@ -1578,6 +1604,7 @@ export default function Fullscreen() {
       _archive_url: null,
       _seek_offset: 0,
       _machine_name: `${robot} · ${m.machine_name || ""}`.trim(),
+      _machine_shown: `${robot} · ${machineOnly(m.machine_name)}`.trim(),   // shown (18-Nov)
       _comment_key: realPc || `M${m.id}-C${cy.cycle_seq}-${day}`,
     });
     setShowModalUI(!pipActive);
@@ -2051,6 +2078,12 @@ export default function Fullscreen() {
   const textMut = D ? "#dde4ef" : "#1e293b";
 
   const ideal  = line?.plc_config?.ideal_cycle_time || 15;
+  // 2026-12-22 (operator: CT distribution "ideal abhi bhi 15.5 hai, yeh auto update ho jana chahiye jab bhi ideal CT
+  // change ho"): the chart's ideal = the Cycle Time card's (line record; model-wise lines: the running model's CT,
+  // live from the collector).  The collector writes cycle_time_plan only when the shift row starts.
+  const ctIdealNow = (line?.plc_config?.model_ct ? Number(rt?.cycle_time_plan) : Number(line?.plc_config?.ideal_cycle_time))
+    || Number(rt?.cycle_time_plan) || 15;
+
   const ctData = rt ? Array.from({ length:20 }, (_,i) => {
     const v = rt[`ct${i+1}`];
     return v && v > 0 ? v : null;
@@ -2158,7 +2191,7 @@ export default function Fullscreen() {
               data: raw, borderWidth:2.5, tension:0.35, fill:false,
               pointRadius: raw.map(v => v!==null ? 4 : 0),
               pointHoverRadius: 6,
-              pointBackgroundColor: raw.map(v => v===null ? "transparent" : v<=ideal ? STATUS_CLR["RUNNING"] : STATUS_CLR["BREAKDOWN"]),
+              pointBackgroundColor: raw.map(v => v===null ? "transparent" : !isOverCt(v, ideal) ? STATUS_CLR["RUNNING"] : STATUS_CLR["BREAKDOWN"]),
               pointBorderColor: D ? "#060912" : "#ffffff",
               pointBorderWidth: 1.5,
               spanGaps: false,
@@ -2167,13 +2200,15 @@ export default function Fullscreen() {
                   const live = ctx2.chart.data.datasets[0].data;
                   const a = live[ctx2.p0DataIndex], b = live[ctx2.p1DataIndex];
                   if (a===null||b===null) return "transparent";
-                  if (a<=ideal && b<=ideal) return STATUS_CLR["RUNNING"];
-                  if (a>ideal  && b>ideal)  return STATUS_CLR["BREAKDOWN"];
-                  const ratio = Math.abs(a-ideal)/Math.abs(a-b);
+                  // 2026-12-18 (operator): green up to ideal + 0.1 s, red above
+                  const aUp = isOverCt(a, ideal), bUp = isOverCt(b, ideal), lim = ctLimit(ideal);
+                  if (!aUp && !bUp) return STATUS_CLR["RUNNING"];
+                  if (aUp && bUp)   return STATUS_CLR["BREAKDOWN"];
+                  const ratio = Math.abs(a-lim)/Math.abs(a-b);
                   const c2 = chartRef.current?.getContext("2d");
                   if (!c2) return STATUS_CLR["RUNNING"];
                   const grad = c2.createLinearGradient(ctx2.p0.x, 0, ctx2.p1.x, 0);
-                  if (a > ideal) {
+                  if (aUp) {
                     grad.addColorStop(0,                      STATUS_CLR["BREAKDOWN"]);
                     grad.addColorStop(Math.max(0,ratio-0.3),  STATUS_CLR["BREAKDOWN"]);
                     grad.addColorStop(ratio,                  STATUS_CLR["QUALITY ISSUE"]);
@@ -2213,7 +2248,7 @@ export default function Fullscreen() {
                 label: c => {
                   if (c.datasetIndex===1) return ` Threshold: ${ideal}s`;
                   const v = c.parsed.y;
-                  return v===null ? " No data" : ` ${v.toFixed(2)}s  ${v>ideal?"⚠ Above":"✓ Below"} target`;
+                  return v===null ? " No data" : ` ${v.toFixed(2)}s  ${isOverCt(v, ideal)?"⚠ Above":"✓ Below"} target`;
                 },
               },
             },
@@ -2424,7 +2459,7 @@ export default function Fullscreen() {
     // near-identical horizontal line that was read as cycle data.  The
     // takt figure is still on the Takt Time card.  Matched by name so a
     // future Loop Pipe line is covered without touching this file.
-    const isLoopPipe = /^\s*loop\s*pipe/i.test(line?.line_name || "");
+    const isLoopPipe = /^\s*loop[\s_-]*pipe/i.test(line?.line_name || "");
     const hideTakt = isLoopPipe;
 
     // ── Hourly slot dividers ─────────────────────────────────────
@@ -2591,10 +2626,11 @@ export default function Fullscreen() {
                 const a = aCy?.ct_value;
                 const b = bCy?.ct_value;
                 if (a == null || b == null) return "transparent";
-                const iA  = idealOf(aCy);
-                const iB  = idealOf(bCy);
-                const aUp = a > iA;
-                const bUp = b > iB;
+                // 2026-12-18 (operator): green up to ideal + 0.1 s (from 18-12), red above; iA / iB = the limits
+                const iA  = ctLimit(idealOf(aCy), aCy?.record_date);
+                const iB  = ctLimit(idealOf(bCy), bCy?.record_date);
+                const aUp = isOverCt(a, idealOf(aCy), aCy?.record_date);
+                const bUp = isOverCt(b, idealOf(bCy), bCy?.record_date);
                 // Both above ideal → solid red line
                 if (aUp && bUp) return `${STATUS_CLR["BREAKDOWN"]}cc`;
                 // Both below ideal → solid green line
@@ -2849,18 +2885,17 @@ export default function Fullscreen() {
     const idealCT = line?.plc_config?.ideal_cycle_time || 15;
     const vals = [...ctData].reverse().filter(v => v !== null);
     if (!vals.length) return;
-    const CT_TOL2 = 0.009;
+    // 2026-12-18: dots green up to ideal + 0.1 s, red above (utils/ctTolerance; was ±0.009 with amber)
     // 2026-05-18-r7 — Clamp the fallback live values at the same 40s
     // cap used for the main chart, otherwise an outlier coming
     // through the rt path would still blow up the y-axis.
-    const Y_CAP2 = /^\s*loop\s*pipe/i.test(line?.line_name || "") ? 30 : 40;
+    const Y_CAP2 = /^\s*loop[\s_-]*pipe/i.test(line?.line_name || "") ? 30 : 40;
     cmsChartInst.current.data.datasets[0].data =
       vals.map(v => v == null ? null : Math.min(v, Y_CAP2));
     cmsChartInst.current.data.datasets[0].pointBackgroundColor =
-      vals.map(v => v > idealCT + CT_TOL2 ? STATUS_CLR["BREAKDOWN"]
-                  : v < idealCT - CT_TOL2 ? STATUS_CLR["RUNNING"] : "#f59e0b");
+      vals.map(v => isOverCt(v, idealCT) ? STATUS_CLR["BREAKDOWN"] : STATUS_CLR["RUNNING"]);
     cmsChartInst.current.data.datasets[0].pointRadius =
-      vals.map(v => v > idealCT + CT_TOL2 ? 5 : 3);
+      vals.map(v => isOverCt(v, idealCT) ? 5 : 3);
     cmsChartInst.current.data.datasets[0].pointBorderColor =
       vals.map(v => v > Y_CAP2 ? "#ffffff" : (dark ? "#060912" : "#ffffff"));
     cmsChartInst.current.data.datasets[0].pointBorderWidth =
@@ -3081,7 +3116,8 @@ export default function Fullscreen() {
   ];
   let totalLoss = 0;
   const lossData = LOSSES.map(c => {
-    const sec = displayRt[`loss_${c.key}_seconds`] || 0;
+    const sec = (displayRt[`loss_${c.key}_seconds`] || 0)
+      + (c.key === "others" ? (displayRt.loss_power_seconds || 0) : 0);   // 2026-12-03 (operator): power cut under Others
     totalLoss += sec;
     return { ...c, sec };
   });
@@ -3166,12 +3202,6 @@ export default function Fullscreen() {
     return { label:s.slot_label, planDB, actualDB, okDB, ngDB, isFuture, isCurrent, p, ssRel, seRel };
   });
 
-  // Past slots' plans are complete — subtract them from shift_plan_completed
-  // to get real-time plan for the current (in-progress) slot.
-  const pastPlanSum = _rawSlots
-    .filter(s => !s.isFuture && !s.isCurrent)
-    .reduce((acc, s) => acc + s.planDB, 0);
-
   // ── Gap-fill slot actuals from ct_log timestamps ─────────────────
   // 2026-06-01 — operator: "ye gap mt rkha kr ... ek hour me bhar de ya
   // 2 hour me bhar de".  The collector's per-slot _ok/_ng/_actual columns
@@ -3237,9 +3267,10 @@ export default function Fullscreen() {
   }
 
   const _baseSlotData = _rawSlots.map((s, i) => {
-    const planFinal = s.isCurrent
-      ? Math.max(0, (displayRt.shift_plan_completed || 0) - pastPlanSum)
-      : s.planDB;
+    // 22-12-2026 (operator, YNC_SS): "mera stored plan hai usko consider kar".  The running hour's plan is
+    // the collector's own plan for that hour (grows with the ideal CT, capped at the stored hour plan) -
+    // no longer shift_plan_completed minus the past hours' stored plans, which left it ~22 short.
+    const planFinal = s.planDB;
     const tb   = _tsFill[i] || { ok:0, ng:0 };
     // 2026-08-01 — LOCK completed slots.  A PAST (ended) slot shows exactly
     // its DB-recorded hour_*_{ok,ng,actual} columns — FROZEN, no cmsData /
@@ -3423,7 +3454,12 @@ export default function Fullscreen() {
   const actualShown = okShown + ngShown;
 
   // Total plan and actual — both straight from collector
-  const tPlan   = displayRt.shift_plan_completed || 0;
+  // 22-12-2026 (operator): Plan = the stored plans of the finished hours + the running hour's plan (= the
+  // hourly table's TOTAL).  No plan this shift (GAP, off day) or no slots = the collector's figure, as before.
+  const _spcPlan = displayRt.shift_plan_completed || 0;
+  const tPlan   = (_spcPlan > 0 && _baseSlotData.length)
+    ? _baseSlotData.reduce((a, s) => a + (s.isFuture ? 0 : (s.plan || 0)), 0)
+    : _spcPlan;
   const tActual = actualShown;
   const tVar    = tActual - tPlan;
   const progress = tPlan ? Math.min(100, (tActual/tPlan)*100) : 0;
@@ -3466,7 +3502,8 @@ export default function Fullscreen() {
     inset: 0,
   };
   const hdr  = (e={}) => ({ padding:"6px 12px", background:bgDeep, borderBottom:`1px solid ${border}`, display:"flex", alignItems:"center", justifyContent:"space-between", ...e });
-  const lbl9 = { fontSize:11, fontWeight:800, color:textSub, letterSpacing:".1em", textTransform:"uppercase" };
+  // 2026-12-02 (operator: "sabhi tiles ki main heading white") — tile titles white on the dark theme
+  const lbl9 = { fontSize:11, fontWeight:800, color:D ? "#fff" : textSub, letterSpacing:".1em", textTransform:"uppercase" };
 
   // ── Build timeline segments from status log ───────────────────
   // Carry-over logic: a status that started BEFORE this slot continues
@@ -3773,9 +3810,10 @@ export default function Fullscreen() {
                           if (isCurrent) return;
                           // Preserve the current view (Management / Supervisor /
                           // Fullscreen) and full-reload for completely fresh line
-                          // state. line_code resolves via /api/lines/resolve-ref.
+                          // state. The line NAME resolves via /api/lines/resolve-ref
+                          // (16-Nov-2026: no line code in the address; old code links still work).
                           const ref = encodeURIComponent(
-                            String(l.line_code || l.line_name || l.id).trim().replace(/\s+/g, "-"));
+                            String(l.line_name || l.line_code || l.id).trim().replace(/\s+/g, "-"));
                           const p = window.location.pathname;
                           const dest = p.endsWith("/SUPERVISOR")       ? `/${ref}/SUPERVISOR`
                                      : p.endsWith("/MANAGEMENT")       ? `/${ref}/MANAGEMENT`
@@ -3837,7 +3875,7 @@ export default function Fullscreen() {
               // this line's sub-machines exactly as before.
               const zoneMode    = zoneLines.length > 0;
               const mainMachine = machines.find(m => !m.parent_plc_id);
-              const machineName = mainMachine?.machine_name
+              const machineName = (mainMachine && (machineShown[mainMachine.id] || machineOnly(mainMachine.machine_name)))
                                  || line?.line_name
                                  || "Machine";
               const machineSeq  = mainMachine?.machine_seq;
@@ -3882,6 +3920,8 @@ export default function Fullscreen() {
                     <span style={{fontSize:9,opacity:.7,textTransform:"uppercase"}}>Go to</span>
                     <strong>Supervisor</strong>
                   </button>
+                  {/* 2026-12-10 — 4M pending (only while the line has some): tap → the 4M list */}
+                  <FourMPill lineId={lineId} dark={dark} style={{ marginLeft: 6 }} />
                   {/* YWD/2UA zone → LINE switcher: hop to any line's fullscreen */}
                   {machineMenuOpen && zoneMode && (
                     <div onClick={() => setMachineMenuOpen(false)}
@@ -3980,7 +4020,7 @@ export default function Fullscreen() {
                               }}>
                                 {seqNum}
                               </span>
-                              <strong>{m.machine_name || m.plc_ip}</strong>
+                              <strong>{machineShown[m.id] || machineOnly(m.machine_name) || m.plc_ip}</strong>
                             </span>
                             {isCurrent && (
                               <span style={{fontSize:9,fontWeight:800,color:STATUS_CLR["SETUP"]}}>
@@ -4263,7 +4303,7 @@ export default function Fullscreen() {
                 <span style={{fontSize: isPortrait ? 9 : 10, color:textMut}}>Ideal</span>
                 <span style={{fontFamily:"monospace",
                                 fontSize: isPortrait ? 11 : 12,
-                                fontWeight:800,color:textSub}}>{ideal.toFixed(1)}s</span>
+                                fontWeight:800,color:textSub}}>{ideal.toFixed(2)}s</span>{/* 2026-12-22 (operator): 2 decimals */}
               </div>
               <div style={{display:"flex",justifyContent:"space-between",alignItems:"baseline"}}>
                 <span style={{fontSize: isPortrait ? 9 : 10, color:textMut}}
@@ -4460,7 +4500,7 @@ export default function Fullscreen() {
                   gridColumn: "1 / -1", gridRow: 1,
                   display:"flex", flexDirection:"column", minHeight:0, overflow:"hidden"}}>
                 <div style={hdr({padding:"4px 10px", gap:6, flexWrap:"nowrap"})}>
-                  <span style={lbl9}>CT Graph · tap dot for video</span>
+                  <span style={lbl9}>CT Graph</span>
 
                   {/* Tool strip — right side of header, compact */}
                   <div style={{display:"flex", alignItems:"center", gap:5,
@@ -4491,7 +4531,7 @@ export default function Fullscreen() {
                             <span key={label}
                               onClick={() => row && row.ct_value != null && openCycleVideo(row)}
                               title={row && row.ct_value != null
-                                     ? `${label} ${Number(row.ct_value).toFixed(2)}s · ${row.part_code || "—"} @ ${fmtT(row.ts)} · tap for video`
+                                     ? `${label} ${Number(row.ct_value).toFixed(2)}s · ${row.part_code || "—"} @ ${fmtT(row.ts)}`
                                      : `${label} cycle — waiting for data`}
                               style={{
                                 display:"inline-flex", alignItems:"center", gap:2,
@@ -4740,7 +4780,7 @@ export default function Fullscreen() {
                 </div>
                 <div style={{flex:1, position:"relative", minHeight:0, padding:"4px 8px 2px"}}>
                   <CtDistributionChart data={ctHistogram}
-                                        idealCt={Number(rt?.cycle_time_plan || 15)}
+                                        idealCt={ctIdealNow}
                                         bgDeep={bgDeep}
                                         border={border}
                                         text={text}
@@ -4835,7 +4875,7 @@ export default function Fullscreen() {
                         <span key={label}
                           onClick={() => row && row.ct_value != null && openCycleVideo(row)}
                           title={row && row.ct_value != null
-                                 ? `${label} ${Number(row.ct_value).toFixed(2)}s · ${row.part_code || "—"} @ ${fmtT(row.ts)} · tap for video`
+                                 ? `${label} ${Number(row.ct_value).toFixed(2)}s · ${row.part_code || "—"} @ ${fmtT(row.ts)}`
                                  : `${label} cycle — waiting for data`}
                           style={{
                             display:"inline-flex", alignItems:"center", gap:3,
@@ -4989,7 +5029,7 @@ export default function Fullscreen() {
                   the outer grid (see <CtDistributionChart …/> below). */}
               {chartMode === "histogram" && !isPortrait && (
                 <CtDistributionChart data={ctHistogram}
-                                      idealCt={Number(rt?.cycle_time_plan || 15)}
+                                      idealCt={ctIdealNow}
                                       bgDeep={bgDeep}
                                       border={border}
                                       text={text}
@@ -5072,7 +5112,7 @@ export default function Fullscreen() {
               <div style={hdr()}>
                 <span style={lbl9}>Loss Distribution</span>
                 <span style={{fontFamily:"monospace",fontSize:12,fontWeight:800,
-                  color:totalLoss>0?STATUS_CLR["BREAKDOWN"]:textMut}}>{fmtSec(totalLoss)}</span>
+                  color:totalLoss>0?STATUS_CLR["BREAKDOWN"]:(D?"#9ca3af":"#8a94a3")}}>{fmtSec(totalLoss)}</span>
               </div>
               <div style={{flex:1,overflowY:"auto",padding:"4px 0"}}>
                 {lossData.map(r => {
@@ -5082,9 +5122,11 @@ export default function Fullscreen() {
                       <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:2}}>
                         <div style={{display:"flex",alignItems:"center",gap:6}}>
                           <div style={{width:6,height:6,borderRadius:2,background:r.color,flexShrink:0}}/>
-                          <span style={{fontSize:11,color:r.sec>0?textSub:textMut,fontWeight:r.sec>0?700:500}}>{r.label}</span>
+                          {/* 2026-12-02 (operator) — a loss with minutes = white, 0 = light grey */}
+                          <span style={{fontSize:11,color:r.sec>0?(D?"#fff":text):(D?"#9ca3af":"#8a94a3"),fontWeight:r.sec>0?700:500}}>{r.label}</span>
                         </div>
-                        <span style={{fontFamily:"monospace",fontSize:11,fontWeight:800,color:r.sec>0?r.color:textMut}}>{fmtSec(r.sec)}</span>
+                        {/* 2026-12-02 (operator) — 00:00:00 light grey, like its name */}
+                        <span style={{fontFamily:"monospace",fontSize:11,fontWeight:800,color:r.sec>0?r.color:(D?"#9ca3af":"#8a94a3")}}>{fmtSec(r.sec)}</span>
                       </div>
                       <div style={{background:D?"#141e2e":"#e2e8f0",borderRadius:99,height:2,overflow:"hidden"}}>
                         <div style={{width:`${pct}%`,height:"100%",background:r.color,borderRadius:99,transition:"width .6s"}}/>
@@ -5302,10 +5344,10 @@ export default function Fullscreen() {
               covers both zones.  Gated on zone_id rather than the line name —
               names drift, the zone id doesn't.  1 = SEAT SLIDER, 2 = Recliner. */}
           {[
-            ...(line?.zone_id === 2
+            ...((line?.feature_zone ?? line?.zone_id) === 2      // 2026-11-25: feature zone (YWD_RC)
                  ? [{ key: "weld", icon: "⚡", title: "Weld Monitor", sub: "Weld Monitor" }]
                  : []),
-            ...((line?.zone_id === 1 || line?.zone_id === 2)
+            ...(((line?.feature_zone ?? line?.zone_id) === 1 || (line?.feature_zone ?? line?.zone_id) === 2)
                  ? [{ key: "pm",   icon: "🛠", title: "PM Check",     sub: "PM Check"     }]
                  : []),
           ].map(b => (
@@ -5362,7 +5404,7 @@ export default function Fullscreen() {
           {/* Header */}
           <div style={{display:"flex",justifyContent:"space-between",alignItems:"center"}}>
             <div style={{display:"flex",alignItems:"center",gap:10}}>
-              <span style={{fontSize:12,fontWeight:900,color:STATUS_CLR["RUNNING"]}}>{shift} SHIFT TIMELINE</span>
+              <span style={{fontSize:12,fontWeight:900,color:D ? "#fff" : STATUS_CLR["RUNNING"]}}>{shift} SHIFT TIMELINE</span>
               <span style={{fontSize:11,color:textMut}}>{shiftCfg?.start_time?.slice(0,5)} – {shiftCfg?.end_time?.slice(0,5)}</span>
               <div style={{display:"flex",alignItems:"center",gap:5,padding:"2px 9px",borderRadius:99,
                 background:`${statusColor}15`,border:`1px solid ${statusColor}33`}}>
@@ -5773,7 +5815,7 @@ export default function Fullscreen() {
             }}>
               <span style={{fontSize:12,fontWeight:800,color:text,letterSpacing:".04em"}}>
                 {videoModal._machine_name && (
-                  <span style={{color:"#a855f7",marginRight:8}}>{videoModal._machine_name}</span>
+                  <span style={{color:"#a855f7",marginRight:8}}>{videoModal._machine_shown || machineOnly(videoModal._machine_name)}</span>
                 )}
                 Part #{videoModal.cycle_seq}
                 {videoModal.part_code && (
@@ -6218,7 +6260,7 @@ export default function Fullscreen() {
               {!videoExpanded && (
                 <FsCycleCommentsPanel
                   lineId={lineId}
-                  machineName={videoModal._machine_name || "Final Inspection"}
+                  machineName={videoModal._machine_name || machines.find(m => !m.parent_plc_id)?.machine_name || "Final Inspection"}
                   /* 2026-06-05 — Key = cycle_seq + the cycle's DATE.  cycle_seq
                      resets every day, so `cycle_<seq>` alone made today's cycle
                      #N show a PAST day's cycle #N notes.  Adding the ts-date
@@ -6513,7 +6555,7 @@ export default function Fullscreen() {
                 .sort((a, b) => (a.machine_seq ?? 999) - (b.machine_seq ?? 999))
                 .map(m => (
                   <WeldTile key={m.id}
-                            machineName={m.machine_name}
+                            machineName={machineShown[m.id] || machineOnly(m.machine_name)}
                             payload={weldData[m.machine_name]}
                             chartReady={chartReady && chartLib}
                             D={D} bgDeep={bgDeep} border={border}
@@ -6589,18 +6631,15 @@ export default function Fullscreen() {
                   </tr>
                 </thead>
                 <tbody>
-                  {(pmData?.machines || []).map(m => {
+                  {(pmData?.machines || []).map((m, mi, pmAll) => {
                     const clr = m.status === "OVERDUE" ? "#ef4444"
                               : m.status === "DUE"     ? "#f59e0b"
                               : m.status === "OK"      ? "#22c55e" : textMut;
                     return (
                       <tr key={m.machine_id} style={{ borderBottom: `1px solid ${border}` }}>
                         <td style={{ padding: "7px 12px", color: text, fontWeight: 700 }}>
-                          {m.machine_name}
-                          {m.machine_code && (
-                            <span style={{ marginLeft: 8, fontSize: 9, color: textMut,
-                                           fontFamily: "monospace" }}>{m.machine_code}</span>
-                          )}
+                          {/* 18-Nov-2026 (operator): name only, no machine code */}
+                          {shownNames(pmAll)[mi]}
                         </td>
                         <td style={{ padding: "7px 12px", color: textSub,
                                      fontFamily: "monospace" }}>{m.frequency || "—"}</td>
@@ -6939,7 +6978,7 @@ export default function Fullscreen() {
                                         }}>
                                         <span style={{fontSize:13}}>{ongoingNow ? "🔴" : "⚠"}</span>
                                         <span style={{fontWeight:800, color, minWidth:140, flexShrink:0}}>
-                                          {ep.py_name}
+                                          {machineOnly(ep.py_name)}
                                         </span>
                                         <span style={{color:textSub, fontFamily:"monospace", fontSize:10.5}}>
                                           {fmtClock(segFrom)}
@@ -7252,7 +7291,7 @@ export default function Fullscreen() {
                               {s.bit || "—"}
                             </td>
                             <td style={{padding:"10px 10px",fontSize:12,color:text,fontWeight:600}}>
-                              {s.poka_yoke_name || s.py_name || s.machine_name || <span style={{color:textMut,fontStyle:"italic"}}>—</span>}
+                              {machineOnly(s.poka_yoke_name || s.py_name || s.machine_name) || <span style={{color:textMut,fontStyle:"italic"}}>—</span>}
                               {s.py_no && (
                                 <span style={{fontSize:9,color:textMut,marginLeft:6,fontFamily:"monospace",
                                   padding:"1px 6px",borderRadius:99,background:bgDeep}}>
@@ -7810,6 +7849,7 @@ function FsNgProcessRemarksPanel({ lineId, partCode, border, text, textSub, text
   }
 
   const machines = data.machines || [];
+  const shownMc  = shownNames(machines);       // 18-Nov-2026: name only
   const existingByMid = Object.fromEntries(
     (data.remarks || []).map(r => [r.machine_id, r]));
 
@@ -7834,7 +7874,7 @@ function FsNgProcessRemarksPanel({ lineId, partCode, border, text, textSub, text
         </div>
       )}
       <div style={{ display: "grid", gap: 6 }}>
-        {machines.map(m => {
+        {machines.map((m, mi) => {
           const ex = existingByMid[m.id];
           const saved = savedAt[m.id];
           return (
@@ -7846,7 +7886,7 @@ function FsNgProcessRemarksPanel({ lineId, partCode, border, text, textSub, text
             }}>
               <div>
                 <div style={{ fontSize: 12, fontWeight: 800, color: text }}>
-                  {m.is_main ? "★ " : ""}{m.machine_name}
+                  {m.is_main ? "★ " : ""}{shownMc[mi]}
                 </div>
                 {ex && (
                   <div style={{ fontSize: 9, color: textMut, marginTop: 2 }}>
@@ -7859,7 +7899,7 @@ function FsNgProcessRemarksPanel({ lineId, partCode, border, text, textSub, text
               <textarea
                 value={drafts[m.id] || ""}
                 onChange={e => setDrafts(d => ({ ...d, [m.id]: e.target.value }))}
-                placeholder={`Remark for ${m.machine_name}…`}
+                placeholder={`Remark for ${shownMc[mi]}…`}
                 rows={2}
                 style={{
                   width: "100%", boxSizing: "border-box",
@@ -8286,7 +8326,7 @@ function LossRemarkModal({ lineId, payload, onClose, onSwitchSlot, border, bgDee
       .then(d => {
         if (stop) return;
         setAndon(d);
-        const dr = {}, fb = {}, at = {}, mc = {}, sb = {}, ac = {};
+        const dr = {}, fb = {}, at = {}, mc = {}, sb = {}, ac = {}, ct = {};
         ((d && d.calls) || []).forEach(c => {
           const k = `${c.type}|${c.machine}|${c.start}`;
           // 2026-10-21 — Department is fixed (operator): a breakdown call is its
@@ -8296,8 +8336,9 @@ function LossRemarkModal({ lineId, payload, onClose, onSwitchSlot, border, bgDee
           fb[k] = loss_type === "others" ? "Production" : bdDeptOf(c.type);
           at[k] = c.attended_by || "";
           mc[k] = c.bd_machine || ""; sb[k] = c.sub_dept || ""; ac[k] = c.action || "";
+          ct[k] = c.category || "";                              // 2026-12-11 Poka Yoke / Normal Call
         });
-        setCallDraft(dr); setCallFb(fb); setCallAt(at); setCallMc(mc); setCallSub(sb); setCallAct(ac);
+        setCallDraft(dr); setCallFb(fb); setCallAt(at); setCallMc(mc); setCallSub(sb); setCallAct(ac); setCallCat(ct);
       })
       .catch(() => { if (!stop) setAndon(null); });
     return () => { stop = true; };
@@ -8310,6 +8351,9 @@ function LossRemarkModal({ lineId, payload, onClose, onSwitchSlot, border, bgDee
   // 2026-10-28 — breakdown row with Sub Department "Production": the action the
   // line's own people took (saved to andon_remarks_history.action).
   const [callAct,     setCallAct]     = useState({});
+  // 2026-12-11 (operator) — Category of each call: Poka Yoke / Normal Call (a Poka Yoke one is also kept in
+  // energydb py_call_records by the server)
+  const [callCat,     setCallCat]     = useState({});
   const [callSaving,  setCallSaving]  = useState(false);
   const [callSavedAt, setCallSavedAt] = useState(null);
   const [slipView,    setSlipView]    = useState(null);   // slip opened with "View slip"
@@ -8336,8 +8380,9 @@ function LossRemarkModal({ lineId, payload, onClose, onSwitchSlot, border, bgDee
   const rowChanged = (c) => { const [r, f, a, m] = t4(c);
     return r !== (c.remark || "") || f !== (c.filled_by || "") || a !== (c.attended_by || "")
         || m !== (c.bd_machine || "") || (callSub[callKey(c)] || "") !== (c.sub_dept || "")
-        || actOf(c) !== (c.action || ""); };
-  const minorMissing = minorRows.filter(c => t4(c).some(v => !v) || (isProd(c) && !actOf(c))).length;
+        || actOf(c) !== (c.action || "") || (callCat[callKey(c)] || "") !== (c.category || ""); };
+  const minorMissing = minorRows.filter(c => t4(c).some(v => !v) || (isProd(c) && !actOf(c))
+                                             || !(callCat[callKey(c)] || "")).length;
   const callChanged = callMode && (isTbl
     ? minorRows.some(rowChanged)
     : (andon.calls || []).some(
@@ -8394,7 +8439,7 @@ function LossRemarkModal({ lineId, payload, onClose, onSwitchSlot, border, bgDee
               return { type: c.type, machine: c.machine, start: c.start, remark: r,
                        filled_by: f, attended_by: a, bd_machine: m,
                        sub_dept: isOth ? (callSub[callKey(c)] || "") : (isProd(c) ? "Production" : ""),
-                       action: actOf(c) }; })
+                       action: actOf(c), category: callCat[callKey(c)] || "" }; })
         : (andon.calls || [])
         .filter(c => (callDraft[callKey(c)] || "").trim()
                      && (callDraft[callKey(c)] || "").trim() !== (c.remark || ""))
@@ -8576,6 +8621,7 @@ function LossRemarkModal({ lineId, payload, onClose, onSwitchSlot, border, bgDee
                   <BdSlipAndMinor
                     mode={isOth ? "others" : "breakdown"} callSub={callSub} setCallSub={setCallSub}
                     callAct={callAct} setCallAct={setCallAct}
+                    callCat={callCat} setCallCat={setCallCat}
                     prodOk={(andon.calls || []).some(c => "action" in c)}
                     /* the line's Shift-Allocation leader first, then the zone's leaders
                        (/leaders/for-line falls back to EVERY leader when none is
@@ -8875,6 +8921,7 @@ function BdSlipAndMinor({ calls, callKey, dur, clk, callDraft, setCallDraft,
                           attendees, onViewSlip, onSave, onOpenSlot, mode = "breakdown",
                           callSub = {}, setCallSub = () => {},
                           callAct = {}, setCallAct = () => {}, prodOk = false,
+                          callCat = {}, setCallCat = () => {},
                           prodLeaders = [], prodDefault = "",
                           border, text, textSub, textMut }) {
   const oth = mode === "others";
@@ -8885,7 +8932,7 @@ function BdSlipAndMinor({ calls, callKey, dur, clk, callDraft, setCallDraft,
   const slipCalls = calls.filter(c => c.slip);
   const minor = calls.filter(c => !c.slip);
   const showAct = !oth && minor.some(c => prodRow(callKey(c)));
-  const restCols = 6 + (showAct ? 1 : 0);        // columns after Total Time
+  const restCols = 7 + (showAct ? 1 : 0);        // columns after Total Time (2026-12-11: + Category)
   const full = (cl) => cl.end ? Math.round((Date.parse(cl.end) - Date.parse(cl.start)) / 1000) : cl.open_s;
   const durTxt = (cl) => `${dur(cl.open_s)}${full(cl) - cl.open_s > 1 ? ` of ${dur(full(cl))}` : ""}`;
   const STAGE = { COMPLETED: "#22c55e", PENDING_MAINTENANCE: "#f59e0b", PENDING_PRODUCTION: "#ef4444" };
@@ -8939,7 +8986,7 @@ function BdSlipAndMinor({ calls, callKey, dur, clk, callDraft, setCallDraft,
             </div>
             <div style={{ fontSize: 12, lineHeight: 1.5, padding: "6px 9px", borderRadius: 6,
                           background: "rgba(255,255,255,0.03)", border: `1px solid ${border}` }}>
-              {line("Machine", [s.machine_no, s.machine_name].filter(Boolean).join(" · "))}
+              {line("Machine", machineOnly(s.machine_name, s.machine_no) || s.machine_no)}
               {line("Down time", s.down_min != null ? `${s.down_min} min${s.ok_time ? ` (OK ${s.ok_time})` : ""}` : "")}
               {line("Problem", s.problem)}
               {line("Observed", s.observed)}
@@ -8961,13 +9008,14 @@ function BdSlipAndMinor({ calls, callKey, dur, clk, callDraft, setCallDraft,
             {oth ? "Other loss calls" : "Minor stoppages (no slip)"}
           </div>
           <div style={{ overflowX: "auto" }}>
-            <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12, minWidth: showAct ? 1400 : 980 }}>
+            <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12, minWidth: showAct ? 1520 : 1100 }}>
               <thead>
                 <tr>
                   <th style={th}>#</th>
                   <th style={th}>Start Time</th>
                   <th style={th}>End Time</th>
                   <th style={th}>Total Time</th>
+                  <th style={{ ...th, width: 125 }}>Category</th>
                   <th style={{ ...th, width: 135 }}>Machine No.</th>
                   <th style={{ ...th, width: 170 }}>Machine Name</th>
                   <th style={{ ...th, width: 110 }}>Department</th>
@@ -8986,7 +9034,7 @@ function BdSlipAndMinor({ calls, callKey, dur, clk, callDraft, setCallDraft,
                   // Machine Name follows the picked number (machine master; the MES
                   // fallback list has the name as its number).
                   const mPick = machines.find(m => m.machine_no === (callMc[k] || ""));
-                  const mName = mPick ? (mPick.machine_name || mPick.machine_no) : "";
+                  const mName = mPick ? (machineOnly(mPick.machine_name, mPick.machine_no) || mPick.machine_no) : "";
                   // 2026-10-21 — fixed: the button's own department; Others = Production
                   const dept = oth ? "Production" : bdDeptOf(cl.type);
                   return (
@@ -9018,7 +9066,7 @@ function BdSlipAndMinor({ calls, callKey, dur, clk, callDraft, setCallDraft,
                           )}
                           {(cl.bd_machine || cl.remark) && (
                             <div style={{ color: textSub, marginTop: 2 }}>
-                              {[cl.bd_machine, cl.filled_by, cl.attended_by, cl.remark].filter(Boolean).join(" · ")}
+                              {[cl.category, cl.bd_machine, cl.filled_by, cl.attended_by, cl.remark].filter(Boolean).join(" · ")}
                             </div>
                           )}
                         </td>
@@ -9028,6 +9076,15 @@ function BdSlipAndMinor({ calls, callKey, dur, clk, callDraft, setCallDraft,
                         </td>
                       ) : (
                         <>
+                          <td style={td}>
+                            {/* 2026-12-11 (operator): Poka Yoke / Normal Call */}
+                            <select data-lr-cat value={callCat[k] || ""} style={{ ...inp, ...red(callCat[k]) }}
+                              onChange={e => { const v = e.target.value; setCallCat(d => ({ ...d, [k]: v })); }}>
+                              <option value="">Select…</option>
+                              <option value="Poka Yoke">Poka Yoke</option>
+                              <option value="Normal Call">Normal Call</option>
+                            </select>
+                          </td>
                           <td style={td}>
                             {machines.length ? (
                               <select value={callMc[k] || ""} style={{ ...inp, ...red(callMc[k]) }}

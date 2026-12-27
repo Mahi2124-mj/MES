@@ -9,6 +9,9 @@ import { api } from "../api/client";
 import { useAuth } from "../context/AuthContext";
 import PageTopbar from "../components/PageTopbar";
 import AIAssistant from "../components/AIAssistant";
+import DateInput from "../components/DateInput";
+import { fmtDateTime } from "../utils/dateFmt";
+import ZoneSelect from "../components/ZoneSelect";   // 25-Dec-2026: one zone = picked + fixed
 
 const iso = (d) => d.toISOString().slice(0, 10);
 const today = () => iso(new Date());
@@ -42,7 +45,7 @@ const PRIO = {
 export default function AndonHistory() {
   const { token } = useAuth();
   const [opts,   setOpts]   = useState({ zones: [], lines: [], types: [], priorities: [] });
-  const [f, setF] = useState({ from: weekAgo(), to: today(), zone: "", line: "", type: "", priority: "" });
+  const [f, setF] = useState({ from: weekAgo(), to: today(), zone: "", line: "", machine_no: "", type: "", priority: "" });
   const [data,   setData]   = useState({ rows: [], summary: {}, by_type: [], by_priority: [] });
   const [loading, setLoading] = useState(false);
   const [err,    setErr]    = useState(null);
@@ -61,6 +64,7 @@ export default function AndonHistory() {
       if (f.to)       q.set("to", f.to);
       if (f.zone)     q.set("zone", f.zone);
       if (f.line)     q.set("line", f.line);
+      if (f.machine_no) q.set("machine_no", f.machine_no);
       if (f.type)     q.set("type", f.type);
       if (f.priority) q.set("priority", f.priority);
       setData(await api.get(`/api/andon/history?${q.toString()}`, token));
@@ -87,7 +91,19 @@ export default function AndonHistory() {
   }, []);
 
   const s = data.summary || {};
-  const set = (k) => (e) => setF(p => ({ ...p, [k]: e.target.value }));
+  // 16-Nov-2026 — zone → line → machine_no: the Line list shows only the
+  // picked zone's lines, the Machine list only the picked line's machines.
+  const set = (k) => (e) => setF(p => ({ ...p, [k]: e.target.value,
+                                         ...(k === "zone" ? { line: "", machine_no: "" } : {}),
+                                         ...(k === "line" ? { machine_no: "" } : {}) }));
+  const pairs = opts.pairs || [];
+  const lineOpts = f.zone
+    ? [...new Set(pairs.filter(p => p.zone === f.zone).map(p => p.line))].sort()
+    : (opts.lines || []);
+  const machineOpts = f.line
+    ? [...new Set(pairs.filter(p => p.line === f.line && (!f.zone || p.zone === f.zone))
+                       .flatMap(p => p.machines || []))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
+    : [];
 
   return (
     <div style={{ padding: "18px 22px 60px", color: "#0f172a" }}>
@@ -137,10 +153,17 @@ export default function AndonHistory() {
 
       {/* filters */}
       <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "flex-end", margin: "14px 0 16px" }}>
-        <Field label="From"><input type="date" value={f.from} onChange={set("from")} style={inp} /></Field>
-        <Field label="To"><input type="date" value={f.to} onChange={set("to")} style={inp} /></Field>
-        <Field label="Zone"><Sel value={f.zone} onChange={set("zone")} opts={opts.zones} all="All zones" /></Field>
-        <Field label="Line"><Sel value={f.line} onChange={set("line")} opts={opts.lines} all="All lines" /></Field>
+        <Field label="From"><DateInput value={f.from} onChange={set("from")} style={inp} /></Field>
+        <Field label="To"><DateInput value={f.to} onChange={set("to")} style={inp} /></Field>
+        <Field label="Zone">
+          <ZoneSelect value={f.zone} onChange={set("zone")} style={inp}>
+            <option value="">All zones</option>
+            {(opts.zones || []).map(o => <option key={o} value={o}>{o}</option>)}
+          </ZoneSelect></Field>
+        <Field label="Line"><Sel value={f.line} onChange={set("line")} opts={lineOpts} disabled={!f.zone}
+                                 all={f.zone ? "All lines" : "All lines (pick a zone)"} /></Field>
+        <Field label="Machine no."><Sel value={f.machine_no} onChange={set("machine_no")} opts={machineOpts} disabled={!f.line}
+                                        all={f.line ? "All machines" : "All (pick a line)"} /></Field>
         <Field label="Call type"><Sel value={f.type} onChange={set("type")} opts={opts.types} all="All types" /></Field>
         <Field label="Priority"><Sel value={f.priority} onChange={set("priority")} opts={opts.priorities} all="All" /></Field>
         <button onClick={load} style={btn}>↻ Refresh</button>
@@ -185,7 +208,7 @@ export default function AndonHistory() {
               const pc = PRIO[r.priority] || { bg: "#f1f5f9", fg: "#475569", dot: "#94a3b8" };
               return (
                 <tr key={r.id} style={{ borderTop: "1px solid #eef2f7" }}>
-                  <td style={{ ...td, whiteSpace: "nowrap" }}>{r.started_at ? new Date(r.started_at).toLocaleString() : "—"}</td>
+                  <td style={{ ...td, whiteSpace: "nowrap" }}>{r.started_at ? fmtDateTime(r.started_at, { sec: true }) : "—"}</td>
                   <td style={td}>{r.zone || "—"}</td>
                   <td style={{ ...td, fontWeight: 600 }}>{r.line || "—"}</td>
                   <td style={td}>{r.machine_no || "—"}</td>
@@ -199,7 +222,7 @@ export default function AndonHistory() {
                   <td style={{ ...td, maxWidth: 220, color: "#334155" }}>{r.fault || <span style={{ color: "#cbd5e1" }}>—</span>}</td>
                   <td style={{ ...td, whiteSpace: "nowrap", color: "#0369a1", fontWeight: 600 }}>{dur(r.response_seconds)}</td>
                   <td style={{ ...td, whiteSpace: "nowrap", color: r.duration_seconds ? "#b45309" : "#94a3b8", fontWeight: 600 }}>{dur(r.duration_seconds)}</td>
-                  <td style={{ ...td, whiteSpace: "nowrap" }}>{r.ended_at ? new Date(r.ended_at).toLocaleString() : <span style={{ color: "#16a34a", fontWeight: 600 }}>ACTIVE</span>}</td>
+                  <td style={{ ...td, whiteSpace: "nowrap" }}>{r.ended_at ? fmtDateTime(r.ended_at, { sec: true }) : <span style={{ color: "#16a34a", fontWeight: 600 }}>ACTIVE</span>}</td>
                 </tr>
               );
             })}
@@ -221,9 +244,9 @@ function Field({ label, children }) {
     </div>
   );
 }
-function Sel({ value, onChange, opts, all }) {
+function Sel({ value, onChange, opts, all, disabled = false }) {
   return (
-    <select value={value} onChange={onChange} style={inp}>
+    <select value={value} onChange={onChange} style={inp} disabled={disabled}>
       <option value="">{all}</option>
       {(opts || []).map(o => <option key={o} value={o}>{o}</option>)}
     </select>

@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CVR Pilot</title>
+<style>
+  /* Pilot page: header, live numbers, player, then the cycle list with a CVR clip and today's archive clip per cycle. */
+  :root { --bg:#f4f6f9; --surface:#fff; --surface-2:#eef2f6; --ink:#142130; --ink-2:#44566a; --muted:#6b7c8f; --line:#d9e1ea;
+          --acc:#2563eb; --acc-soft:#e8efff; --good:#15803d; --good-soft:#e7f6ec; --bad:#b91c1c; --bad-soft:#fdecec; --warn:#a16207; }
+  @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --bg:#0f141a; --surface:#141a21; --surface-2:#1b232d; --ink:#e6edf5;
+          --ink-2:#b4c1cf; --muted:#8a9aac; --line:#2a3542; --acc:#3f7fe6; --acc-soft:#172440; --good:#4ade80; --good-soft:#12261a;
+          --bad:#f87171; --bad-soft:#2c1414; --warn:#facc15; color-scheme: dark; } }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font-family:"Segoe UI", Roboto, Arial, sans-serif; font-size:14px; }
+  .wrap { max-width:1180px; margin:0 auto; padding:18px 16px 40px; display:flex; flex-direction:column; gap:14px; }
+  h1 { margin:0; font-size:22px; } h1 span { color:var(--acc); }
+  .sub { color:var(--ink-2); margin-top:4px; max-width:95ch; }
+  .tiles { display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:10px; }
+  .tile { background:var(--surface); border:1px solid var(--line); border-radius:10px; padding:10px 12px; }
+  .tile .k { font-size:12px; color:var(--muted); font-weight:600; } .tile .v { font-size:20px; font-weight:700; font-variant-numeric:tabular-nums; }
+  .tile .s { font-size:12px; color:var(--ink-2); }
+  .v.good { color:var(--good); } .v.bad { color:var(--bad); }
+  .grid { display:grid; grid-template-columns:minmax(0,1.15fr) minmax(0,1fr); gap:14px; align-items:start; }
+  @media (max-width:900px) { .grid { grid-template-columns:1fr; } }
+  .card { background:var(--surface); border:1px solid var(--line); border-radius:10px; padding:12px; }
+  video { width:100%; background:#000; border-radius:8px; aspect-ratio:16/9; display:block; }
+  .now { font-size:13px; color:var(--ink-2); margin-top:8px; min-height:20px; }
+  .now b { color:var(--ink); }
+  table { border-collapse:collapse; width:100%; font-size:13px; }
+  th, td { padding:6px 8px; border-bottom:1px solid var(--line); text-align:left; white-space:nowrap; }
+  th { background:var(--surface-2); font-size:11px; text-transform:uppercase; letter-spacing:.04em; color:var(--ink-2); position:sticky; top:0; }
+  .list { max-height:620px; overflow:auto; border:1px solid var(--line); border-radius:10px; background:var(--surface); }
+  button { font:inherit; font-size:12px; font-weight:600; padding:4px 9px; border-radius:6px; border:1px solid var(--line); background:var(--surface); color:var(--ink); cursor:pointer; }
+  button.cvr { background:var(--acc); border-color:var(--acc); color:#fff; }
+  button:disabled { opacity:.45; cursor:not-allowed; }
+  .yes { color:var(--good); font-weight:700; } .no { color:var(--bad); font-weight:700; } .ng { color:var(--bad); font-weight:700; }
+  .bar { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  select { font:inherit; padding:4px 8px; border-radius:6px; border:1px solid var(--line); background:var(--surface); color:var(--ink); }
+  .login { position:fixed; inset:0; background:rgba(15,20,26,.55); display:none; align-items:center; justify-content:center; z-index:9; }
+  .login.on { display:flex; }
+  .login form { background:var(--surface); border:1px solid var(--line); border-radius:12px; padding:20px 22px; width:min(340px, 92vw); display:flex; flex-direction:column; gap:10px; }
+  .login input { font:inherit; padding:8px 10px; border-radius:8px; border:1px solid var(--line); background:var(--surface); color:var(--ink); }
+  .login .err { color:var(--bad); font-size:13px; min-height:18px; }
+  .note { font-size:12.5px; color:var(--ink-2); background:var(--acc-soft); border-left:4px solid var(--acc); padding:8px 12px; border-radius:0 8px 8px 0; }
+</style>
+</head>
+<body>
+<div class="login" id="login"><form id="lf">
+  <b style="font-size:17px">CVR pilot — sign in</b>
+  <span style="font-size:12.5px;color:var(--ink-2)">Use your MES login.</span>
+  <input id="lu" autocomplete="username" placeholder="Username" required>
+  <input id="lp" type="password" autocomplete="current-password" placeholder="Password" required>
+  <div class="err" id="le"></div>
+  <button class="cvr" type="submit" style="padding:8px">Sign in</button>
+</form></div>
+<div class="wrap">
+  <header>
+    <h1>CVR pilot — <span>one camera, every cycle</span></h1>
+    <div class="sub">Camera <b id="cam">…</b> on SA_4W_YNC (machines PWM_31 and PWM_32). The pilot follows the file the CMS already writes for this camera, records it again as 1-minute files and cuts any cycle from them on request (no conversion). Nothing in the CMS, MES or the camera is changed.</div>
+  </header>
+
+  <div class="tiles" id="tiles"></div>
+
+  <div class="grid">
+    <div class="card">
+      <video id="v" controls playsinline muted></video>
+      <div class="now" id="now">Pick a cycle on the right.</div>
+      <div class="note" style="margin-top:10px">“CVR clip” is the cycle copied out of the recording as the camera sends it (HEVC 2304×1296) — it plays where the browser has HEVC (Chrome / Edge on Windows with HEVC support, most panels). “H.264 view” shows the same clip converted only for this test, for browsers without HEVC; with CVR the cameras send H.264 and no conversion is needed.</div>
+    </div>
+    <div>
+      <div class="bar" style="margin-bottom:8px">
+        <select id="mach"><option value="">Both machines</option></select>
+        <select id="hours"><option value="1">last 1 h</option><option value="2" selected>last 2 h</option><option value="6">last 6 h</option><option value="24">last 24 h</option></select>
+        <button id="refresh">Refresh</button>
+        <span id="cov" style="font-size:12.5px;color:var(--ink-2)"></span>
+      </div>
+      <div class="list"><table>
+        <thead><tr><th>Time</th><th>Machine</th><th>Cycle</th><th>CT</th><th>Today's archive</th><th>CVR</th><th></th></tr></thead>
+        <tbody id="rows"><tr><td colspan="7">Loading…</td></tr></tbody>
+      </table></div>
+    </div>
+  </div>
+</div>
+<script>
+const $ = (id) => document.getElementById(id);
+let TOKEN = ""; try { TOKEN = sessionStorage.getItem("cvr_token") || ""; } catch (e) {}
+const tq = () => "token=" + encodeURIComponent(TOKEN);
+async function api(path) {
+  const r = await fetch(path, { headers: { Authorization: "Bearer " + TOKEN } });
+  if (r.status === 401) { $("login").classList.add("on"); throw new Error("login required"); }
+  return r.json();
+}
+$("lf").onsubmit = async (ev) => {
+  ev.preventDefault(); $("le").textContent = "";
+  const body = new URLSearchParams({ username: $("lu").value, password: $("lp").value });
+  try {
+    const r = await (await fetch("/api/login", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body })).json();
+    if (!r.access_token) { $("le").textContent = r.error || "Sign-in failed"; return; }
+    TOKEN = r.access_token; try { sessionStorage.setItem("cvr_token", TOKEN); } catch (e) {}
+    $("lp").value = ""; $("login").classList.remove("on"); loadStats(); loadCycles();
+  } catch (e) { $("le").textContent = "Sign-in failed"; }
+};
+const fmtT = (s) => new Date(s * 1000).toLocaleTimeString("en-GB");
+let data = [];
+function tile(k, v, s, cls) { return `<div class="tile"><div class="k">${k}</div><div class="v ${cls||""}">${v}</div><div class="s">${s||""}</div></div>`; }
+async function loadStats() {
+  try {
+    const s = await api("/api/stats");
+    $("cam").textContent = s.camera;
+    $("tiles").innerHTML =
+      tile("Recording since", s.recorded_from ? s.recorded_from.slice(11, 19) : "starting…", s.recorded_from ? s.recorded_from.slice(0, 10) : "") +
+      tile("1-minute files", s.segments, s.segments_bytes ? (s.segments_bytes / 1e9).toFixed(2) + " GB in all" : "") +
+      tile("Size per minute", s.mb_per_min != null ? s.mb_per_min + " MB" : "…", s.tb_30d_this_camera_22h != null ? "≈ " + s.tb_30d_this_camera_22h + " TB for 30 days (22.5 h a day)" : "") +
+      tile("Recorder CPU", s.recorder_cpu_pct != null ? s.recorder_cpu_pct + " %" : "…", "of one core (copy only)", "good") +
+      tile("Last clip built", s.last_clip_ms != null ? s.last_clip_ms + " ms" : "—", s.clips_built + " clip(s) so far") +
+      tile("Newest file", s.newest_segment_age_s != null ? s.newest_segment_age_s + " s ago" : "…", "follows CMS file " + (s.files_followed || 0) + "× rotated");
+  } catch (e) { if (String(e).indexOf("login") < 0) $("tiles").innerHTML = tile("Pilot", "not answering", String(e), "bad"); }
+}
+async function loadCycles() {
+  $("rows").innerHTML = `<tr><td colspan="7">Loading…</td></tr>`;
+  let r; try { r = await api("/api/cycles?hours=" + $("hours").value); } catch (e) { $("rows").innerHTML = `<tr><td colspan="7">Sign in to see the cycles.</td></tr>`; return; }
+  data = r.cycles || [];
+  const ms = [...new Map(data.map(c => [c.sub, c.machine])).entries()];
+  if ($("mach").options.length === 1) ms.forEach(([id, n]) => $("mach").insertAdjacentHTML("beforeend", `<option value="${id}">${n}</option>`));
+  render();
+}
+function render() {
+  const m = $("mach").value;
+  const list = data.filter(c => !m || String(c.sub) === m);
+  const rec = list.filter(c => c.recorded);
+  const arch = rec.filter(c => c.archive).length;
+  $("cov").innerHTML = rec.length ? `Since the pilot started: <b>${rec.length}</b> cycles · today's archive has <b>${arch}</b> (${Math.round(arch / rec.length * 100)}%) · CVR has <b>${rec.length}</b> (100%)` : "";
+  $("rows").innerHTML = list.map((c, i) => `<tr>
+      <td>${fmtT(c.t0)}</td><td>${c.machine.replace(/ \(.*/, "")}</td><td>#${c.seq}${c.ng ? ' <span class="ng">NG</span>' : ""}</td><td>${c.ct.toFixed(1)} s</td>
+      <td>${c.archive ? '<span class="yes">clip</span>' : '<span class="no">no clip</span>'}</td>
+      <td>${c.recorded ? '<span class="yes">yes</span>' : '<span style="color:var(--muted)">before pilot</span>'}</td>
+      <td><button class="cvr" ${c.recorded ? "" : "disabled"} onclick="play(${data.indexOf(c)},'')">CVR clip</button>
+          <button ${c.recorded ? "" : "disabled"} onclick="play(${data.indexOf(c)},'h264')">H.264 view</button>
+          <button ${c.archive ? "" : "disabled"} onclick="playArchive(${data.indexOf(c)})">Today's clip</button></td></tr>`).join("") || `<tr><td colspan="7">No cycles.</td></tr>`;
+}
+async function play(i, view) {
+  const c = data[i], t = performance.now();
+  $("now").innerHTML = `Building the clip for <b>#${c.seq}</b> (${c.machine.replace(/ \(.*/, "")}, ${fmtT(c.t0)}–${fmtT(c.t1)})…`;
+  const url = `/clip?t0=${c.t0}&t1=${c.t1}${view ? "&view=" + view : ""}&${tq()}`;
+  const v = $("v");
+  v.onloadeddata = () => { $("now").innerHTML = `<b>CVR${view ? " (H.264 view)" : ""}</b> · #${c.seq} · ${fmtT(c.t0)}–${fmtT(c.t1)} · ready in <b>${Math.round(performance.now() - t)} ms</b>`; };
+  v.onerror = async () => {
+    const e = await fetch(url).then(r => r.ok ? null : r.json()).catch(() => null);
+    if (e && e.error === "login required") { $("login").classList.add("on"); return; }
+    $("now").innerHTML = e && e.error ? `Not available: ${e.error}` : `This browser cannot play HEVC — use “H.264 view”.`;
+  };
+  v.src = url; v.play().catch(() => {});
+}
+function playArchive(i) {
+  const c = data[i];
+  const u = `/archive?date=${c.date}&line_id=${c.line_id}&shift=${c.shift}&sub=${c.sub}&seq=${c.seq}&ng=${c.ng}&${tq()}`;
+  const v = $("v");
+  v.onloadeddata = () => { $("now").innerHTML = `<b>Today's archive clip</b> · #${c.seq}`; };
+  v.onerror = () => { $("now").innerHTML = `Today's archive clip could not be played.`; };
+  v.src = u; v.play().catch(() => {});
+}
+$("refresh").onclick = () => { loadStats(); loadCycles(); };
+$("mach").onchange = render; $("hours").onchange = loadCycles;
+if (!TOKEN) $("login").classList.add("on"); else { loadStats(); loadCycles(); }
+setInterval(() => { if (TOKEN) loadStats(); }, 10000);
+</script>
+</body>
+</html>

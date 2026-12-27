@@ -35,6 +35,19 @@ def _gate(user):
 
 @once
 def _ensure_meta(cur):
+    # 2026-12-01 — look in the catalogue first.  "ALTER TABLE … ADD COLUMN IF NOT EXISTS"
+    # takes the table lock BEFORE it looks.  During the half-hourly energydb pg_dump
+    # (sync_local_to_210.sh, :00–:08 and :30–:38) that lock waited past lock_timeout, so
+    # after an API restart /api/leaders answered 500 and the Shift Allocation Line Leader
+    # list came up empty on the panels.  Run DDL only for what is really missing.
+    cur.execute("""SELECT to_regclass('public.mes_leader_meta') IS NOT NULL,
+                          (SELECT count(*) FROM information_schema.columns
+                            WHERE table_schema = 'public' AND table_name = 'mes_leader_meta'
+                              AND column_name IN ('employee_code', 'zone_id', 'signature_image'))""")
+    r = cur.fetchone()
+    v = list(r.values()) if isinstance(r, dict) else list(r or ())
+    if len(v) == 2 and v[0] and int(v[1]) == 3:
+        return
     cur.execute("""CREATE TABLE IF NOT EXISTS mes_leader_meta (
                      admin_id   INTEGER PRIMARY KEY REFERENCES mes_admin(id) ON DELETE CASCADE,
                      trained    BOOLEAN NOT NULL DEFAULT FALSE,
@@ -54,6 +67,11 @@ def _ensure_meta(cur):
 def _ensure_shift_alloc(cur):
     # Per-shift line-leader assignment (like manpower): who leads this line for
     # this date+shift.  One leader per line+shift; a leader may lead many lines.
+    # 2026-12-01 — a catalogue look first (no DDL on every request once it exists).
+    cur.execute("SELECT to_regclass('public.mes_leader_shift_alloc') IS NOT NULL")
+    r = cur.fetchone()
+    if (list(r.values()) if isinstance(r, dict) else list(r or ()))[:1] == [True]:
+        return
     cur.execute("""CREATE TABLE IF NOT EXISTS mes_leader_shift_alloc (
                      line_id    INTEGER NOT NULL,
                      shift_date DATE    NOT NULL,
@@ -276,14 +294,12 @@ def _leader_identity(cur, name, emp, exclude_id=None):
     stay distinguishable everywhere without touching login or those screens.
     """
     if emp:
-        cur.execute("""SELECT a.username FROM mes_leader_meta m
-                         JOIN mes_admin a ON a.id = m.admin_id
-                        WHERE lower(btrim(m.employee_code)) = lower(btrim(%s))
-                          AND a.role = 'leader' AND a.id <> %s""",
-                    (emp, exclude_id or -1))
-        hit = cur.fetchone()
+        # 2026-11-26 — unique across EVERY login (Admin → Users has the same Emp ID now), and
+        # 0133 = 133 (plant IDs are numeric); was leaders only, exact text.
+        from routers.users import emp_id_owner
+        hit = emp_id_owner(cur, emp, exclude_id=exclude_id)
         if hit:
-            raise HTTPException(409, f"Employee code {emp} already belongs to leader {hit[0]}")
+            raise HTTPException(409, f"Employee code {emp} is already used by {hit}")
 
     def taken(u):
         cur.execute("SELECT 1 FROM mes_admin WHERE lower(username)=lower(%s) AND id <> %s",
@@ -466,6 +482,12 @@ def set_leader_meta(leader_id: int, body: MetaBody, user=Depends(get_current_use
     with get_conn() as conn:
         cur = conn.cursor()
         _ensure_meta(cur)
+        if emp:
+            from routers.users import emp_id_owner
+            hit = emp_id_owner(cur, emp, exclude_id=leader_id)
+            if hit:
+                conn.rollback()
+                raise HTTPException(409, f"Employee code {emp} is already used by {hit}")
         cur.execute("""INSERT INTO mes_leader_meta (admin_id, trained, note, employee_code, zone_id, updated_at)
                        VALUES (%s, COALESCE(%s,FALSE), %s, %s, %s, now())
                        ON CONFLICT (admin_id) DO UPDATE SET

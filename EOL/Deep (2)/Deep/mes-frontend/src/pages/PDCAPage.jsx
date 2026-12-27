@@ -17,6 +17,8 @@ import { api } from "../api/client";
 import AIAssistant from "../components/AIAssistant";
 import PageTopbar from "../components/PageTopbar";
 import LineSelect from "../components/LineSelect";
+import DateInput from "../components/DateInput";
+import { fmtDateTime } from "../utils/dateFmt";
 
 const PHASES = [
   { key: "PLAN",  label: "Plan",  desc: "Define + analyse",     color: "#3b82f6" },
@@ -340,7 +342,7 @@ function A3Detail({ rec, token, onReload, showToast }) {
           </select>
         </Field>
         <Field label="Target Close Date">
-          <input type="date" value={f.target_close_dt || ""}
+          <DateInput value={f.target_close_dt || ""}
                  onChange={e => setF({ ...f, target_close_dt: e.target.value })} style={glassSelect} />
         </Field>
         <Field label="Machine">
@@ -398,7 +400,7 @@ function A3Detail({ rec, token, onReload, showToast }) {
                   {l.event_type === "PHASE_DONE" && l.from_phase
                     ? `${l.from_phase} → ${l.to_phase}` : l.event_type}
                 </span>
-                <span style={{ color: "#94a3b8" }}>{l.event_at ? new Date(l.event_at).toLocaleString() : ""}</span>
+                <span style={{ color: "#94a3b8" }}>{l.event_at ? fmtDateTime(l.event_at, { sec: true }) : ""}</span>
               </div>
               <div style={{ marginTop: 2 }}>{l.note}</div>
               <div style={{ fontSize: 10, color: "#94a3b8", marginTop: 2 }}>by {l.event_by}</div>
@@ -454,7 +456,7 @@ function NewA3Modal({ lines, token, onClose, onSaved, onError }) {
             </select>
           </Field>
           <Field label="Target Close Date">
-            <input type="date" value={f.target_close_dt} onChange={e => setF({ ...f, target_close_dt: e.target.value })} style={glassSelect} />
+            <DateInput value={f.target_close_dt} onChange={e => setF({ ...f, target_close_dt: e.target.value })} style={glassSelect} />
           </Field>
           <Field label="Problem Statement" full>
             <textarea rows={3} value={f.problem_text} onChange={e => setF({ ...f, problem_text: e.target.value })}

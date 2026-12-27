@@ -153,9 +153,9 @@ export default function DbStructure() {
             return (
               <div key={t.name} id={`tbl-${t.name}`} style={{ marginLeft: 14, borderLeft: `2px solid ${C.border}` }}>
                 <div onClick={() => setOpenT(o => ({ ...o, [t.name]: !o[t.name] }))}
-                     style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer", padding: "7px 12px", fontSize: 13 }}>
+                     style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer", padding: "7px 12px", fontSize: 13, flexWrap: "wrap" }}>
                   <span style={{ width: 12, color: C.dim }}>{openT[t.name] ? "▾" : "▸"}</span>
-                  <span style={{ fontFamily: "monospace", fontWeight: 700, color: C.ink }}>{t.name}</span>
+                  <span style={{ fontFamily: "monospace", fontWeight: 700, color: C.ink, minWidth: 0, overflowWrap: "anywhere" }}>{t.name}</span>
                   {r && <span style={{ fontSize: 10, fontWeight: 800, color: "#16a34a", background: "rgba(22,163,74,.1)", padding: "1px 6px", borderRadius: 999 }}>▲ {r.toFixed(r < 10 ? 1 : 0)}/s</span>}
                   <span style={{ marginLeft: "auto", fontSize: 12, color: C.dim }}>
                     <b style={{ color: C.accent, fontFamily: "monospace" }}>{fmt(rowsOf(t.name, t.est_rows))}</b>

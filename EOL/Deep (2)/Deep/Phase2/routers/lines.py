@@ -16,7 +16,7 @@ import re
 import time
 from datetime import datetime, date as _date, timedelta
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from fastapi.responses import StreamingResponse, Response
+from fastapi.responses import StreamingResponse, Response, JSONResponse
 from pydantic import BaseModel
 from typing import Optional, List
 
@@ -43,6 +43,7 @@ CMS_INTEGRATION_ENABLED = bool(CYCLE_VIDEO_BASE_URL) and CYCLE_VIDEO_BASE_URL.lo
 from auth import get_current_user, get_current_user_optional, require_admin, FLOOR_SCOPED_ROLES
 from provisioner import provision_line, stop_collector, set_stop_flag
 from ddl_once import once
+import maint_master
 
 router = APIRouter(prefix="/api/lines", tags=["lines"])
 # ── Which lines are actually PRODUCING right now ──────────────────────────
@@ -147,7 +148,9 @@ class LineUpdate(BaseModel):
 
 
 class MachineCreate(BaseModel):
-    machine_name:        str
+    machine_name:        str = ""     # ignored when machine_no is known: the name follows the number (16-Nov-2026)
+    machine_no:          Optional[str] = None   # maintenance-master machine no.; None = keep the current one
+    station_tag:         Optional[str] = None   # ST#1 / ST#2 when two stations share one machine no.
     plc_ip:              str
     plc_port:            int   = 5002
     protocol:            str   = "MC4E"
@@ -164,7 +167,7 @@ class MachineCreate(BaseModel):
     # ── Counting mode (Main PLC only) ────────────────────────────
     # 2026-05-29 - 'bit' (default, L108/L109 rising edges) or
     # 'register' (poll D-register value, increment = +N OK/NG).
-    count_mode:          Optional[str] = "bit"
+    count_mode:          Optional[str] = "register"   # 16-Nov-2026: every machine counts from registers
     ok_data_register:    Optional[str] = None
     ng_data_register:    Optional[str] = None
     # 2026-05-30 — per-machine bit address that pulses ON (~2s) at shift
@@ -1382,9 +1385,40 @@ def import_excel_data(
 # DYNAMIC ROUTES - WITH PATH PARAMETERS (MUST COME AFTER STATIC ROUTES)
 # ============================================================
 
+# 2026-11-25 — YWD zone move (operator: "ywd_ss aur ywd_rec, two_ua — machine
+# master me zone change"): the maintenance master put YWD_SS and YWD_RC in zone
+# YWD with the TWO_UA lines.  mes_lines.feature_zone_id keeps the zone whose
+# machine features a line uses (YWD_SS = 1 Seat Slider, YWD_RC = 2 Recliner);
+# NULL = its own zone.  Every line row gets `feature_zone` (never NULL) and
+# `feature_zone_name`: the screens gate Seat Slider / Recliner features on it
+# and keep grouping by zone_id.  Works before the column exists (falls back).
+def _add_feature_zone(cur, rows):
+    cur.execute("SELECT id, zone_name FROM mes_zones")
+    names = {r["id"]: r["zone_name"] for r in cur.fetchall()}
+    for r in rows:
+        fz = r.get("feature_zone_id") or r.get("zone_id")
+        r["feature_zone"] = fz
+        r["feature_zone_name"] = names.get(fz) or r.get("zone_name")
+    return rows
+
+
+def _plant_filter_lines(rows, user, plant_id, all_plants, date_from, date_to):
+    """21-Dec-2026 — two plants (plant_scope.py): only the lines of the plant this login sees.  With
+    date_from / date_to, the lines that belonged to it on any of those production dates (a line moved to
+    Bawal 2 still lists in Bawal 1 for its days before the move).  admin + ?all_plants=1 = every line."""
+    import plant_scope as PS
+    if PS.can_switch(user) and all_plants:
+        return rows
+    pid = plant_id if (PS.can_switch(user) and plant_id) else PS.user_plant(user)
+    keep = PS.plant_line_ids(pid, date_from, date_to)
+    return [r for r in rows if r["id"] in keep]
+
+
 @router.get("/")
-def list_lines(plant_id: Optional[int] = None, user=Depends(get_current_user)):
-    """List all lines accessible to the user."""
+def list_lines(plant_id: Optional[int] = None, all_plants: bool = False,
+               date_from: Optional[str] = None, date_to: Optional[str] = None,
+               user=Depends(get_current_user)):
+    """List all lines accessible to the user (of the plant the user sees, 21-Dec-2026)."""
     with get_conn() as conn:
         cur = dict_cursor(conn)
         # 2026-07-31 — scope by ASSIGNMENT, not by role name.  This used to
@@ -1439,6 +1473,8 @@ def list_lines(plant_id: Optional[int] = None, user=Depends(get_current_user)):
                     ORDER BY p.plant_name, l.line_code
                 """)
         rows = cur.fetchall()
+        rows = _plant_filter_lines(rows, user, plant_id, all_plants, date_from, date_to)
+        _add_feature_zone(cur, rows)
 
         # Verify collector process liveness and correct status.
         #
@@ -1575,6 +1611,7 @@ def get_line(line_id: int, user=Depends(get_current_user_optional)):
             raise HTTPException(404, "Line not found")
 
         line = dict(line)
+        _add_feature_zone(cur, [line])
 
         # Attach all related config. parent_plc_id IS NULL → main PLC only
         # (sub-machines have their own listing via /machines).
@@ -1779,6 +1816,8 @@ def get_cycle_video(
                               "Alarm and OK rows can share a cycle_seq."),
     token:     Optional[str] = Query(None, description="JWT fallback for <video src=...>"),
     request:   Request = None,
+    ts:        Optional[str] = Query(None, description="cycle end (ISO) of the exact row — needed "
+                                     "when the cycle_seq repeats in the shift (2026-12-23)"),
 ):
     """
     Proxy endpoint: look up the part_code for the given cycle_seq, then fetch
@@ -1876,12 +1915,27 @@ def get_cycle_video(
         if ng is not None:
             _ng_clause = "AND COALESCE(is_ng, FALSE) = %s "
             _params2.append(bool(ng))
+        # 2026-12-23 — ?ts= names the exact row (GAP / OT parts can share a cycle_seq in one shift)
+        _ts_arg = ts if isinstance(ts, str) and ts.strip() else None
+        _order = "ORDER BY ts DESC LIMIT 1"
+        if _ts_arg:
+            try:
+                _ts_dt = datetime.fromisoformat(_ts_arg.strip().replace("Z", "+00:00"))
+                if _ts_dt.tzinfo:
+                    _ts_dt = _ts_dt.astimezone().replace(tzinfo=None)
+                _ng_clause += ("AND ts BETWEEN %s::timestamp - interval '1 second' "
+                               "AND %s::timestamp + interval '1 second' ")
+                _params2 += [_ts_dt, _ts_dt]
+                _order = "ORDER BY abs(extract(epoch FROM (ts - %s::timestamp))) LIMIT 1"
+                _order_p = [_ts_dt]
+            except ValueError:
+                pass
         cur.execute(
-            f"SELECT ts, ct_value, part_code, is_ng, record_date FROM {tbl_log} "
+            f"SELECT ts, ct_value, part_code, is_ng, record_date, shift_name FROM {tbl_log} "
             f"WHERE {date_clause} {shift_clause} AND cycle_seq = %s "
             f"{_ng_clause}"
-            f"ORDER BY ts DESC LIMIT 1",
-            _params2,
+            f"{_order}",
+            _params2 + (_order_p if _order != "ORDER BY ts DESC LIMIT 1" else []),
         )
         hit = cur.fetchone()
         # 2026-10-10 — a line whose final is a combined machine (the two
@@ -1936,7 +1990,9 @@ def get_cycle_video(
             try:
                 from routers.clip_archive import find as _arch_find, serve as _arch_serve
                 _hit_arch = _arch_find("line", line_id, record_date, cycle_seq,
-                                       bool(hit.get("is_ng")))
+                                       bool(hit.get("is_ng")),
+                                       shift=hit.get("shift_name") or "", ts=hit.get("ts"),
+                                       cur=cur)   # 2026-12-24: one connection per click
             except Exception:
                 _hit_arch = None
             if _hit_arch:
@@ -2002,6 +2058,7 @@ def get_cycle_video(
             # cycle END (`ts`), so extending means pushing _ts_end out to the
             # NEXT row's ts and growing the duration by that gap.  Next row is
             # found by TIME because Alarm rows reuse the OK cycle's seq.
+            _ng_ran_on = False
             if hit.get("is_ng"):
                 cur.execute(
                     f"SELECT ts FROM {tbl_log} "
@@ -2014,10 +2071,59 @@ def get_cycle_video(
                     _gap = (_nx["ts"] - _ts_end).total_seconds() + _shift_s
                     _ts_end    = _nx["ts"] + _td(seconds=_shift_s)
                     _clip_dur += _gap
+                    _ng_ran_on = True       # 2026-12-10: capped below from its START (the alarm)
             elif _shift_s:
-                _ts_end = _ts_end + _td(seconds=_shift_s)
+                # 2026-11-18 — door-close line (YNC-SS Final): the OK clip runs
+                # from DOOR_PRE_S before this L108 to the NEXT part's L108 (the
+                # next door close), so a double cycle (door shut 8-24 s) is not
+                # cut off; see clip_archive.DOOR_PRE_S.  On the newest cycle the
+                # next door close has not happened yet: poll for it for up to
+                # _DOOR_WAIT_S after this L108, then cut what is recorded.
+                try:
+                    from routers.clip_archive import (DOOR_PRE_S as _dpre,
+                                                      DOOR_MAX_S as _dmax)
+                except Exception:
+                    _dpre, _dmax = 3.0, 40.0
+                _DOOR_WAIT_S = min(_dmax, 13.0)
+                _t0  = tr["ts"]
+                _t0n = _t0.replace(tzinfo=None) if _t0.tzinfo else _t0
+                _nok = None
+                while True:
+                    cur.execute(
+                        f"SELECT ts FROM {tbl_log} "
+                        f"WHERE ts > %s AND ts <= %s AND NOT COALESCE(is_ng, FALSE) "
+                        f"ORDER BY ts ASC LIMIT 1",
+                        (_t0 + _td(seconds=2), _t0 + _td(seconds=_dmax)))
+                    _r = cur.fetchone()
+                    if _r and _r.get("ts"):
+                        _nok = _r["ts"]
+                        break
+                    if datetime.now() >= _t0n + _td(seconds=_DOOR_WAIT_S):
+                        break
+                    time.sleep(1.0)
+                if _nok:
+                    _ts_end = min(_t0 + _td(seconds=_dmax), _nok - _td(seconds=0.3))
+                else:
+                    # no next part yet: everything recorded so far, at most _dmax
+                    _done = (datetime.now() - _t0n).total_seconds() - 1.0
+                    _ts_end = _t0 + _td(seconds=min(_dmax, max(_DOOR_WAIT_S, _done)))
+                # The CMS cuts with stream copy from the keyframe 1.5-2.5 s
+                # BEFORE the asked start (its input seek), so ask 2 s less
+                # lead-in: the clip then starts ~3 s before L108 like the
+                # archived one (frame-accurate) instead of showing the previous
+                # part going into the box.
+                # 18-Nov 10:50 — the clip covers the CYCLE TIME (62.81 s cycle
+                # had a 13 s video): start 7 s after the previous door close
+                # (the 13-Nov start), never later than _dpre before this L108.
+                _lead = max(_cycle_dur_s + 1.0 - _shift_s, _dpre)
+                _clip_dur = (_ts_end - _t0).total_seconds() + max(0.0, _lead - 2.0)
             _clip_cap     = float(os.environ.get("CLIP_MAX_SECONDS", "120") or 120)
             if _clip_cap > 0 and _clip_dur > _clip_cap:
+                # 2026-12-10 (operator: "sirf 30 min", CLIP_MAX_SECONDS=1800) — an Alarm clip that ran on to a next
+                # row long after keeps its START (the alarm and what followed); any other keeps its end.  Same
+                # rule as clip_archive.main_clip_window.
+                if _ng_ran_on:
+                    _ts_end = _ts_end - _td(seconds=_clip_dur - _clip_cap)
                 _clip_dur = _clip_cap
             _ts_start     = _ts_end - _td(seconds=_clip_dur)
             # A shifted window on the newest cycle ends a few seconds in the
@@ -2050,6 +2156,19 @@ def get_cycle_video(
             )
             _cr  = cur.fetchone() or {}
             _cam = (_cr.get("cam") or "").strip()
+            # 2026-12-07 — door-close line: when the PREVIOUS part's inspection
+            # ran long (double test), start after its door opened, so this clip
+            # does not show that part too; see clip_archive.door_start.  The
+            # CMS gets the usual 2 s less lead-in (keyframe), as above.
+            if _shift_s and not hit.get("is_ng") and _cam:
+                try:
+                    from routers.clip_archive import door_start as _dst
+                    _want = _ts_start - _td(seconds=2.0)
+                    _new = _dst(line_id, _cam, tr["ts"], _cycle_dur_s, _want)
+                    if _new > _want:
+                        _ts_start = _new + _td(seconds=2.0)
+                except Exception:
+                    pass
             _sel = (f"camera_id={_cam}" if _cam
                     else f"plc_ip={(_cr.get('plc_ip') or '').strip()}")
             _qs = (f"{_sel}"
@@ -2775,7 +2894,7 @@ def get_line_realtime(line_id: int, user=Depends(get_current_user_optional)):
                 # Sub-Assembly AND Loop Pipe are register-mode lines whose
                 # collector doesn't maintain shift_plan_completed (both showed
                 # top Plan / hourly TOTAL = 0). Same hour_*_plan compute for both.
-                if _zr and (_zr.get("zone_name") or "").strip().lower() in ("sub-assembly", "loop pipe"):
+                if _zr and re.sub(r"[^a-z]", "", (_zr.get("zone_name") or "").lower()) in ("subassembly", "looppipe"):  # SUB_ASSEMBLY / LOOP_PIPE (16-Nov) or old spelling
                     cur.execute("""SELECT start_time, end_time,
                                           COALESCE(crosses_midnight,false) AS xm
                                      FROM mes_shift_configs
@@ -2835,17 +2954,29 @@ def get_line_realtime(line_id: int, user=Depends(get_current_user_optional)):
                 _ck = (line_id, _rd, data["shift_name"])
                 _hit = _SS_SPEED_CACHE.get(_ck)
                 if _hit and time.time() - _hit[0] < _SS_SPEED_TTL:
-                    _mode, _spd, _pls = _hit[1]
+                    _mode, _spd, _pls, _stp, _pwr = _hit[1]
                 else:
                     _core = _hourly_loss_core(cur, line_id, _rd, data["shift_name"])
                     _mode = _core.get("speed_mode")
                     _spd = int((_core.get("totals") or {}).get("loss_speed") or 0)
                     _pls = _core.get("plan_seconds") or 0
-                    _SS_SPEED_CACHE[_ck] = (time.time(), (_mode, _spd, _pls))
+                    # 2026-12-01: stopped periods (shift_runs) -> (totals, plan so far), else None
+                    _stp = ((_core.get("totals") or {}), int(_core.get("plan_parts") or 0)) \
+                        if _core.get("stopped") else None
+                    _pwr = int((_core.get("totals") or {}).get("loss_power") or 0)   # 3-Dec: power cut
+                    _SS_SPEED_CACHE[_ck] = (time.time(), (_mode, _spd, _pls, _stp, _pwr))
+                data["loss_power_seconds"] = _pwr
                 if _mode == "parts":
                     _plan_s = _derive_plan_s(data)
                     if not _plan_s and _pls:
                         _plan_s = float(_pls) + _num(data, "loss_setup_seconds")
+                    if _stp is not None and _pls:
+                        # the stopped time is no plan and no loss: the breakup's own numbers
+                        for _k in _AVAIL_KEYS:
+                            data[f"loss_{_k}_seconds"] = int(_stp[0].get(f"loss_{_k}") or 0)
+                        _plan_s = float(_pls) + _num(data, "loss_setup_seconds")
+                        data["shift_plan_completed"] = _stp[1]
+                        data["run_stopped"] = True
                     data["loss_speed_seconds"] = _spd
                     data["loss_from_parts"] = True
                     _o = _oee_from(_plan_s, sum(_num(data, f"loss_{k}_seconds") for k in _AVAIL_KEYS),
@@ -2856,11 +2987,139 @@ def get_line_realtime(line_id: int, user=Depends(get_current_user_optional)):
         except Exception as _ssx:
             print(f"[LINES] parts speed / oee skipped: {_ssx}")
 
+        # 2026-11-30 — one entry per OT hour when OT is assigned for this shift
+        # or ran for it (operator: "jitne hour OT chalti hai utne hour ke column").
+        try:
+            _oh = _ot_hours(conn, line_id, table, data, _line_ot_active)
+            if _oh is not None:
+                data["ot_hours"] = _oh
+        except Exception as _ohx:
+            print(f"[LINES] ot hours skipped: {_ohx}")
+
+        # 2026-11-30 — between shifts this row is the shift that just ended
+        # (completed).  Closed on Shift Compile -> SHIFT CLOSED; not closed ->
+        # the status stays as it was (operator).
+        try:
+            if data.get("is_shift_completed"):
+                from routers.shift_compile import shift_closed_info, SHIFT_CLOSED_STATUS
+                _cl = shift_closed_info(conn, line_id, data.get("record_date"),
+                                        data.get("shift_name"))
+                if _cl:
+                    data["operating_status"] = SHIFT_CLOSED_STATUS
+                    data["shift_closed"]     = True
+                    data["shift_closed_by"]  = _cl.get("closed_by")
+                    data["shift_closed_at"]  = _cl.get("closed_at")
+        except Exception as _scx:
+            print(f"[LINES] shift-closed status skipped: {_scx}")
+
         return data
 
 
 _SS_SPEED_CACHE: dict = {}
 _SS_SPEED_TTL = 30.0
+
+_OT_HOURS_CACHE: dict = {}
+_OT_HOURS_TTL = 10.0
+_OT_RAN_SLACK_S = 30
+_CT_TABLE_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
+def _ot_hours(conn, line_id, table, data, ot_active_shift):
+    """2026-11-30 — [{start, end, ok, ng, plan}] per OT hour of this shift, else None.
+
+    OT counts for a shift when it is assigned now (mes_lines.ot_active_shift) or
+    when it ran: the collector kept the shift open past its end, so the row's
+    `timestamp` is later than the end (as in routers/shift_tail.py).  The window
+    is the collector's (_get_ot_window): ot_start..ot_end when both are set, else
+    shift end + 60 min, never before the shift end and never past the next
+    production shift's start; it stretches to the last OT cycle when the line ran
+    longer.  Counts are the shift's own ct_log cycles per hour; ot_plan is spread
+    over the hours by minutes.  Never aborts the caller's transaction."""
+    sn = str(data.get("shift_name") or "").strip()
+    rd = data.get("record_date")
+    if (not sn or sn.upper().startswith(("GAP", "UNKNOWN")) or not rd
+            or not table or not _CT_TABLE_RE.match(table)):
+        return None
+    active = str(ot_active_shift or "").strip().upper() == sn.upper()
+    ts = data.get("timestamp")
+    key = (int(line_id), str(rd)[:10], sn, active, bool(data.get("is_shift_completed")))
+    hit = _OT_HOURS_CACHE.get(key)
+    if hit and time.time() - hit[0] < _OT_HOURS_TTL:
+        return hit[1]
+    out = None
+    cur = dict_cursor(conn)
+    try:
+        cur.execute("SAVEPOINT _ot_hours")
+        cur.execute("""SELECT shift_name, start_time, end_time, crosses_midnight, is_production,
+                              ot_start_time, ot_end_time, ot_plan
+                         FROM mes_shift_configs WHERE line_id = %s""", (line_id,))
+        cfgs = cur.fetchall() or []
+        c = next((r for r in cfgs if r["shift_name"] == sn), None)
+        if c and c.get("start_time") and c.get("end_time"):
+            rdate = rd if isinstance(rd, _date) else datetime.strptime(str(rd)[:10], "%Y-%m-%d").date()
+            xm = bool(c.get("crosses_midnight")) or c["end_time"] <= c["start_time"]
+            end_dt = datetime.combine(rdate + timedelta(days=1) if xm else rdate, c["end_time"])
+            ran = (isinstance(ts, datetime)
+                   and ts.replace(tzinfo=None) > end_dt + timedelta(seconds=_OT_RAN_SLACK_S))
+            if active or ran:
+                if c.get("ot_start_time") and c.get("ot_end_time"):
+                    ws = datetime.combine(end_dt.date(), c["ot_start_time"])
+                    if ws < end_dt - timedelta(hours=1):
+                        ws += timedelta(days=1)
+                    ws = max(ws, end_dt)
+                    we = datetime.combine(ws.date(), c["ot_end_time"])
+                    if we <= ws:
+                        we += timedelta(days=1)
+                else:
+                    ws = end_dt
+                    we = ws + timedelta(minutes=60)
+                for o in cfgs:
+                    if o["shift_name"] == sn or not o.get("is_production") or not o.get("start_time"):
+                        continue
+                    st = datetime.combine(ws.date(), o["start_time"])
+                    if st <= ws:
+                        st += timedelta(days=1)
+                    we = min(we, st)
+                cur.execute(f"""SELECT ts, is_ng FROM {table}_ct_log
+                                 WHERE record_date = %s AND shift_name = %s AND ts >= %s
+                                 ORDER BY ts""", (rdate, sn, ws))
+                rows = cur.fetchall() or []
+                stop = we
+                if rows and rows[-1]["ts"] >= stop:
+                    stop = rows[-1]["ts"] + timedelta(seconds=1)
+                hrs, a = [], ws
+                while a < stop and len(hrs) < 24:
+                    b = min(a + timedelta(hours=1), stop)
+                    hrs.append({"a": a, "b": b, "ok": 0, "ng": 0})
+                    a = b
+                for r in rows:
+                    i = int((r["ts"] - ws).total_seconds() // 3600)
+                    if 0 <= i < len(hrs):
+                        hrs[i]["ng" if r["is_ng"] else "ok"] += 1
+                plan = max(0, int(c.get("ot_plan") or 0))
+                mins = [(h["b"] - h["a"]).total_seconds() for h in hrs]
+                tot = sum(mins) or 1
+                raw = [plan * m / tot for m in mins]
+                share = [int(x) for x in raw]
+                for i in sorted(range(len(raw)), key=lambda i: raw[i] - share[i],
+                                reverse=True)[:plan - sum(share)]:
+                    share[i] += 1
+                out = [{"start": h["a"].strftime("%H:%M"), "end": h["b"].strftime("%H:%M"),
+                        "ok": h["ok"], "ng": h["ng"], "plan": share[i]}
+                       for i, h in enumerate(hrs)]
+        cur.execute("RELEASE SAVEPOINT _ot_hours")
+    except Exception as exc:
+        try:
+            cur.execute("ROLLBACK TO SAVEPOINT _ot_hours")
+            cur.execute("RELEASE SAVEPOINT _ot_hours")
+        except Exception:
+            pass
+        print(f"[LINES] ot hours failed for line {line_id}: {exc}")
+        return None
+    if len(_OT_HOURS_CACHE) > 500:
+        _OT_HOURS_CACHE.clear()
+    _OT_HOURS_CACHE[key] = (time.time(), out)
+    return out
 
 
 @router.get("/{line_id}/status")
@@ -2911,7 +3170,9 @@ def create_line(body: LineCreate, admin=Depends(require_admin)):
     """
     Create a new line record.
     Does NOT provision yet — call /provision after adding PLC config.
+    16-Nov-2026: the name is picked from the maintenance machine master.
     """
+    body.line_name = maint_master.check_line(body.line_name)
     with get_conn() as conn:
         cur = dict_cursor(conn)
         cur.execute("""
@@ -2940,6 +3201,26 @@ def update_line(line_id: int, body: LineUpdate, admin=Depends(require_admin)):
     updates = {k: v for k, v in body.model_dump().items() if v is not None}
     if not updates:
         raise HTTPException(400, "Nothing to update")
+    # 16-Nov-2026: line and zone come from the maintenance master — the line
+    # must be a master line, and sit in its own master zone.  A line that is
+    # not in the master at all (NUT LIFTING) keeps its name and may be moved.
+    if "line_name" in updates or "zone_id" in updates:
+        with get_conn() as conn:
+            cur = dict_cursor(conn)
+            cur.execute("SELECT line_name, zone_id FROM mes_lines WHERE id = %s", (line_id,))
+            row = cur.fetchone()
+            if not row:
+                raise HTTPException(404, "Line not found")
+            zid = updates.get("zone_id", row["zone_id"])
+            zone_name = None
+            if zid:
+                cur.execute("SELECT zone_name FROM mes_zones WHERE id = %s", (zid,))
+                zr = cur.fetchone()
+                zone_name = zr["zone_name"] if zr else None
+        if "line_name" in updates:
+            updates["line_name"] = maint_master.check_line(updates["line_name"], zone_name)
+        elif zone_name and any(r["line_name"] == row["line_name"] for r in maint_master.active()):
+            maint_master.check_line(row["line_name"], zone_name)
 
     sets   = ", ".join(f"{k} = %s" for k in updates)
     values = list(updates.values()) + [line_id]
@@ -3007,12 +3288,22 @@ def put_model_ct(line_id: int, body: List[ModelCTItem], admin=Depends(require_ad
     None clears it (model falls back to the line CT)."""
     with get_conn() as conn:
         cur = conn.cursor()
+        # 16-Nov-2026 — Model Master lines: only the CT of models already in the
+        # list is set; the list itself (numbers + names) comes from Model Master.
+        from routers.model_master import is_managed as _mm_managed
+        _managed = _mm_managed(cur, line_id)
         for it in body:
             ct = it.ideal_ct if (it.ideal_ct and it.ideal_ct > 0) else None
+            if _managed:
+                # 16-Nov-2026 — the CT lives in Model Master; write it there
+                cur.execute("""UPDATE mes_model_master SET ideal_ct = %s, updated_at = now()
+                               WHERE line_id = %s AND model_value = %s AND is_active
+                                 AND ideal_ct IS DISTINCT FROM %s""",
+                            (ct, line_id, it.model_number, ct))
             cur.execute("""UPDATE mes_model_mappings SET ideal_ct = %s
                            WHERE line_id = %s AND model_number = %s""",
                         (ct, line_id, it.model_number))
-            if cur.rowcount == 0 and it.model_name:
+            if cur.rowcount == 0 and it.model_name and not _managed:
                 cur.execute("""INSERT INTO mes_model_mappings (line_id, model_number, model_name, ideal_ct)
                                VALUES (%s, %s, %s, %s)""",
                             (line_id, it.model_number, it.model_name, ct))
@@ -3437,6 +3728,8 @@ def add_machine(line_id: int, body: MachineCreate, admin=Depends(require_admin))
         cur.execute("SELECT id FROM mes_lines WHERE id = %s", (line_id,))
         if not cur.fetchone():
             raise HTTPException(404, "Line not found")
+        # 16-Nov-2026 — picked from the maintenance master; the name follows the number.
+        m_no, m_tag, m_name = maint_master.machine_identity(cur, line_id, body.machine_no, body.station_tag)
         # 2026-05-29 — guard against a second main-PLC row for the same line.
         # Background: the admin form was inadvertently POSTing to this endpoint
         # (instead of PUT'ing the existing row), creating a duplicate main
@@ -3464,7 +3757,7 @@ def add_machine(line_id: int, body: MachineCreate, admin=Depends(require_admin))
         sa_scales_param = Json(body.sa_register_scales) if body.sa_register_scales is not None else None
         cur.execute("""
             INSERT INTO mes_plc_configs
-                (line_id, machine_name, plc_ip, plc_port, protocol,
+                (line_id, machine_name, machine_no, station_tag, plc_ip, plc_port, protocol,
                  ok_bit_address, ng_bit_address, status_address, model_address,
                  sensor_ok_address, process_seq_address, override_address,
                  ideal_cycle_time, max_allowed_cycle, ok_ng_pulse_min_gap,
@@ -3481,18 +3774,18 @@ def add_machine(line_id: int, body: MachineCreate, admin=Depends(require_admin))
                  sa_result_register, sa_result_ok_value, sa_result_ng_value,
                  fi_sa_ng_bit, fi_sa_ng_bit_hold_sec, fi_fetch_bit,
                  sa_ok_bit, sa_ng_bit, sa_ng_trigger_bit)
-            VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,
+            VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,
                     %s,%s,%s,%s,
                     %s,%s,%s,
                     %s,%s, %s,%s, %s,%s, %s,%s, %s,%s, %s,%s, %s,
                     %s,%s,%s,%s,
                     %s,%s,%s, %s,%s,%s, %s,%s,%s)
             RETURNING *
-        """, (line_id, body.machine_name, body.plc_ip, body.plc_port, body.protocol,
+        """, (line_id, m_name, m_no, m_tag, body.plc_ip, body.plc_port, body.protocol,
               body.ok_bit_address, body.ng_bit_address, body.status_address, body.model_address,
               body.sensor_ok_address, body.process_seq_address, body.override_address,
               body.ideal_cycle_time, body.max_allowed_cycle, body.ok_ng_pulse_min_gap,
-              (body.count_mode or "bit"), body.ok_data_register, body.ng_data_register, body.shift_reset_bit,
+              (body.count_mode or "register"), body.ok_data_register, body.ng_data_register, body.shift_reset_bit,
               body.parent_plc_id, body.nf2_camera_id, body.machine_seq,
               bool(body.sa_enabled), body.sa_fetch_bit,
               body.sa_part_code_addr, body.sa_part_code_len,
@@ -3530,11 +3823,13 @@ def update_machine(line_id: int, plc_id: int, body: MachineCreate, admin=Depends
         cur.execute("SELECT id FROM mes_plc_configs WHERE id = %s AND line_id = %s", (plc_id, line_id))
         if not cur.fetchone():
             raise HTTPException(404, "Machine not found")
+        # 16-Nov-2026 — picked from the maintenance master; the name follows the number.
+        m_no, m_tag, m_name = maint_master.machine_identity(cur, line_id, body.machine_no, body.station_tag, plc_id)
         sa_names_param  = Json(body.sa_register_names)  if body.sa_register_names  is not None else None
         sa_scales_param = Json(body.sa_register_scales) if body.sa_register_scales is not None else None
         conn.cursor().execute("""
             UPDATE mes_plc_configs SET
-                machine_name=%s, plc_ip=%s, plc_port=%s, protocol=%s,
+                machine_name=%s, machine_no=%s, station_tag=%s, plc_ip=%s, plc_port=%s, protocol=%s,
                 ok_bit_address=%s, ng_bit_address=%s, status_address=%s, model_address=%s,
                 sensor_ok_address=%s, process_seq_address=%s, override_address=%s,
                 ideal_cycle_time=%s, max_allowed_cycle=%s, ok_ng_pulse_min_gap=%s,
@@ -3553,11 +3848,11 @@ def update_machine(line_id: int, plc_id: int, body: MachineCreate, admin=Depends
                 sa_ok_bit=%s, sa_ng_bit=%s, sa_ng_trigger_bit=%s,
                 updated_at=NOW()
             WHERE id=%s
-        """, (body.machine_name, body.plc_ip, body.plc_port, body.protocol,
+        """, (m_name, m_no, m_tag, body.plc_ip, body.plc_port, body.protocol,
               body.ok_bit_address, body.ng_bit_address, body.status_address, body.model_address,
               body.sensor_ok_address, body.process_seq_address, body.override_address,
               body.ideal_cycle_time, body.max_allowed_cycle, body.ok_ng_pulse_min_gap,
-              (body.count_mode or "bit"), body.ok_data_register, body.ng_data_register, body.shift_reset_bit,
+              (body.count_mode or "register"), body.ok_data_register, body.ng_data_register, body.shift_reset_bit,
               body.parent_plc_id, body.nf2_camera_id, body.machine_seq,
               bool(body.sa_enabled), body.sa_fetch_bit,
               body.sa_part_code_addr, body.sa_part_code_len,
@@ -4298,7 +4593,7 @@ def _hourly_loss_core(cur, line_id: int, target_date: str, shift: str) -> dict:
     the Hourly Report / Shift Compile / PEFF slot losses and Historical → Losses)."""
     from datetime import date as _date, datetime as _dt, time as _t, timedelta
     LOSS_KEYS = ["breakdown","quality","material","setup",
-                 "change_over","speed","others"]
+                 "change_over","speed","others","power"]     # 2026-12-03: + power cut
 
 
     # 1. Fetch status mappings for this line — name → loss_type
@@ -4408,6 +4703,26 @@ def _hourly_loss_core(cur, line_id: int, target_date: str, shift: str) -> dict:
 
     slot_windows = [(s, *_slot_window(s, base_date)) for s in slots]
 
+    # 2026-12-01 (operator: a line that ran only part of the shift) — the shift's STOPPED
+    # periods (routers/shift_runs: closed on Shift Compile while running, until it ran again)
+    # are no plan and no loss.  None = no stop: everything below is exactly as before.
+    _rc = None
+    from routers.shift_runs import context_safe as _sr_context, overlap_s as _sr_ov, cut as _sr_cut
+    _rc = _sr_context(cur, line_id, base_date, shift)
+
+    # 2026-12-03 (operator): plant power cuts (routers/power_cut) are their own loss "Power cut",
+    # never speed: the windows are taken out of every other loss and booked as loss_power.
+    _pw = []
+    try:
+        from routers.power_cut import power_ivs as _pc_ivs, cut_pieces as _pc_cut, overlap_s as _pc_ov
+        if slot_windows:
+            _pw = _pc_ivs(cur, line_id, min(w[1] for w in slot_windows), max(w[2] for w in slot_windows))
+            if _pw and _rc is not None:
+                _pw = [(a, b) for a, b in _pc_cut(_pw, _rc.stopped)]   # stopped: no loss
+    except Exception as _pwx:
+        _pw = []
+        print(f"[LINES] power-cut windows skipped: {_pwx}")
+
     # Initialise per-slot accumulator
     slot_loss = []
     for s, _, _ in slot_windows:
@@ -4436,7 +4751,12 @@ def _hourly_loss_core(cur, line_id: int, target_date: str, shift: str) -> dict:
             a = max(st, slot_st.replace(tzinfo=st.tzinfo) if st.tzinfo else slot_st)
             b = min(en, slot_en.replace(tzinfo=en.tzinfo) if en.tzinfo else slot_en)
             if b > a:
-                slot_loss[idx][span_key] += int((b - a).total_seconds())
+                _secs = (b - a).total_seconds()
+                if _rc is not None:
+                    _secs -= _sr_ov(a, b, _rc.stopped)     # stopped: no loss
+                if _pw:                                    # 3-Dec: power cut, booked below
+                    _secs -= _pc_ov(a.replace(tzinfo=None), b.replace(tzinfo=None), _pw)
+                slot_loss[idx][span_key] += int(max(0.0, _secs))
 
     # 4a. ANDON-covered lines: the andon calls (completed + in-progress),
     # clipped to each slot — the SAME source the Dashboard status/OEE use.
@@ -4449,7 +4769,7 @@ def _hourly_loss_core(cur, line_id: int, target_date: str, shift: str) -> dict:
     _andon_speed_moved = 0.0
     try:
         from routers.andon import (andon_line_set, andon_lost_intervals,
-                                   andon_loss_split, SHIFT_START_SETUP_S,
+                                   andon_loss_split, SHIFT_START_SETUP_S, ANDON_NONBD,
                                    _carve_setup, _overlap, _norm as _anorm)
         cur.execute("SELECT line_name FROM mes_lines WHERE id=%s", (line_id,))
         _lname = (cur.fetchone() or {}).get("line_name")
@@ -4467,14 +4787,23 @@ def _hourly_loss_core(cur, line_id: int, target_date: str, shift: str) -> dict:
             # producing time + breaks taken out), the same as the Dashboard
             _lost, _slow = andon_lost_intervals(_lname, _w0, _w1)
             _lost = _carve_setup(_lost, _setup_until)
+            if _rc is not None:
+                _lost = _sr_cut(_lost, _rc.stopped)        # stopped: no loss
+            if _pw:
+                _lost = _pc_cut(_lost, _pw)                # 3-Dec: power cut, booked below
             _andon_speed_moved = _overlap(_slow, _lost)
             for idx, (slot, slot_st, slot_en) in enumerate(slot_windows):
                 _al = andon_loss_split(_lost, slot_st, slot_en)
                 slot_loss[idx]["loss_breakdown"] = int(round(_al["breakdown"]))
-                for _k in ("quality", "setup", "material", "others"):
+                for _k in ANDON_NONBD:                     # 2026-12-12: + change over (Model Setup)
                     slot_loss[idx][f"loss_{_k}"] += int(round(_al[_k]))
     except Exception as _abx:
         print(f"[LINES] andon loss-breakdown override skipped: {_abx}")
+
+    # 4a'. 2026-12-03 — power cut per slot (before the speed split: never speed)
+    if _pw:
+        for idx, (slot, slot_st, slot_en) in enumerate(slot_windows):
+            slot_loss[idx]["loss_power"] = int(round(_pc_ov(slot_st, slot_en, _pw)))
 
     # 4b. 2026-06-09 — Speed loss per slot.  Speed loss is NOT a status
     # (the line is RUNNING, just slower than ideal), so it never shows up
@@ -4506,6 +4835,8 @@ def _hourly_loss_core(cur, line_id: int, target_date: str, shift: str) -> dict:
     for idx, (slot, slot_st, slot_en) in enumerate(slot_windows):
         seg_end  = min(now_naive, slot_en)
         elapsed  = max(0.0, (seg_end - slot_st).total_seconds())
+        if _rc is not None and seg_end > slot_st:
+            elapsed -= _sr_ov(slot_st, seg_end, _rc.stopped)
         downtime = sum(slot_loss[idx].values())   # other losses (speed still 0)
         running.append(max(0.0, elapsed - downtime))
     sum_run = sum(running)
@@ -4583,8 +4914,10 @@ def _hourly_loss_core(cur, line_id: int, target_date: str, shift: str) -> dict:
                     spp = wmin * 60.0 / full
                 else:
                     continue
+                if _rc is not None:                           # stopped part of the slot: no plan
+                    plan_now = int(round(plan_now * _rc.frac(slot_st, slot_en, _now)))
                 cand[idx] = (plan_now, made, spp)
-            if _run_idx is not None and cand[_run_idx] is not None and _spc is not None:
+            if _run_idx is not None and cand[_run_idx] is not None and _spc is not None and _rc is None:
                 _p, _m, _sp = cand[_run_idx]
                 cand[_run_idx] = (max(0, min(_p, int(_spc) - _done_plan)), _m, _sp)
             # a shift the line did not really run (holiday: 1 stray part on
@@ -4632,7 +4965,10 @@ def _hourly_loss_core(cur, line_id: int, target_date: str, shift: str) -> dict:
     totals["total_loss"] = sum(totals[k] for k in totals)
 
     return {"slots": out_slots, "totals": totals, "speed_mode": "parts" if parts_speed else "share",
-            "plan_seconds": int(round(plan_seconds))}
+            "plan_seconds": int(round(plan_seconds)),
+            # 2026-12-01: plan so far (parts) and whether stopped periods were taken out
+            "plan_parts": sum(int((sp or {}).get("plan") or 0) for sp in slot_parts),
+            "stopped": bool(_rc is not None)}
 
 
 
@@ -4643,7 +4979,8 @@ def _hourly_loss_core(cur, line_id: int, target_date: str, shift: str) -> dict:
 #   overall      = availability × performance × quality
 # plan_s is read back from a CONSISTENT set of values (stored row, or a row the
 # andon recompute already rewrote) — never after the speed was replaced.
-_AVAIL_KEYS = ("breakdown", "quality", "setup", "material", "others", "change_over")
+_AVAIL_KEYS = ("breakdown", "quality", "setup", "material", "others", "change_over",
+               "power")                       # 2026-12-03: power cut (routers/power_cut)
 
 
 def _num(d, k):
@@ -4658,7 +4995,8 @@ def _derive_plan_s(d):
     """Planned production seconds so far, from availability / performance and the
     loss buckets of one consistent row; None when it cannot be told."""
     avail = _num(d, "availability"); perf = _num(d, "performance")
-    al = sum(_num(d, f"loss_{k}_seconds") for k in _AVAIL_KEYS)
+    # the collector's own buckets only: its availability never held the power cut (3-Dec)
+    al = sum(_num(d, f"loss_{k}_seconds") for k in _AVAIL_KEYS if k != "power")
     sp = _num(d, "loss_speed_seconds")
     if 0 < avail < 100 and al > 0:
         return al / (1 - avail / 100.0)
@@ -4694,9 +5032,12 @@ def display_loss_oee(cur, line_id: int, row, record_date, shift_name: str) -> di
     except Exception:
         return out
     _ts = row.get("timestamp") if hasattr(row, "get") else None
-    _key = (line_id, rd, shift_name, str(_ts) if _ts is not None else
+    # 2026-12-01: + the shift's stopped periods (routers/shift_runs), so a stop / reopen is seen
+    from routers.shift_runs import stops_sig_cached as _sr_sig
+    _sig = _sr_sig(line_id, rd, shift_name)
+    _key = (line_id, rd, shift_name, _sig, str(_ts) if _ts is not None else
             tuple(out["losses"].values()) + (_num(row, "availability"), _num(row, "performance")))
-    _run_key = (line_id, rd, shift_name, "running")     # the row changes every few s
+    _run_key = (line_id, rd, shift_name, _sig, "running")     # the row changes every few s
     _hit = _DISP_CACHE.get(_key) or _DISP_CACHE.get(_run_key)
     if _hit and (_hit[0] is None or time.time() - _hit[0] < 30):
         return {**_hit[1], "losses": dict(_hit[1]["losses"])}
@@ -4724,10 +5065,19 @@ def display_loss_oee(cur, line_id: int, row, record_date, shift_name: str) -> di
         except Exception as exc:
             print(f"[LINES] display oee andon skipped: {exc}")
         core = _hourly_loss_core(cur, line_id, rd.isoformat(), shift_name)
+        out["losses"]["power"] = int((core.get("totals") or {}).get("loss_power") or 0)   # 3-Dec
         if core.get("speed_mode") == "parts":
             out["losses"]["speed"] = int((core.get("totals") or {}).get("loss_speed") or 0)
             if not plan_s and core.get("plan_seconds"):
                 plan_s = float(core["plan_seconds"]) + _num(row, "loss_setup_seconds")
+            # 2026-12-01: a shift with stopped periods (routers/shift_runs) — plan and every
+            # loss from the stop-aware breakup (the stored row still counts the stopped time)
+            if core.get("stopped") and core.get("plan_seconds"):
+                _tt = core.get("totals") or {}
+                for _k in _AVAIL_KEYS + ("speed",):
+                    out["losses"][_k] = int(_tt.get(f"loss_{_k}") or 0)
+                plan_s = float(core["plan_seconds"]) + _num(row, "loss_setup_seconds")
+                out["stopped"] = True
         al = sum(out["losses"].get(k, 0) for k in _AVAIL_KEYS)
         o = _oee_from(plan_s, al, out["losses"]["speed"], _num(row, "quality_oee"))
         if o:
@@ -5145,6 +5495,64 @@ def list_cycle_comments(
     }
 
 
+# ── 2026-12-12 (operator: "Ywd ss pe abnormal ct ke jo comments input hote hai … outer model running hai … comment ke last
+# me (OTR) by default … inner model … (INR) … comment history page pe OTR and inner model ke liye alg alg Pareto") ──────
+# Lines whose cycle comments carry the model: the model of the COMMENTED CYCLE (the one running when it was made: its
+# ct_log ts against mes_line_model_log; a cycle not found = the model running when the comment is saved).  Any tag
+# already at the end (a re-used suggestion) is replaced, so the tag always matches the cycle.
+COMMENT_MODEL_TAG_LINES = {6}                 # YWD_SS (models 4_WAY_OTR / 4_WAY_INR_RH / 4_WAY_INR_LH, register D200)
+_MODEL_TAG_RE = re.compile(r"\s*\((OTR|INR)\)\s*$", re.I)
+_CYCLE_PC_RE = re.compile(r"^cycle_(\d+)_(\d{4}-\d{2}-\d{2})$")
+
+
+def _model_tag(model_name):
+    m = str(model_name or "").upper()
+    if "OTR" in m or "OUTER" in m:
+        return "OTR"
+    if "INR" in m or "INNER" in m:
+        return "INR"
+    return None
+
+
+def _model_at(cur, line_id: int, at) -> Optional[str]:
+    cur.execute("""SELECT model_name FROM mes_line_model_log
+                    WHERE line_id = %s AND started_at <= %s ORDER BY started_at DESC LIMIT 1""", (line_id, at))
+    r = cur.fetchone()
+    return (r["model_name"] if isinstance(r, dict) else r[0]) if r else None
+
+
+def _cycle_ts(cur, line_id: int, part_code: str, record_date, shift_name):
+    """Plant-clock time of a main-line cycle (`cycle_<seq>_<date>`), or None."""
+    m = _CYCLE_PC_RE.match(part_code or "")
+    if not m:
+        return None
+    cur.execute("SELECT db_table_name FROM mes_lines WHERE id = %s", (line_id,))
+    r = cur.fetchone()
+    tbl = (r["db_table_name"] if isinstance(r, dict) else r[0]) if r else None
+    if not tbl or not re.match(r"^[a-z0-9_]+$", tbl):
+        return None
+    cur.execute(f"""SELECT ts FROM {tbl}_ct_log WHERE record_date = %s AND shift_name = %s AND cycle_seq = %s
+                     ORDER BY id DESC LIMIT 1""", (record_date or m.group(2), shift_name, int(m.group(1))))
+    r = cur.fetchone()
+    return (r["ts"] if isinstance(r, dict) else r[0]) if r else None
+
+
+def _tag_comment(cur, line_id: int, text: str, part_code: str, record_date, shift_name) -> str:
+    """The comment with the cycle's model tag at the end ("… (OTR)" / "… (INR)"); unchanged when the model is unknown."""
+    if line_id not in COMMENT_MODEL_TAG_LINES:
+        return text
+    try:
+        at = _cycle_ts(cur, line_id, part_code, record_date, shift_name) or datetime.now()
+        tag = _model_tag(_model_at(cur, line_id, at))
+    except Exception as exc:
+        print(f"[COMMENTS] model tag skipped line {line_id} {part_code}: {exc}", flush=True)
+        return text
+    if not tag:
+        return text
+    base = _MODEL_TAG_RE.sub("", text).strip()
+    return f"{base} ({tag})" if base else text
+
+
 @router.post("/{line_id}/cycles/{part_code}/comments")
 def add_cycle_comment(
     line_id: int,
@@ -5205,7 +5613,12 @@ def add_cycle_comment(
             shift_name = body_shift
         if body_date:
             record_date = body_date
+            # 16-Dec-2026 — a panel with a wrong clock / timezone sent the NEXT day (SA_4W_YRA 14-Dec B): a note
+            # cannot belong to a production day that has not started yet.
+            if re.match(r"^\d{4}-\d{2}-\d{2}$", body_date) and body_date > str(_prod_today()):
+                record_date = str(_prod_today())
         cur = dict_cursor(conn)
+        text = _tag_comment(cur, line_id, text, safe_pc, record_date, shift_name)[:2000]   # 12-Dec: YWD_SS (OTR) / (INR)
         cur.execute(
             "INSERT INTO mes_cycle_comments "
             "  (line_id, part_code, comment, author, "
@@ -5669,6 +6082,191 @@ def ng_process_remarks_summary(
     }
 
 
+# 2026-11-20 — operator: admin may edit ALL data, past days included.  Cycle
+# comments and NG remarks stay append-only for everyone else; admin / plant_head
+# may correct or delete one from Comments History.  The whole old row is kept in
+# mes_comment_admin_edits first, so nothing is lost.
+_CMT_KINDS = {"Comment":   ("mes_cycle_comments",     "comment"),
+              "NG-Remark": ("mes_ng_process_remarks", "remark_text")}
+
+
+def _cmt_dumps(o) -> str:
+    import json as _j
+    return _j.dumps(o, default=str)
+
+
+def _ensure_comment_edits(cur) -> None:
+    # checked every time (a catalog lookup, no lock): a cached flag could outlive
+    # a rolled-back transaction that created the table
+    cur.execute("SELECT to_regclass('mes_comment_admin_edits') AS t")
+    if cur.fetchone()["t"] is None:
+        cur.execute("""CREATE TABLE IF NOT EXISTS mes_comment_admin_edits (
+                           id         SERIAL PRIMARY KEY,
+                           kind       VARCHAR(20) NOT NULL,
+                           row_id     INTEGER NOT NULL,
+                           action     VARCHAR(10) NOT NULL,
+                           old_row    JSONB,
+                           new_text   TEXT,
+                           edited_by  VARCHAR(100),
+                           edited_at  TIMESTAMPTZ NOT NULL DEFAULT NOW())""")
+
+
+def _comment_row(cur, kind: str, row_id: int, line_id: int):
+    if kind not in _CMT_KINDS:
+        raise HTTPException(400, "type must be Comment or NG-Remark")
+    table, _col = _CMT_KINDS[kind]
+    cur.execute(f"SELECT * FROM {table} WHERE id = %s FOR UPDATE", (row_id,))
+    row = cur.fetchone()
+    if not row or (line_id and int(row.get("line_id") or 0) != int(line_id)):
+        raise HTTPException(404, "Comment not found")
+    return table, _col, row
+
+
+@router.put("/{line_id}/comments-admin/{row_id}")
+def admin_edit_comment(line_id: int, row_id: int, body: dict,
+                       admin=Depends(require_admin)):
+    """Admin correction of a cycle comment / NG remark (any day).  The author and
+    times stay; the text is stored in CAPITALS like every comment."""
+    kind = str(body.get("type") or "Comment")
+    text = str(body.get("text") or "").strip().upper()
+    if not text:
+        raise HTTPException(400, "Text is required (use Delete to remove the comment)")
+    if len(text) > 2000:
+        raise HTTPException(400, "comment too long (max 2000 chars)")
+    with get_conn() as conn:
+        cur = dict_cursor(conn)
+        table, col, row = _comment_row(cur, kind, row_id, line_id)
+        _ensure_comment_edits(cur)
+        cur.execute("""INSERT INTO mes_comment_admin_edits (kind, row_id, action, old_row, new_text, edited_by)
+                       VALUES (%s, %s, 'edit', %s, %s, %s)""",
+                    (kind, row_id, Json(row, dumps=_cmt_dumps), text,
+                     (admin or {}).get("username")))
+        sets, params = [f"{col} = %s"], [text]
+        if kind == "Comment" and "leader_name" in body:
+            sets.append("leader_name = %s")
+            params.append(str(body.get("leader_name") or "").strip() or None)
+        params.append(row_id)
+        cur.execute(f"UPDATE {table} SET {', '.join(sets)} WHERE id = %s", params)
+    return {"ok": True, "id": row_id, "type": kind, "text": text}
+
+
+@router.delete("/{line_id}/comments-admin/{row_id}")
+def admin_delete_comment(line_id: int, row_id: int, type: str = Query("Comment"),
+                         admin=Depends(require_admin)):
+    """Admin removal of a cycle comment / NG remark; the full row is kept in
+    mes_comment_admin_edits."""
+    with get_conn() as conn:
+        cur = dict_cursor(conn)
+        table, _col, row = _comment_row(cur, type, row_id, line_id)
+        _ensure_comment_edits(cur)
+        cur.execute("""INSERT INTO mes_comment_admin_edits (kind, row_id, action, old_row, edited_by)
+                       VALUES (%s, %s, 'delete', %s, %s)""",
+                    (type, row_id, Json(row, dumps=_cmt_dumps),
+                     (admin or {}).get("username")))
+        cur.execute(f"DELETE FROM {table} WHERE id = %s", (row_id,))
+    return {"ok": True, "id": row_id, "type": type, "deleted": True}
+
+
+def _comments_line_scope(cur, user, line_id, zone_id):
+    """20-Nov-2026 - which lines an ALL-lines (line_id = 0) Comments History
+    read covers; None = no restriction (the old behaviour).
+      * zone_id given -> only that zone's lines.  The page used to fetch every
+        line and drop the other zones in the browser: 82,692 rows / 31 MB for
+        30 days, which froze the LAN app.
+      * a non-admin login WITH line assignments -> only its assigned lines, the
+        same rule as GET /api/lines/, so "All zones" means the user's own zones.
+    An admin or an unassigned login keeps the old all-lines read, and a
+    specific line (line_id > 0) is never narrowed here."""
+    if line_id and line_id > 0:
+        return None
+    ids = None
+    if zone_id:
+        cur.execute("SELECT id FROM mes_lines WHERE zone_id = %s", (zone_id,))
+        ids = {r["id"] for r in cur.fetchall()}
+    if user and user.get("role") != "admin" and user.get("id"):
+        cur.execute("SELECT line_id FROM mes_operator_lines WHERE admin_id = %s",
+                    (user["id"],))
+        mine = {r["line_id"] for r in cur.fetchall()}
+        if mine:
+            ids = mine if ids is None else (ids & mine)
+    if ids is None:
+        return None
+    return sorted(ids) or [-1]
+
+
+# 16-Dec-2026 (operator): a comment belongs to its PRODUCTION day, 08:30 -> 08:30 (A shift + B shift + its
+# after-midnight / OT part). A note typed at 01:00 on 17-Dec about the 16-Dec B shift is a 16-Dec B-shift note:
+# Comments History, its Pareto and its summary filter and show it under 16-Dec, not 17-Dec.
+# Day of a comment = the earlier of its stored record_date (the cycle's date the screen sent) and the production
+# day it was typed in. The stored date alone is not enough: a panel whose clock / timezone is off sent the NEXT
+# day (SA_4W_YRA, 14-Dec B: 130 notes saved as 15-Dec), and a B-shift cycle after 05:30 got the calendar date.
+def _cmt_day_sql(created: str, aware: bool) -> str:
+    p = (f"(({created} AT TIME ZONE 'Asia/Kolkata') - interval '8 hours 30 minutes')::date" if aware
+         else f"({created} - interval '8 hours 30 minutes')::date")
+    return f"LEAST(COALESCE(record_date, {p}), {p})"
+
+
+_CYC_DAY = _cmt_day_sql("created_at", True)     # mes_cycle_comments.created_at = timestamptz
+_NG_DAY = _cmt_day_sql("created_at", False)     # mes_ng_process_remarks.created_at = plant-clock timestamp
+
+
+def _cmt_day_where(day_sql: str, created: str, aware: bool) -> str:
+    """`<day> BETWEEN from AND to`, plus a created_at range (a note is typed on or after its day's 08:30;
+    notes up to 2 days late still count). Params: (from, to, from, to)."""
+    lo = "(%s::date + interval '8 hours 30 minutes')"
+    hi = "(%s::date + interval '3 days 8 hours 30 minutes')"
+    if aware:
+        lo, hi = f"({lo} AT TIME ZONE 'Asia/Kolkata')", f"({hi} AT TIME ZONE 'Asia/Kolkata')"
+    return f"{day_sql} BETWEEN %s AND %s AND {created} >= {lo} AND {created} < {hi}"
+
+
+_FOLD_FROM = "2026-12-22"    # 23-Dec-2026 (operator): OT / tail parts made from 22-12 count in their shift
+
+# 23-Dec-2026: a commented cycle as one bigint (days since 2020-01-01, shift, cycle_seq), the same in SQL and Python,
+# so the comments-summary count can test "has a comment" with a hashed ANY() in the pass it already makes
+_CK_D0 = _date(2020, 1, 1)
+_CK_SH = {"A": 1, "B": 2}
+_CK_RE = re.compile(r"^cycle_(\d+)_(\d{4}-\d{2}-\d{2})")
+_CK_SQL = ("((t.record_date - DATE '2020-01-01')::bigint * 10000000 + CASE t.shift_name WHEN 'A' THEN 1000000 "
+           "WHEN 'B' THEN 2000000 ELSE 3000000 END + t.cycle_seq)")
+
+
+def _folded_cycles(cur, line_id: int, tbl: str) -> list:
+    """[(record_date, shift_name, [ct ids])] of the part-log rows that Auto-OT (mes_auto_ot, status 'ot') or the
+    shift-end tail fold (mes_shift_tail_fold) added to a shift: they stay 'GAP' rows dated the calendar day they
+    were made, but the dashboard / Hourly Sheet / Track Record count them in that shift.  Only folds of parts made
+    from _FOLD_FROM.  Never raises, never aborts the caller's transaction."""
+    out = []
+    sp = not getattr(cur.connection, "autocommit", False)      # SAVEPOINT only inside a transaction
+    for q in ("""SELECT record_date, shift_name, ct_ids FROM mes_auto_ot
+                  WHERE line_id = %s AND ct_table = %s AND status = 'ot' AND win_start >= %s::date
+                    AND cardinality(ct_ids) > 0""",
+              """SELECT record_date, shift_name, ct_ids FROM mes_shift_tail_fold
+                  WHERE line_id = %s AND ct_table = %s AND shift_end >= %s::date AND cardinality(ct_ids) > 0"""):
+        try:
+            if sp:
+                cur.execute("SAVEPOINT _fold")
+            cur.execute(q, (int(line_id), tbl, _FOLD_FROM))
+            for r in cur.fetchall():
+                r = r if isinstance(r, dict) else dict(zip(("record_date", "shift_name", "ct_ids"), r))
+                out.append((r["record_date"], str(r["shift_name"] or "").upper(), [int(i) for i in r["ct_ids"]]))
+            if sp:
+                cur.execute("RELEASE SAVEPOINT _fold")
+        except Exception:
+            if sp:
+                try:
+                    cur.execute("ROLLBACK TO SAVEPOINT _fold")
+                    cur.execute("RELEASE SAVEPOINT _fold")
+                except Exception:
+                    pass
+    return out
+
+
+def _prod_today():
+    """Today's production day on the server clock (before 08:30 = yesterday)."""
+    return (datetime.now() - timedelta(hours=8, minutes=30)).date()
+
+
 @router.get("/{line_id}/comments-history")
 def get_comments_history(
     line_id:    int,
@@ -5677,7 +6275,9 @@ def get_comments_history(
     shift_name: Optional[str] = Query(None),
     part_code:  Optional[str] = Query(None, description="exact or substring match"),
     machine_id: Optional[int] = Query(None),
+    machine_no: Optional[str] = Query(None, description="16-Nov-2026: the machine_no filter (zone → line → machine_no)"),
     q:          Optional[str] = Query(None, description="text search in comment"),
+    zone_id:    Optional[int] = Query(None, description="20-Nov-2026: with line_id = 0, only this zone's lines"),
     days:       Optional[int] = Query(None, ge=1, le=400,
                                       description="last N days ending today on the SERVER "
                                                   "clock; used when date_from / date_to are "
@@ -5703,10 +6303,11 @@ def get_comments_history(
     # PANEL's own clock, and several SA panels run days or months behind
     # (no NTP on the plant LAN), so they asked for old dates and never showed
     # today's comments.
+    # 16-Dec-2026 — counted in production days (08:30 -> 08:30): at 01:00 "today" is still yesterday's B shift.
     if not date_from:
-        date_from = str(_date.today() - _td(days=(days - 1) if days else 7))
+        date_from = str(_prod_today() - _td(days=(days - 1) if days else 7))
     if not date_to:
-        date_to = str(_date.today())
+        date_to = str(_prod_today())
 
     rows = []
     # 2026-09-17 — validate the dates BEFORE they reach Postgres.  They were
@@ -5724,38 +6325,51 @@ def get_comments_history(
     with get_conn() as conn:
         cur = dict_cursor(conn)
         _ensure_cycle_comments_table(conn)   # 2026-06-08 — ensure shift/machine cols exist
+        _scope = _comments_line_scope(cur, user, line_id, zone_id)   # 20-Nov-2026
+        # 20-Nov-2026 - the big reads below use a plain cursor and build dicts
+        # with zip(): the dict cursor's per-field cost was ~2 s on 47k rows.
+        tcur = conn.cursor()
+        def _all(c):
+            cols = [d[0] for d in c.description]
+            return [dict(zip(cols, t)) for t in c.fetchall()]
 
         # ── 1. Per-cycle comments ───────────────────────────────────
         # 2026-06-08 — mes_cycle_comments now carries shift_name + machine_*
         # (stamped at save time), so shift/machine filters apply here too and
         # the source is no longer skipped when those filters are set.
-        cyc_where = "created_at::date BETWEEN %s AND %s"
-        cyc_params = [date_from, date_to]
+        cyc_where = _cmt_day_where(_CYC_DAY, "created_at", True)    # 16-Dec-2026: production day
+        cyc_params = [date_from, date_to, date_from, date_to]
         if line_id and line_id > 0:
             cyc_where += " AND line_id = %s"
             cyc_params.append(line_id)
+        if _scope is not None:
+            cyc_where += " AND line_id = ANY(%s)"
+            cyc_params.append(_scope)
         if shift_name:
             cyc_where += " AND shift_name = %s"
             cyc_params.append(shift_name)
         if machine_id:
             cyc_where += " AND machine_id = %s"
             cyc_params.append(machine_id)
+        if machine_no:
+            cyc_where += " AND machine_no = %s"
+            cyc_params.append(machine_no)
         if part_code:
             cyc_where += " AND part_code ILIKE %s"
             cyc_params.append(f"%{part_code}%")
         if q:
             cyc_where += " AND comment ILIKE %s"
             cyc_params.append(f"%{q}%")
-        cur.execute(
+        tcur.execute(
             f"SELECT id, line_id, part_code, comment, author, leader_name, "
             f"       shift_name, machine_id, machine_name, record_date, "
-            f"       created_at AS ts "
+            f"       created_at AS ts, {_CYC_DAY} AS prod_day "
             f"FROM mes_cycle_comments "
             f"WHERE {cyc_where} "
             f"ORDER BY created_at DESC",
             cyc_params,
         )
-        for r in cur.fetchall():
+        for r in _all(tcur):
             rows.append({
                 "type":         "Comment",
                 "id":           r["id"],
@@ -5770,36 +6384,43 @@ def get_comments_history(
                 "ts":           r["ts"].isoformat() if r["ts"] else None,
                 "record_date":  (str(r["record_date"]) if r.get("record_date")
                                  else (r["ts"].date().isoformat() if r["ts"] else None)),
+                "prod_date":    str(r["prod_day"]) if r.get("prod_day") else None,   # 16-Dec-2026
             })
 
         # ── 2. NG process remarks ──────────────────────────────────
-        ng_where = "record_date BETWEEN %s AND %s"
+        ng_where = f"{_NG_DAY} BETWEEN %s AND %s"       # 16-Dec-2026: production day
         ng_params = [date_from, date_to]
         if line_id and line_id > 0:
             ng_where += " AND line_id = %s"
             ng_params.append(line_id)
+        if _scope is not None:
+            ng_where += " AND line_id = ANY(%s)"
+            ng_params.append(_scope)
         if shift_name:
             ng_where += " AND shift_name = %s"
             ng_params.append(shift_name)
         if machine_id:
             ng_where += " AND machine_id = %s"
             ng_params.append(machine_id)
+        if machine_no:
+            ng_where += " AND machine_no = %s"
+            ng_params.append(machine_no)
         if part_code:
             ng_where += " AND part_code ILIKE %s"
             ng_params.append(f"%{part_code}%")
         if q:
             ng_where += " AND remark_text ILIKE %s"
             ng_params.append(f"%{q}%")
-        cur.execute(
+        tcur.execute(
             f"SELECT id, line_id, part_code, machine_id, machine_name, "
             f"       remark_text, created_by, shift_name, record_date, "
-            f"       COALESCE(updated_at, created_at) AS ts "
+            f"       COALESCE(updated_at, created_at) AS ts, {_NG_DAY} AS prod_day "
             f"FROM mes_ng_process_remarks "
             f"WHERE {ng_where} "
             f"ORDER BY COALESCE(updated_at, created_at) DESC",
             ng_params,
         )
-        for r in cur.fetchall():
+        for r in _all(tcur):
             rows.append({
                 "type":         "NG-Remark",
                 "id":           r["id"],
@@ -5812,6 +6433,7 @@ def get_comments_history(
                 "author":       r["created_by"],
                 "ts":           r["ts"].isoformat() if r["ts"] else None,
                 "record_date":  str(r["record_date"]) if r["record_date"] else None,
+                "prod_date":    str(r["prod_day"]) if r.get("prod_day") else None,   # 16-Dec-2026
             })
 
         # ── 3. Cycle time per row ───────────────────────────────────
@@ -5886,18 +6508,18 @@ def get_comments_history(
                 continue
             try:
                 if _sh:
-                    cur.execute(
+                    tcur.execute(
                         f"SELECT cycle_seq, ct_value, ts FROM {_tbl} "
                         f"WHERE record_date = %s AND shift_name = %s "
                         f"  AND cycle_seq = ANY(%s) AND ct_value IS NOT NULL",
                         (_dt, _sh, list(_seqs)))
                 else:
-                    cur.execute(
+                    tcur.execute(
                         f"SELECT cycle_seq, ct_value, ts FROM {_tbl} "
                         f"WHERE record_date = %s "
                         f"  AND cycle_seq = ANY(%s) AND ct_value IS NOT NULL",
                         (_dt, list(_seqs)))
-                for d in cur.fetchall():
+                for d in _all(tcur):
                     _main_ct.setdefault((_tbl, _dt, _sh, int(d["cycle_seq"])),
                                         (d["ct_value"], d["ts"]))
             except Exception:
@@ -5919,8 +6541,8 @@ def get_comments_history(
                     if _sh:
                         _q += " AND shift_name = %s"
                         _p.append(_sh)
-                    cur.execute(_q, _p)
-                    for d in cur.fetchall():
+                    tcur.execute(_q, _p)
+                    for d in _all(tcur):
                         _sub_ct.setdefault((_mid, _dt, _sh, int(d["cycle_seq"])),
                                            (d["ct_seconds"], d["ts_start"]))
                 except Exception:
@@ -5966,7 +6588,10 @@ def get_comments_history(
     rows.sort(key=lambda x: (x.get("video_ts") or x.get("ts_local") or "",
                              x.get("ts_local") or ""), reverse=True)
 
-    return {
+    # 20-Nov-2026 - returned as a ready JSONResponse: every value is already a
+    # str / int / float / None, and FastAPI's generic encoder spent ~1.5 s
+    # walking 47k rows (json.dumps takes 0.2 s).  Same JSON out.
+    return JSONResponse({
         "line_id":   line_id,
         "date_from": date_from,
         "date_to":   date_to,
@@ -5978,7 +6603,7 @@ def get_comments_history(
         },
         "rows":      rows,
         "total":     len(rows),
-    }
+    })
 
 
 @router.get("/{line_id}/comments-summary")
@@ -5987,6 +6612,8 @@ def get_comments_summary(
     date_from:  Optional[str] = Query(None, description="YYYY-MM-DD"),
     date_to:    Optional[str] = Query(None, description="YYYY-MM-DD"),
     shift_name: Optional[str] = Query(None),
+    zone_id:    Optional[int] = Query(None, description="20-Nov-2026: with line_id = 0, only this zone's lines"),
+    machine_no: Optional[str] = Query(None, description="21-Dec-2026: a process (sub-machine) of the line -> its own figures"),
     user=Depends(get_current_user_optional),
 ):
     """
@@ -6020,19 +6647,63 @@ def get_comments_summary(
 
     total_parts = 0
     over_target = 0
+    commented_over = 0     # 23-Dec-2026: over-target parts with at least one comment (each part once)
     per_line    = []
+    # 2026-12-21 (operator, YCA_SS_01 UPPER_RAIL_GREASING: comments typed but "Commented 0 %"; "baki process ko
+    # bhi dekh lena"): with a process picked, the figures are that process's — its cycles in
+    # mes_submachine_ct_log against its own ideal CT (as the Wallboard), and its comments = the remarks typed on
+    # its cycles (mes_ng_process_remarks, one per cycle).  The line / Final machine keeps the figures below.
+    if line_id and line_id > 0 and (machine_no or "").strip():
+        sub = _comments_sub_summary(line_id, machine_no.strip(), date_from, date_to, shift_name, user)
+        if sub is not None:
+            return sub
     with get_conn() as conn:
         conn.autocommit = True          # read-only; a missing ct_log must not
         try:                            # poison the loop over the other lines
             cur = dict_cursor(conn)
+            _scope = _comments_line_scope(cur, user, line_id, zone_id)   # 20-Nov-2026
             if line_id and line_id > 0:
                 cur.execute("SELECT id, line_name, db_table_name, ideal_cycle_time "
                             "FROM mes_lines WHERE id = %s", (line_id,))
+            elif _scope is not None:
+                cur.execute("SELECT id, line_name, db_table_name, ideal_cycle_time "
+                            "FROM mes_lines WHERE db_table_name IS NOT NULL "
+                            "AND db_table_name <> '' AND id = ANY(%s) ORDER BY id", (_scope,))
             else:
                 cur.execute("SELECT id, line_name, db_table_name, ideal_cycle_time "
                             "FROM mes_lines WHERE db_table_name IS NOT NULL "
                             "AND db_table_name <> '' ORDER BY id")
             _lines = cur.fetchall() or []
+            # 23-Dec-2026: the cycles that carry a comment (cycle_<seq>_<date> + the shift it was typed in), each
+            # once, per line — read once for every line here; matched to the over-target parts below.
+            _ckeys = {}
+            try:
+                _kw = _cmt_day_where(_CYC_DAY, "created_at", True)
+                _kp = [date_from, date_to, date_from, date_to]
+                if line_id and line_id > 0:
+                    _kw += " AND line_id = %s"; _kp.append(line_id)
+                if _scope is not None:
+                    _kw += " AND line_id = ANY(%s)"; _kp.append(_scope)
+                if shift_name:
+                    _kw += " AND shift_name = %s"; _kp.append(shift_name)
+                tcur = conn.cursor()            # plain rows, parsed here (regexp in SQL took 5x longer)
+                tcur.execute(f"SELECT line_id, part_code, shift_name FROM mes_cycle_comments "
+                             f"WHERE {_kw} AND part_code LIKE 'cycle\\_%%'", _kp)
+                for _lid, _pc, _sh in tcur.fetchall():
+                    _m = _CK_RE.match(_pc or "")
+                    if _lid is None or not _m or int(_m.group(1)) >= 1_000_000:
+                        continue
+                    _seq, _d = int(_m.group(1)), _date.fromisoformat(_m.group(2))
+                    e = _ckeys.setdefault(int(_lid), {"keys": set(), "pairs": set()})
+                    # one bigint per (date, shift, cycle) -> a hashed ANY() lookup inside the count query below
+                    e["keys"].add((_d - _CK_D0).days * 10_000_000 + _CK_SH.get(str(_sh or "").upper(), 3) * 1_000_000 + _seq)
+                    e["pairs"].add((_seq, _d))
+                for e in _ckeys.values():
+                    e["keys"] = sorted(e["keys"])
+                    e["seqs"] = [q for q, _d in e["pairs"]]
+                    e["ds"] = [_d for q, _d in e["pairs"]]
+            except Exception:
+                _ckeys = {}
             for _l in _lines:
                 base = (_l.get("db_table_name") or "").strip()
                 # identifier guard — the table name is interpolated into SQL
@@ -6049,16 +6720,87 @@ def get_comments_summary(
                     if shift_name:
                         _w += " AND shift_name = %s"
                         _p.append(shift_name)
-                    cur.execute(
-                        f"SELECT count(*) AS total, "
-                        f"       count(*) FILTER (WHERE ct_value > %s) AS over "
-                        f"FROM {tbl} WHERE {_w} AND ct_value IS NOT NULL",
-                        [ideal] + _p)
+                    # 2026-12-07 — operator: "dashboard pe approx 23% over target hai jabki comment
+                    # history page par approx 85% hai" (YWD_SS, same day).  The dashboard judges each
+                    # cycle against the CT of the MODEL that made it (INNER 23 s / OUTER 14.4 s,
+                    # routers/model_timeline.py); this count used the line's one CT, so every INNER
+                    # cycle (~18 s) came out over target.  Same rule as the dashboard now (the model
+                    # = the last timeline row started at or before the cycle; its CT, or the line CT
+                    # when that row has none or the cycle is older than the timeline); lines without
+                    # a model timeline keep the line CT.  The timeline is read once and each cycle is
+                    # placed in it by width_bucket (binary search) — a per-row subquery made "all
+                    # lines, 30 days" 6x slower.
+                    _thr, _tp = "%s", [ideal]
+                    try:
+                        cur.execute("SELECT started_at, ideal_ct FROM mes_line_model_log "
+                                    "WHERE line_id = %s AND started_at <= %s::date + 1 "
+                                    "ORDER BY started_at, id", (int(_l["id"]), date_to))
+                        _tl = cur.fetchall() or []
+                        if _tl:
+                            _thr = ("COALESCE((%s::numeric[])[width_bucket(t.ts, %s::timestamp[])], %s)")
+                            _tp = [[(float(x["ideal_ct"]) if x.get("ideal_ct") is not None
+                                     and float(x["ideal_ct"]) > 0 else None) for x in _tl],
+                                   [x["started_at"] for x in _tl], ideal]
+                    except Exception:
+                        _thr, _tp = "%s", [ideal]
+                    from routers.model_timeline import over_sql as _over_sql   # 2026-12-18: + 0.1 s from 18-12
+                    _k = _ckeys.get(int(_l["id"]))
+                    if _k and _k["keys"]:      # 23-Dec-2026: + the over-target cycles that carry a comment, same pass
+                        cur.execute(
+                            f"SELECT count(*) AS total, "
+                            f"       count(*) FILTER (WHERE {_over_sql('t.ct_value', _thr, 't.record_date')}) AS over, "
+                            f"       count(DISTINCT {_CK_SQL}) FILTER (WHERE {_CK_SQL} = ANY(%s::bigint[]) "
+                            f"             AND {_over_sql('t.ct_value', _thr, 't.record_date')}) AS co "
+                            f"FROM {tbl} t WHERE {_w} AND t.ct_value IS NOT NULL",
+                            _tp + [_k["keys"]] + _tp + _p)
+                    else:
+                        cur.execute(
+                            f"SELECT count(*) AS total, "
+                            f"       count(*) FILTER (WHERE {_over_sql('t.ct_value', _thr, 't.record_date')}) AS over, "
+                            f"       0 AS co "
+                            f"FROM {tbl} t WHERE {_w} AND t.ct_value IS NOT NULL",
+                            _tp + _p)
                     r = cur.fetchone() or {}
                     t = int(r.get("total") or 0)
                     o = int(r.get("over") or 0)
+                    co = int(r.get("co") or 0)
+                    # 23-Dec-2026 (operator: SA_4W_YRA 21-12 B OT, ~900 parts shown under 22-12 GAP): the parts
+                    # Auto-OT / the tail fold added to a shift count in THAT shift (as the dashboard), not in the
+                    # next day's GAP where the part log keeps them.  Parts made from 22-12 (_FOLD_FROM).
+                    _fold = _folded_cycles(cur, int(_l["id"]), tbl)
+                    if _fold:
+                        _moved = sorted({i for _d, _s, ids in _fold for i in ids})
+                        _own = sorted({i for _d, _s, ids in _fold
+                                       if str(date_from) <= str(_d) <= str(date_to)
+                                       and (not shift_name or _s == str(shift_name).strip().upper())
+                                       for i in ids})
+                        _cnt = (f"SELECT count(*) AS total, "
+                                f"       count(*) FILTER (WHERE {_over_sql('t.ct_value', _thr, 't.record_date')}) AS over "
+                                f"FROM {tbl} t WHERE t.id = ANY(%s) AND t.ct_value IS NOT NULL")
+                        cur.execute(_cnt + f" AND {_w}", _tp + [_moved] + _p)
+                        r = cur.fetchone() or {}
+                        t -= int(r.get("total") or 0)
+                        o -= int(r.get("over") or 0)
+                        if _own:
+                            cur.execute(_cnt, _tp + [_own])
+                            r = cur.fetchone() or {}
+                            t += int(r.get("total") or 0)
+                            o += int(r.get("over") or 0)
+                            if _k:
+                                cur.execute(
+                                    f"WITH cm AS (SELECT DISTINCT seq, d FROM unnest(%s::int[], %s::date[]) AS k(seq, d)) "
+                                    f"SELECT count(DISTINCT (cm.d, cm.seq)) FILTER (WHERE {_over_sql('t.ct_value', _thr, 't.record_date')}) AS n "
+                                    f"FROM {tbl} t JOIN cm ON t.record_date = cm.d AND t.cycle_seq = cm.seq "
+                                    f"WHERE t.id = ANY(%s) AND t.ct_value IS NOT NULL",
+                                    [list(_k["seqs"]), list(_k["ds"])] + _tp + [_own])
+                                co += int((cur.fetchone() or {}).get("n") or 0)
+                    # 23-Dec-2026 (operator: "over target part par comment 100% se jyda kaise"): Commented % = the
+                    # over-target parts that carry a comment, each part once (co above).  A second comment on a part,
+                    # or a comment on a part within target, no longer adds to it, so it never passes 100 %.
+                    co = min(co, o)
                     total_parts += t
                     over_target += o
+                    commented_over += co
                     if t:
                         per_line.append({
                             "line_id":   _l["id"],
@@ -6066,16 +6808,20 @@ def get_comments_summary(
                             "ideal_cycle_time": ideal or None,
                             "parts": t, "over_target": o,
                             "over_target_pct": round(o * 100.0 / t, 2),
+                            "commented_over": co,
                         })
                 except Exception:
                     continue
 
             # Comments over the same window (same source the table lists).
-            _cw = "created_at::date BETWEEN %s AND %s"
-            _cp = [date_from, date_to]
+            _cw = _cmt_day_where(_CYC_DAY, "created_at", True)    # 16-Dec-2026: production day
+            _cp = [date_from, date_to, date_from, date_to]
             if line_id and line_id > 0:
                 _cw += " AND line_id = %s"
                 _cp.append(line_id)
+            if _scope is not None:
+                _cw += " AND line_id = ANY(%s)"
+                _cp.append(_scope)
             if shift_name:
                 _cw += " AND shift_name = %s"
                 _cp.append(shift_name)
@@ -6099,8 +6845,71 @@ def get_comments_summary(
         "over_target_pct":  round(over_target * 100.0 / total_parts, 2) if total_parts else 0.0,
         "comments":         comments,
         "commented_pct":    round(comments * 100.0 / total_parts, 2) if total_parts else 0.0,
+        "commented_over":   commented_over,          # 23-Dec-2026: over-target parts with a comment
+        "commented_over_pct": round(commented_over * 100.0 / over_target, 2) if over_target else 0.0,
         "per_line":         per_line,
     }
+
+
+def _comments_sub_summary(line_id, machine_no, date_from, date_to, shift_name, user):
+    """comments-summary for one process (sub-machine) of a line; None when machine_no is not one (the Final)."""
+    from routers.model_timeline import over_sql as _over_sql
+    with get_conn() as conn:
+        cur = dict_cursor(conn)
+        _scope = _comments_line_scope(cur, user, line_id, None)
+        if _scope is not None and line_id not in _scope:
+            conn.rollback()
+            return None
+        cur.execute("""SELECT p.id, p.machine_name, p.ideal_cycle_time, l.line_name, l.ideal_cycle_time AS line_ct
+                         FROM mes_plc_configs p JOIN mes_lines l ON l.id = p.line_id
+                        WHERE p.line_id = %s AND (p.machine_name = %s OR split_part(p.machine_name, ' ', 1) = %s)
+                        ORDER BY p.id""", (line_id, machine_no, machine_no))
+        cfgs = cur.fetchall() or []
+        w, prm = "record_date BETWEEN %s AND %s", [date_from, date_to]
+        if shift_name:
+            w += " AND shift_name = %s"; prm.append(shift_name)
+        for c in cfgs:
+            ideal = float(c["ideal_cycle_time"] or c["line_ct"] or 15.0)
+            cur.execute(f"""SELECT COUNT(*) AS total,
+                                   COUNT(*) FILTER (WHERE {_over_sql('ct_seconds', '%s', 'record_date')}) AS over
+                              FROM mes_submachine_ct_log
+                             WHERE sub_plc_id = %s AND {w} AND ct_seconds > 0""", [ideal, c["id"]] + prm)
+            r = cur.fetchone() or {}
+            t, o = int(r.get("total") or 0), int(r.get("over") or 0)
+            if not t:
+                continue                # not a process with its own cycles (the Final / main machine)
+            nw, np_ = f"{_NG_DAY} BETWEEN %s AND %s AND btrim(remark_text) <> '' AND line_id = %s", [date_from, date_to, line_id]
+            nw += " AND (machine_id = %s OR machine_no = %s)"; np_ += [c["id"], machine_no]
+            if shift_name:
+                nw += " AND shift_name = %s"; np_.append(shift_name)
+            cur.execute(f"SELECT COUNT(DISTINCT part_code) AS n FROM mes_ng_process_remarks WHERE {nw}", np_)
+            n = int((cur.fetchone() or {}).get("n") or 0)
+            # 23-Dec-2026: the over-target cycles of this process with a remark (M<id>-C<seq>-<date>), each once
+            co = 0
+            if o:
+                sw = "s.record_date BETWEEN %s AND %s" + (" AND s.shift_name = %s" if shift_name else "")
+                cur.execute(f"""WITH r AS (SELECT DISTINCT (regexp_match(part_code, '^M[0-9]+-C([0-9]+)-'))[1]::int AS seq,
+                                        (regexp_match(part_code, '-([0-9]{{4}}-[0-9]{{2}}-[0-9]{{2}})$'))[1]::date AS d,
+                                        shift_name AS sh
+                                   FROM mes_ng_process_remarks
+                                  WHERE {nw} AND part_code ~ '^M[0-9]+-C[0-9]+-[0-9]{{4}}-[0-9]{{2}}-[0-9]{{2}}$')
+                    SELECT COUNT(DISTINCT (r.d, r.sh, r.seq)) FILTER (WHERE {_over_sql('s.ct_seconds', '%s', 's.record_date')}) AS n
+                      FROM mes_submachine_ct_log s
+                      JOIN r ON s.record_date = r.d AND s.cycle_seq = r.seq AND s.shift_name = r.sh
+                     WHERE s.sub_plc_id = %s AND {sw} AND s.ct_seconds > 0""",
+                            np_ + [ideal, c["id"]] + prm)
+                co = min(o, int((cur.fetchone() or {}).get("n") or 0))
+            conn.rollback()
+            return {"line_id": line_id, "date_from": date_from, "date_to": date_to, "shift_name": shift_name,
+                    "machine_no": machine_no, "machine_name": c["machine_name"], "ideal_cycle_time": ideal,
+                    "total_parts": t, "over_target": o,
+                    "over_target_pct": round(o * 100.0 / t, 2) if t else 0.0,
+                    "comments": n, "commented_pct": round(n * 100.0 / t, 2) if t else 0.0,
+                    "commented_over": co, "commented_over_pct": round(co * 100.0 / o, 2) if o else 0.0,
+                    "per_line": [{"line_id": line_id, "line_name": c["line_name"], "ideal_cycle_time": ideal,
+                                  "parts": t, "over_target": o, "over_target_pct": round(o * 100.0 / t, 2)}]}
+        conn.rollback()
+    return None
 
 
 @router.get("/{line_id}/comments-pareto")
@@ -6110,6 +6919,7 @@ def get_comments_pareto(
     date_to:    Optional[str] = Query(None, description="YYYY-MM-DD"),
     shift_name: Optional[str] = Query(None),
     machine_id: Optional[int] = Query(None, description="restrict to one machine"),
+    machine_no: Optional[str] = Query(None, description="restrict to one machine_no"),
     zone_id:    Optional[int] = Query(None, description="restrict to one zone"),
     user=Depends(get_current_user_optional),
 ):
@@ -6121,23 +6931,22 @@ def get_comments_pareto(
     Bars = the problem text; count = how many times it was recorded."""
     from datetime import date as _date, timedelta as _td
     if not date_from:
-        date_from = str(_date.today() - _td(days=7))
+        date_from = str(_prod_today() - _td(days=7))     # 16-Dec-2026: production days
     if not date_to:
-        date_to = str(_date.today())
+        date_to = str(_prod_today())
 
     counts: dict = {}    # lower(text) -> count   (case-insensitive merge)
     labels: dict = {}    # lower(text) -> display spelling
     with get_conn() as conn:
         cur = dict_cursor(conn)
-        # Zone filter → its line ids.
-        zone_lines = None
-        if zone_id:
-            cur.execute("SELECT id FROM mes_lines WHERE zone_id = %s", (zone_id,))
-            zone_lines = [r["id"] for r in cur.fetchall()] or [-1]
+        # Zone filter → its line ids; with line_id = 0 also the user's own
+        # lines (20-Nov-2026, same rule as comments-history).
+        zone_lines = _comments_line_scope(cur, user, line_id, zone_id)
 
         def _add(rows_):
             for r in rows_:
-                disp = (r["t"] or "").strip()
+                # 2026-12-12: a model tag ("(OTR)" / "(INR)", YWD_SS) is not part of the problem — merged here
+                disp = _MODEL_TAG_RE.sub("", (r["t"] or "")).strip()
                 if not disp:
                     continue
                 k = disp.lower()   # "Bin change" and "Bin Change" are one problem
@@ -6145,14 +6954,16 @@ def get_comments_pareto(
                 labels.setdefault(k, disp.upper())   # 2026-10-15: comments shown in CAPITALS
 
         # per-cycle comments — grouped by the comment text
-        w = "created_at::date BETWEEN %s AND %s AND btrim(comment) <> ''"
-        p = [date_from, date_to]
+        w = _cmt_day_where(_CYC_DAY, "created_at", True) + " AND btrim(comment) <> ''"   # 16-Dec-2026: production day
+        p = [date_from, date_to, date_from, date_to]
         if line_id:
             w += " AND line_id = %s";   p.append(line_id)
         if shift_name:
             w += " AND shift_name = %s"; p.append(shift_name)
         if machine_id:
             w += " AND machine_id = %s"; p.append(machine_id)
+        if machine_no:
+            w += " AND machine_no = %s"; p.append(machine_no)
         if zone_lines is not None:
             w += " AND line_id = ANY(%s)"; p.append(zone_lines)
         try:
@@ -6165,7 +6976,7 @@ def get_comments_pareto(
             conn.rollback()
 
         # per-machine NG remarks — grouped by the remark text
-        w2 = "record_date BETWEEN %s AND %s AND btrim(remark_text) <> ''"
+        w2 = f"{_NG_DAY} BETWEEN %s AND %s AND btrim(remark_text) <> ''"   # 16-Dec-2026: production day
         p2 = [date_from, date_to]
         if line_id:
             w2 += " AND line_id = %s";   p2.append(line_id)
@@ -6173,6 +6984,8 @@ def get_comments_pareto(
             w2 += " AND shift_name = %s"; p2.append(shift_name)
         if machine_id:
             w2 += " AND machine_id = %s"; p2.append(machine_id)
+        if machine_no:
+            w2 += " AND machine_no = %s"; p2.append(machine_no)
         if zone_lines is not None:
             w2 += " AND line_id = ANY(%s)"; p2.append(zone_lines)
         try:
@@ -6184,6 +6997,23 @@ def get_comments_pareto(
         except Exception:
             conn.rollback()
 
+        # 2026-12-12 — a model-tagged line (YWD_SS) also gets one Pareto per model (OTR / INR): each comment by its tag,
+        # an older comment without one by its cycle's model (ct_log ts against mes_line_model_log).
+        models = None
+        if line_id in COMMENT_MODEL_TAG_LINES and not machine_id and not machine_no:
+            try:
+                models = _pareto_by_model(cur, line_id, w, p)
+            except Exception as exc:
+                conn.rollback()
+                print(f"[COMMENTS] pareto by model skipped line {line_id}: {exc}", flush=True)
+
+    out = {"date_from": date_from, "date_to": date_to, **_pareto_items(counts, labels)}
+    if models is not None:
+        out["models"] = models
+    return out
+
+
+def _pareto_items(counts: dict, labels: dict) -> dict:
     items = sorted(({"name": labels[k], "count": v} for k, v in counts.items()),
                    key=lambda x: -x["count"])
     total = sum(x["count"] for x in items)
@@ -6192,8 +7022,65 @@ def get_comments_pareto(
         run += it["count"]
         it["pct"]     = round(it["count"] * 100.0 / total, 1) if total else 0.0
         it["cum_pct"] = round(run * 100.0 / total, 1)          if total else 0.0
-    return {"date_from": date_from, "date_to": date_to,
-            "total": total, "distinct": len(items), "items": items}
+    return {"total": total, "distinct": len(items), "items": items}
+
+
+def _pareto_by_model(cur, line_id: int, where: str, params: list) -> list:
+    """[{key, label, total, distinct, items}] for OTR then INR (+ "Not known" when some comment has no model)."""
+    import bisect
+    from zoneinfo import ZoneInfo
+    ist = ZoneInfo("Asia/Kolkata")
+    cur.execute(f"SELECT comment, part_code, record_date, shift_name, created_at FROM mes_cycle_comments WHERE {where}", params)
+    rows = cur.fetchall()
+    cur.execute("SELECT started_at, model_name FROM mes_line_model_log WHERE line_id = %s ORDER BY started_at", (line_id,))
+    mlog = cur.fetchall()
+    starts = [r["started_at"] for r in mlog]
+    need = {}
+    for r in rows:
+        m = _CYCLE_PC_RE.match(r["part_code"] or "")
+        if m and not _MODEL_TAG_RE.search(r["comment"] or ""):
+            need[(r["record_date"], r["shift_name"], int(m.group(1)))] = None
+    if need:
+        cur.execute("SELECT db_table_name FROM mes_lines WHERE id = %s", (line_id,))
+        tbl = (cur.fetchone() or {}).get("db_table_name")
+        if tbl and re.match(r"^[a-z0-9_]+$", tbl):
+            ks = list(need)
+            cur.execute(f"""SELECT l.record_date, l.shift_name, l.cycle_seq, MAX(l.ts) AS ts FROM {tbl}_ct_log l
+                             JOIN unnest(%s::date[], %s::text[], %s::int[]) AS k(d, s, q)
+                               ON l.record_date = k.d AND l.shift_name = k.s AND l.cycle_seq = k.q
+                            GROUP BY 1, 2, 3""", ([k[0] for k in ks], [k[1] for k in ks], [k[2] for k in ks]))
+            for c in cur.fetchall():
+                need[(c["record_date"], c["shift_name"], int(c["cycle_seq"]))] = c["ts"]
+
+    def model_at(t):
+        i = bisect.bisect_right(starts, t) - 1
+        return mlog[i]["model_name"] if i >= 0 else None
+
+    groups = {"OTR": ({}, {}), "INR": ({}, {}), "NA": ({}, {})}
+    for r in rows:
+        raw = (r["comment"] or "").strip()
+        tm = _MODEL_TAG_RE.search(raw)
+        tag = tm.group(1).upper() if tm else None
+        if not tag:
+            m = _CYCLE_PC_RE.match(r["part_code"] or "")
+            t = need.get((r["record_date"], r["shift_name"], int(m.group(1)))) if m else None
+            if t is None and r["created_at"] is not None:
+                t = r["created_at"].astimezone(ist).replace(tzinfo=None)
+            tag = _model_tag(model_at(t)) if t is not None else None
+        disp = _MODEL_TAG_RE.sub("", raw).strip()
+        if not disp:
+            continue
+        cnt, lab = groups[tag or "NA"]
+        k = disp.lower()
+        cnt[k] = cnt.get(k, 0) + 1
+        lab.setdefault(k, disp.upper())
+    out = []
+    for key, label in (("OTR", "OTR model"), ("INR", "INR model"), ("NA", "Model not known")):
+        cnt, lab = groups[key]
+        if key == "NA" and not cnt:
+            continue
+        out.append({"key": key, "label": label, **_pareto_items(cnt, lab)})
+    return out
 
 
 @router.get("/{line_id}/ng-list")

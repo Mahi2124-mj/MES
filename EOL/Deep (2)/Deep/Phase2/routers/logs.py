@@ -343,19 +343,20 @@ def _andon_by_line():
     """{normalised line name: {...}} — the Andon each line is showing now, or
     the last one it raised today.  Never raises: a maintenance_db hiccup just
     means the column is blank."""
-    out = {}
+    out, raw_of = {}, {}
     try:
         from routers.andon import _maint_conn
         with _maint_conn() as conn:
             cur = conn.cursor()
-            cur.execute("""
+            import maint_compat           # 25-Nov-2026: andon_history lost zone / line
+            cur.execute(f"""
                 SELECT line, display_name, priority, started_at, ended_at
-                  FROM andon_history
+                  FROM {maint_compat.src(conn, "andon_history")}
                  WHERE started_at >= CURRENT_DATE - 1
                  ORDER BY started_at DESC""")
             for line, name, prio, st, en in cur.fetchall():
-                k = _norm_line(line)
-                k = _ANDON_ALIAS.get(k, k)
+                k0 = _norm_line(line)
+                k = _ANDON_ALIAS.get(k0, k0)
                 if not k:
                     continue
                 rec = out.get(k)
@@ -369,8 +370,14 @@ def _andon_by_line():
                               "ended_at": en.isoformat() if en else None,
                               "today": 0}
                 out[k]["today"] = out[k].get("today", 0) + 1
+                if k0 != k:
+                    raw_of[k0] = k
     except Exception:
         return {}
+    # 16-Nov-2026: MES lines carry the andon box names now (LOOP_PIPE_1 …);
+    # answer under that spelling too (collectors print the new name after restart)
+    for k0, k in raw_of.items():
+        out.setdefault(k0, out[k])
     return out
 
 

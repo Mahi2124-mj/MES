@@ -282,11 +282,10 @@ async def import_excel(
     line_id = None
     if line_name:
         with get_conn() as conn:
-            cur = dict_cursor(conn)
-            cur.execute("SELECT id FROM mes_lines WHERE LOWER(line_name)=LOWER(%s)",
-                        (line_name.strip(),))
-            r = cur.fetchone()
-            line_id = r["id"] if r else None
+            # 16-Nov-2026: new (YNC_SS) or old (YNC-SS) line name, separators ignored
+            import maint_master
+            line_id = maint_master.line_ids_by_any_name(dict_cursor(conn)).get(
+                re.sub(r"[^A-Z0-9]", "", line_name.strip().upper()))
 
     MONTH_MAP = {"JAN":1,"FEB":2,"MAR":3,"APR":4,"MAY":5,"JUN":6,
                  "JUL":7,"AUG":8,"SEP":9,"OCT":10,"NOV":11,"DEC":12}

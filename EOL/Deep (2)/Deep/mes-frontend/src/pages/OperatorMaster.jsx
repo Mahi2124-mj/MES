@@ -20,6 +20,9 @@ const LEADER_ROLES = ["admin", "plant_head", "section_incharge",
 export default function OperatorMaster() {
   const { canWrite, user } = useAuth();
   const readOnly = !canWrite("operators");
+  // 2026-12-12 — a non-admin with Full (the zone logins) may only add new operators to its own zone and change the
+  // skill level of its own zone's operators
+  const addOnly = !readOnly && !["admin", "plant_head"].includes(user?.role);
   const showLeaders = LEADER_ROLES.includes(user?.role);
   const [tab, setTab] = useState("operators");
   const [toast, setToast] = useState(null);
@@ -67,8 +70,16 @@ export default function OperatorMaster() {
               Read-only access — you can view operators but not add or edit.
             </div>
           )}
+          {addOnly && (
+            <div style={{ margin: "10px 0", fontSize: 12.5, color: "#1e40af",
+                          background: "#eff6ff", border: "1px solid #bfdbfe",
+                          borderRadius: 8, padding: "8px 12px", fontWeight: 600 }}>
+              You can add new operators to your zone and change the skill level of your zone's operators (Skill button).
+              Everything else can be changed only by admin.
+            </div>
+          )}
           <div style={{ marginTop: 4 }}>
-            <OperatorsPage toast={showToast} readOnly={readOnly} />
+            <OperatorsPage toast={showToast} readOnly={readOnly} addOnly={addOnly} />
           </div>
         </>
       )}

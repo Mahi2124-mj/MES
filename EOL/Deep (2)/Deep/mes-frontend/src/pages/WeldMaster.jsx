@@ -254,7 +254,7 @@ export default function WeldMaster({ toast, readOnly = false }) {
                     <button onClick={() => addChannel(r)} title="Add another channel of this same card (e.g. the gas sensor)"
                       style={{ marginRight: 8, padding: "5px 11px", borderRadius: 7, border: "1.5px solid #bbf7d0",
                                background: "#f0fdf4", color: "#15803d", fontSize: 12, cursor: "pointer" }}>+ Channel</button>
-                    <button onClick={() => del(r)} style={{ padding: "5px 11px", borderRadius: 7,
+                    <button data-delete onClick={() => del(r)} style={{ padding: "5px 11px", borderRadius: 7,
                       border: "1.5px solid #fecaca", background: "#fef2f2", color: "#b91c1c",
                       fontSize: 12, cursor: "pointer" }}>Delete</button>
                   </td>
@@ -305,7 +305,7 @@ export default function WeldMaster({ toast, readOnly = false }) {
                       <option value="">— none —</option>
                       {zoneLines.map(l => (
                         <option key={l.id} value={l.id}>
-                          {l.line_code}{l.line_name && l.line_name !== l.line_code ? ` · ${l.line_name}` : ""}
+                          {l.line_name || l.line_code}
                         </option>
                       ))}
                     </select>

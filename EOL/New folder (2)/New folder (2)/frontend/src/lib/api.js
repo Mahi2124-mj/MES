@@ -107,6 +107,8 @@ export const api = {
   // Storage health (live probe of save_path) + manual retention cleanup
   getStorageHealth: () => http.get('/config/storage-health').then(unwrap),
   runVideoCleanup:  () => http.post('/admin/video-cleanup').then(unwrap),
+  getClipRetention: () => http.get('/config/clip-retention').then(unwrap),
+  setClipRetention: body => http.post('/config/clip-retention', body).then(unwrap),
 
   // Master Video ON/OFF (camera recording + live view) — to shed PC load
   getVideoEnabled: () => http.get('/config/video-enabled').then(unwrap),

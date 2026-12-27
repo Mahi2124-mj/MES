@@ -22,6 +22,9 @@ import { useAuth } from "../context/AuthContext";
 import { api } from "../api/client";
 import AIAssistant from "../components/AIAssistant";
 import PageTopbar from "../components/PageTopbar";
+import DateInput from "../components/DateInput";
+import { fmtDate, fmtDateTime } from "../utils/dateFmt";
+import ZoneSelect from "../components/ZoneSelect";   // 25-Dec-2026: one zone = picked + fixed
 
 // 2026-10-30 — operator: four levels L1..L4 plus OJT below L1 (stored as 0); L5 removed.
 const SKILL_LABELS = {
@@ -31,12 +34,35 @@ const SKILL_COLOR = (l) =>
   l >= 4 ? "#16a34a" : l >= 3 ? "#2563eb" : l >= 2 ? "#d97706" : l === 0 ? "#dc2626" : "#94a3b8";
 const skillOf = (l) => (l === null || l === undefined || l === "" ? 1 : Number(l));   // 0 (OJT) stays 0
 const skillTag = (l) => (skillOf(l) === 0 ? "OJT" : `L${skillOf(l)}`);
+// 2026-12-01 — operator: zone name after the department in Add Operator to Pool,
+// one colour per zone (solid pill, so it never reads as a skill tag).
+const ZONE_TAG_COLOR = {
+  SEAT_SLIDER: "#0369a1", RECLINER: "#6d28d9", YWD: "#0f766e", LOOP_PIPE: "#9a3412", SUB_ASSEMBLY: "#be185d",
+};
+const zoneTagColor = (z) => ZONE_TAG_COLOR[String(z || "").trim().toUpperCase().replace(/[\s-]+/g, "_")] || "#64748b";
+function ZoneTag({ zone }) {
+  return (
+    <span data-sa-zone={zone || ""} style={{
+      fontSize: 9, fontWeight: 800, padding: "1px 7px", borderRadius: 99, whiteSpace: "nowrap",
+      background: zoneTagColor(zone), color: "#fff", letterSpacing: ".04em", fontFamily: "inherit",
+    }}>{zone || "NO ZONE"}</span>
+  );
+}
 // 2026-10-30 — operator: on YHB Recliner (line 27) and YSD Recliner (line 29) the
 // Oiling process may be left without an operator and the crew still saves.
-const OPTIONAL_PROCS = { 27: /^\s*oiling\s*$/i, 29: /^\s*oiling\s*$/i };
+// 2026-12-21 — operator: SA_6W_YNC (line 38) MAG_WELDING_02 is not compulsory: with an operator it counts
+// (Track Record / Hourly Sheet manpower = the allocated operators), empty the crew of 2 still saves.
+const OPTIONAL_PROCS = { 27: /^\s*oiling\s*$/i, 29: /^\s*oiling\s*$/i, 38: /^\s*mag[\s_-]*welding[\s_-]*0?2\s*$/i };
 const isOptionalProc = (lineId, p) => {
   const re = OPTIONAL_PROCS[Number(lineId)];
   return !!(re && re.test(String((p && p.process_name) || "")));
+};
+// 2026-12-05 — operator: on YWD-SS (line 6) the three Tape processes are not all
+// compulsory: the crew saves once any 2 of Tape-1 / Tape-2 / Tape-3 have an operator.
+const PROC_GROUPS = { 6: { re: /^\s*tape[\s_-]*\d+\s*$/i, min: 2 } };
+const procGroup = (lineId, p) => {
+  const g = PROC_GROUPS[Number(lineId)];
+  return g && g.re.test(String((p && p.process_name) || "")) ? g : null;
 };
 
 /* ── Reusable: Apple Watch style ring ─────────────────────────────── */
@@ -103,13 +129,15 @@ function Avatar({ op, size = 36, ring = true }) {
 }
 
 /* ── Draggable operator card ──────────────────────────────────────── */
-function OperatorCard({ op, count = 0, dragging, onDragStart, onDragEnd, compact, locked }) {
+function OperatorCard({ op, count = 0, dragging, onDragStart, onDragEnd, compact, locked, onTap, picked }) {
   const c = SKILL_COLOR(skillOf(op.skill_level));
   return (
     <div
       draggable={!locked}
       onDragStart={(e) => onDragStart(e, op.id)}
       onDragEnd={onDragEnd}
+      onClick={onTap ? (e) => { e.stopPropagation(); onTap(); } : undefined}
+      data-sa-op={op.id}
       style={{
         display: "flex", alignItems: "center", gap: 10,
         padding: compact ? "6px 8px" : "8px 10px",
@@ -119,6 +147,7 @@ function OperatorCard({ op, count = 0, dragging, onDragStart, onDragEnd, compact
         borderRadius: 10,
         cursor: locked ? "default" : "grab",
         opacity: dragging ? 0.4 : 1,
+        ...(picked ? { outline: "3px solid #2563eb", outlineOffset: 1 } : {}),
         transition: "transform .15s, box-shadow .15s, border-color .15s",
         boxShadow: count > 0 ? `0 0 0 1px ${c}22, 0 2px 8px ${c}22` : "0 1px 2px rgba(0,0,0,.04)",
         userSelect: "none",
@@ -224,9 +253,20 @@ function Toast({ msg, kind }) {
 /* ════════════════════════════════════════════════════════════════════
  *  Main page
  * ════════════════════════════════════════════════════════════════════ */
+// Monday (ISO week start) of a YYYY-MM-DD date, plus/minus `days` — plain calendar maths, no time zone.
+function weekStartIso(iso, days = 0) {
+  const [y, m, d] = String(iso).split("-").map(Number);
+  const t = new Date(Date.UTC(y, m - 1, d));
+  t.setUTCDate(t.getUTCDate() - ((t.getUTCDay() + 6) % 7) + days);
+  return t.toISOString().slice(0, 10);
+}
+
 export default function ShiftAllocation() {
   const { token, user, canWrite } = useAuth();
   const writable = canWrite ? canWrite("shift-allocation") : true;
+  // 2026-11-20 — operator: admin may edit all data, past days included.
+  const isAdm = user?.role === "admin" || user?.role === "plant_head";
+  const [pastAdmin, setPastAdmin] = useState(false);
 
   const [lines,     setLines]     = useState([]);
   const [lineId,    setLineId]    = useState("");
@@ -243,6 +283,16 @@ export default function ShiftAllocation() {
   const [history,   setHistory]   = useState([]);
   const [config,    setConfig]    = useState(null);
   const [locked,    setLocked]    = useState(false);
+  // 2026-12-07 (operator): only the RUNNING shift can be allocated (opens at its start) — server says which
+  const [sstate,    setSState]    = useState(null);    // /api/manpower/shift-state for this date + shift
+  // 2026-12-07 (operator): linked processes ("same operator") — {process_id: group}
+  const [links,     setLinks]     = useState({});
+  const [poolCarriedFrom, setPoolCarriedFrom] = useState(null);
+  const [poolCarriedShift, setPoolCarriedShift] = useState(null);   // set when carried from the OTHER shift
+  // the line whose running shift has been put in date / shift (the first load waits for it, so the default
+  // A of today is never loaded and shown under the running shift — see refresh's stale guard too)
+  const [shiftReady, setShiftReady] = useState(null);
+  const loadSeq = useRef(0);
   // 2026-10-30 — one correction after the first save (operator: "single time
   // edit … sirf ek baar hi edit ho barbar nahi").  editStatus comes from
   // /allocations/edit-status; a saved shift is view-only until "Edit once".
@@ -258,6 +308,16 @@ export default function ShiftAllocation() {
   // Drag state
   const [dragOp, setDragOp]       = useState(null);    // {op_id, fromProcessId|null, slotIdx|null}
   const [dropHover, setDropHover] = useState(null);    // process_id or 'pool'
+  // 2026-11-27 — touch screens (the Android app, phones, the touch panels): the WebView starts an
+  // HTML5 drag on a long press but never delivers the drop (tested on the emulator), so there an
+  // operator is placed by TAP — tap the operator, then tap the process (or the pool to take them
+  // off).  Mouse drag-and-drop on a PC is unchanged.
+  const touchUI = useMemo(() => {
+    try { return window.matchMedia("(pointer: coarse)").matches || (navigator.maxTouchPoints || 0) > 0; }
+    catch { return false; }
+  }, []);
+  const [pick, setPick] = useState(null);              // {opId, fromProcessId|null, slotIdx|null}
+  useEffect(() => { setPick(null); }, [lineId, date, shift]);
   const [carriedFrom, setCarriedFrom] = useState(null); // date this shift's crew was carried from (unsaved suggestion)
   // 2026-10-12 — save status beside the Save button (operator: "save hone ke baad
   // pata nahi chalta … green tick … aur allocation nahi hua toh bhi dikha de").
@@ -340,6 +400,18 @@ export default function ShiftAllocation() {
     })();
   }, [token]);
 
+  // 2026-12-07: opening a line shows its running shift (between shifts: the next one, which opens at its start)
+  useEffect(() => {
+    if (!lineId) return;
+    let alive = true;
+    setShiftReady(null);
+    api.get(`/api/manpower/shift-state?line_id=${lineId}`, token)
+      .then(r => { const t = (r && (r.current || r.next)) || null; if (alive && t) { setDate(t.date); setShift(t.shift); } })
+      .catch(() => {})
+      .finally(() => { if (alive) setShiftReady(lineId); });
+    return () => { alive = false; };
+  }, [lineId, token]);
+
   // Remember the selected line across reloads.
   useEffect(() => {
     if (lineId) { try { localStorage.setItem("mes_sa_last_line", String(lineId)); } catch {} }
@@ -354,21 +426,42 @@ export default function ShiftAllocation() {
 
   const refresh = useCallback(async () => {
     if (!lineId || !date || !shift) return;
+    if (shiftReady !== lineId) return;        // 2026-12-07: the running shift is being looked up
+    const my = ++loadSeq.current;             // 2026-12-07: a slower, older load never overwrites a newer one
+    const stale = () => my !== loadSeq.current;
     setLoading(true);
     try {
-      const [procs, punches, allocs, hist, es] = await Promise.all([
+      const [procs, punches, allocs, hist, es, ss, lk] = await Promise.all([
         api.get(`/api/manpower/processes?line_id=${lineId}`, token),
         api.get(`/api/manpower/punches?line_id=${lineId}&date=${date}&shift=${encodeURIComponent(shift)}`, token),
         api.get(`/api/manpower/allocations?line_id=${lineId}&date=${date}&shift=${encodeURIComponent(shift)}`, token),
         api.get(`/api/manpower/allocations?line_id=${lineId}&date=${date}&shift=${encodeURIComponent(shift)}&include_history=true`, token),
         api.get(`/api/manpower/allocations/edit-status?line_id=${lineId}&date=${date}&shift=${encodeURIComponent(shift)}`, token).catch(() => null),
+        api.get(`/api/manpower/shift-state?line_id=${lineId}&date=${date}&shift=${encodeURIComponent(shift)}`, token).catch(() => null),
+        api.get(`/api/manpower/process-links?line_id=${lineId}`, token).catch(() => null),
       ]);
+      if (stale()) return;
+      setSState(ss && ss.state ? ss : null);
+      setLinks((lk && lk.links) || {});
       setEditStatus(es);
       setEditMode(false);
       setProcesses((procs || []).filter(p => p.is_active));
       setHistory(hist || []);
       const today = new Date().toISOString().slice(0, 10);
-      setLocked(date < today);
+      const st = ss && ss.state;              // 2026-12-07: "open" / "future" / "past" from the server
+      if (st) {
+        setLocked(isAdm ? st === "future" : st !== "open");
+        setPastAdmin(isAdm && st === "past");
+      } else if (isAdm) {
+        // admin / plant_head: any earlier shift is editable, never a future date
+        const n = new Date();
+        const localToday = `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, "0")}-${String(n.getDate()).padStart(2, "0")}`;
+        setLocked(date > localToday);
+        setPastAdmin(date < localToday);
+      } else {
+        setLocked(date < today);
+        setPastAdmin(false);
+      }
 
       const next = {};
       (procs || []).forEach(p => { next[p.id] = Array(p.required_manpower_count).fill(null); });
@@ -393,29 +486,57 @@ export default function ShiftAllocation() {
         }
       });
       if ((allocs || []).length && !savedAt) savedAt = date;   // rows without a timestamp
-      if (!(allocs && allocs.length) && !(date < today)) {
+      let poolStage = [];          // carried pool / crew operators not punched yet: saved with Save Allocation
+      let poolFrom = null, poolFromShift = null;
+      const openNow = st ? st === "open" : !(date < today);
+      if (!(allocs && allocs.length) && openNow) {
+        // 2026-12-07 (operator: "pool me hi save rakh … operator rarely change hote hai"): the line + shift's
+        // pool from its last day comes back as additions, saved with Save Allocation
+        try {
+          let pc = await api.get(`/api/manpower/punches/carry?line_id=${lineId}&date=${date}&shift=${encodeURIComponent(shift)}`, token);
+          // 2026-12-22 (operator): crews swap day / night every Monday, so on the first day of a week this shift's
+          // last pool belongs to the OTHER crew.  Then the pool comes from the other shift's last day of the week
+          // before (the crew's own operators).  Kept as before when the line had no other shift last week.
+          const other = { A: "B", B: "A" }[shift], wk = weekStartIso(date);
+          if (other && !(pc && pc.carried_from && pc.carried_from >= wk)) {
+            try {
+              const po = await api.get(`/api/manpower/punches/carry?line_id=${lineId}&date=${wk}&shift=${other}`, token);
+              if (po && po.items && po.items.length && po.carried_from >= weekStartIso(date, -7)) { pc = po; poolFromShift = other; }
+            } catch { /* keep the same-shift pool */ }
+          }
+          if (pc && pc.items && pc.items.length) {
+            const have = new Set(poolNext.map(p => p.id));
+            const merged = [...poolNext];
+            pc.items.forEach(it => { if (!have.has(it.id)) { have.add(it.id); merged.push(it); poolStage.push(it.id); } });
+            poolNext = merged;
+            poolFrom = pc.carried_from || null;
+          }
+        } catch { /* pool carry is best-effort */ }
         try {
           const c = await api.get(`/api/manpower/allocations/carry?line_id=${lineId}&date=${date}&shift=${encodeURIComponent(shift)}`, token);
           if (c && c.items && c.items.length) {
             const have = new Set(poolNext.map(p => p.id));
             const merged = [...poolNext];
-            c.items.forEach(it => { if (!have.has(it.id)) { have.add(it.id); merged.push(it); } });
+            c.items.forEach(it => { if (!have.has(it.id)) { have.add(it.id); merged.push(it); poolStage.push(it.id); } });
             poolNext = merged;
             c.items.forEach(a => { const slot = next[a.process_id]; if (slot) { const i = slot.findIndex(x => x === null); if (i >= 0) slot[i] = a.id; } });
             carried = c.carried_from || null;                    // suggestion — Save to commit
           }
         } catch (e) { /* carry is best-effort */ }
       }
+      if (stale()) return;
       setPool(poolNext);
-      setPoolAdds(new Set());
+      setPoolAdds(new Set(poolStage));
+      setPoolCarriedFrom(poolStage.length ? poolFrom : null);
+      setPoolCarriedShift(poolStage.length && poolFrom ? poolFromShift : null);
       setPoolRemoves(new Set());
       setCarriedFrom(carried);
       setSaveInfo({ saved: !!savedAt, at: savedAt, by: savedBy, sig: savedAt ? crewSig(next) : null });
       setPending(next);
       setShakeIds(new Set());
-    } catch (e) { showToast(`Refresh failed: ${e.message}`, "err"); }
-    finally { setLoading(false); }
-  }, [lineId, date, shift, token]);
+    } catch (e) { if (!stale()) showToast(`Refresh failed: ${e.message}`, "err"); }
+    finally { if (!stale()) setLoading(false); }
+  }, [lineId, date, shift, token, shiftReady]);
 
   useEffect(() => { refresh(); }, [refresh]);
   useEffect(() => { setJustSavedAt(null); }, [lineId, date, shift]);
@@ -470,12 +591,41 @@ export default function ShiftAllocation() {
     e.dataTransfer.dropEffect = "move";
   };
 
-  const dropOnProcess = (e, processId) => {
-    e.preventDefault();
-    if (!dragOp) return;
-    const { opId, fromProcessId, slotIdx } = dragOp;
+  // 2026-12-07 (operator): linked processes — one operator runs the whole group ("projection welding, round
+  // rec mag welding par same operator … ek par assign karun toh baki linked process par auto assign"; taking
+  // him off one takes him off the group).  A linked process that is full with someone else is left alone.
+  const linkedOf = (pid) => {
+    const g = links[String(pid)];
+    if (g == null) return [];
+    return Object.keys(links).filter(k => links[k] === g && k !== String(pid)).map(Number);
+  };
+  const dropFromLinked = (next, opId, pid, keep = []) => {
+    linkedOf(pid).forEach(q => {
+      if (keep.includes(q) || !next[q]) return;
+      if (next[q].includes(opId)) next[q] = next[q].map(x => (x === opId ? null : x));
+    });
+  };
+  const fillLinked = (next, opId, pid, displaced = null) => {
+    linkedOf(pid).forEach(q => {
+      const arr = next[q];
+      if (!arr || arr.includes(opId)) return;
+      // the operator he replaced on `pid` is replaced here too; else the first empty slot
+      let i = displaced != null ? arr.indexOf(displaced) : -1;
+      if (i < 0) i = arr.findIndex(x => x === null);
+      if (i >= 0) { const a = [...arr]; a[i] = opId; next[q] = a; }
+    });
+  };
+
+  // Move an operator (src = {opId, fromProcessId, slotIdx}) into a process — drag or tap.
+  const placeOp = (src, processId) => {
+    const { opId, fromProcessId, slotIdx } = src;
     setPending(prev => {
       const next = { ...prev };
+      // leaving a linked group (not for a move inside the same group)
+      if (fromProcessId != null && fromProcessId !== processId) {
+        const tgtGroup = [processId, ...linkedOf(processId)];
+        if (!tgtGroup.includes(fromProcessId)) dropFromLinked(next, opId, fromProcessId, tgtGroup);
+      }
       // Remove from source slot
       if (fromProcessId != null && slotIdx != null) {
         const src = [...next[fromProcessId]];
@@ -484,6 +634,7 @@ export default function ShiftAllocation() {
       }
       // Add to target process — first empty slot, else replace last
       const tgt = [...(next[processId] || [])];
+      let displaced = null;
       // Prevent duplicate in same process
       const existingIdx = tgt.findIndex(x => x === opId);
       if (existingIdx >= 0) {
@@ -493,11 +644,33 @@ export default function ShiftAllocation() {
       } else {
         const emptyIdx = tgt.findIndex(x => x === null);
         if (emptyIdx >= 0) tgt[emptyIdx] = opId;
-        else tgt[tgt.length - 1] = opId;  // replace last if full
+        else { displaced = tgt[tgt.length - 1]; tgt[tgt.length - 1] = opId; }  // replace last if full
       }
       next[processId] = tgt;
+      fillLinked(next, opId, processId, displaced);
       return next;
     });
+  };
+
+  // Take an operator out of a process slot (back to the pool) — drag or tap.
+  const unplaceOp = (src) => {
+    const { fromProcessId, slotIdx } = src;
+    if (fromProcessId != null && slotIdx != null) {
+      setPending(prev => {
+        const arr = [...prev[fromProcessId]];
+        const opId = arr[slotIdx];
+        arr[slotIdx] = null;
+        const next = { ...prev, [fromProcessId]: arr };
+        if (opId != null) dropFromLinked(next, opId, fromProcessId);
+        return next;
+      });
+    }
+  };
+
+  const dropOnProcess = (e, processId) => {
+    e.preventDefault();
+    if (!dragOp) return;
+    placeOp(dragOp, processId);
     setDragOp(null);
     setDropHover(null);
   };
@@ -505,38 +678,57 @@ export default function ShiftAllocation() {
   const dropOnPool = (e) => {
     e.preventDefault();
     if (!dragOp) return;
-    const { opId, fromProcessId, slotIdx } = dragOp;
-    if (fromProcessId != null && slotIdx != null) {
-      setPending(prev => {
-        const src = [...prev[fromProcessId]];
-        src[slotIdx] = null;
-        return { ...prev, [fromProcessId]: src };
-      });
-    }
+    unplaceOp(dragOp);
     setDragOp(null);
     setDropHover(null);
   };
 
+  const tapCard = (opId, fromProcessId = null, slotIdx = null) => {
+    if (ro) return;
+    const same = pick && pick.opId === opId && pick.fromProcessId === fromProcessId && pick.slotIdx === slotIdx;
+    if (same) { setPick(null); return; }
+    // someone is already picked: a card inside a process stands for that process
+    if (pick && fromProcessId != null) { placeOp(pick, fromProcessId); setPick(null); return; }
+    setPick({ opId, fromProcessId, slotIdx });
+  };
+  const tapProcess = (processId) => { if (!pick || ro) return; placeOp(pick, processId); setPick(null); };
+  const tapPool    = () => { if (!pick || ro) return; unplaceOp(pick); setPick(null); };
+
   const clearSlot = (processId, idx) => {
     setPending(prev => {
       const arr = [...(prev[processId] || [])];
+      const opId = arr[idx];
       arr[idx] = null;
-      return { ...prev, [processId]: arr };
+      const next = { ...prev, [processId]: arr };
+      if (opId != null) dropFromLinked(next, opId, processId);
+      return next;
     });
   };
 
   // Saved once → view-only until "Edit once"; corrected once → locked (admin may still edit).
   const savedOnce  = !!(editStatus && editStatus.saves >= 1);
   const editLocked = !!(editStatus && editStatus.locked);
-  const adminEdit  = !!(editStatus && editStatus.admin_override);
+  const adminEdit  = !!(editStatus && editStatus.admin_override) || isAdm;
   const frozen     = !locked && savedOnce && !editMode;
   const ro         = locked || !writable || frozen;
   const startEdit  = () => {
-    const msg = editLocked
+    const msg = isAdm
+      ? "Admin edit: change this shift's allocation?\n(Admin changes do not use up the leader's one correction.)"
+      : editLocked
       ? "Admin edit: this shift was already corrected once. Save your change?"
       : "This allocation can be corrected only ONCE.\nAfter the next Save it will be locked for this shift.\n\nContinue?";
     if (window.confirm(msg)) setEditMode(true);
   };
+
+  // 2026-12-05: the line's process group (YWD-SS Tape-1/2/3) and whether its minimum is filled
+  const tapeGrp = useMemo(() => {
+    const members = processes.filter(p => procGroup(lineId, p));
+    if (!members.length) return null;
+    const g = procGroup(lineId, members[0]);
+    const min = Math.min(g.min, members.length);
+    const filled = members.filter(p => (pending[p.id] || []).some(id => !!id)).length;
+    return { members, min, filled, met: filled >= min };
+  }, [processes, pending, lineId]);
 
   // ── Save ─────────────────────────────────────────────────────────
   const save = async () => {
@@ -546,14 +738,24 @@ export default function ShiftAllocation() {
       showToast("Assign a Line Leader for this shift before saving", "err");
       return;
     }
-    const empty = processes.filter(p => !isOptionalProc(lineId, p) && !(pending[p.id] || []).some(id => !!id));
-    if (empty.length) {
-      const ids = new Set(empty.map(p => p.id));
+    const isEmpty = (p) => !(pending[p.id] || []).some(id => !!id);
+    const empty = processes.filter(p => !isOptionalProc(lineId, p) && !procGroup(lineId, p) && isEmpty(p));
+    // a group (YWD-SS Tape-1/2/3) needs only its minimum filled; short of it, its empty members shake
+    const grpMissing = tapeGrp && !tapeGrp.met ? tapeGrp.members.filter(isEmpty) : [];
+    if (empty.length || grpMissing.length) {
+      const ids = new Set([...empty, ...grpMissing].map(p => p.id));
       setShakeIds(ids);
       setTimeout(() => setShakeIds(new Set()), 800);
-      const names = empty.slice(0, 3).map(p => p.process_name).join(", ");
-      const tail  = empty.length > 3 ? `, +${empty.length - 3} more` : "";
-      showToast(`Minimum 1 operator on every process. Missing: ${names}${tail}`, "err");
+      const parts = [];
+      if (empty.length) {
+        const names = empty.slice(0, 3).map(p => p.process_name).join(", ");
+        const tail  = empty.length > 3 ? `, +${empty.length - 3} more` : "";
+        parts.push(`Minimum 1 operator on every process. Missing: ${names}${tail}`);
+      }
+      if (grpMissing.length) {
+        parts.push(`Minimum ${tapeGrp.min} of ${tapeGrp.members.map(p => p.process_name).join(" / ")} need an operator`);
+      }
+      showToast(parts.join(" · "), "err");
       return;
     }
     setSaving(true);
@@ -651,15 +853,24 @@ export default function ShiftAllocation() {
   };
 
   const poolIds = useMemo(() => new Set(pool.map(p => p.id)), [pool]);
+  // 2026-12-01 — operator chose to keep every zone listed (operators are lent between
+  // zones); the selected line's zone comes first and each row carries its zone tag.
+  const lineZoneId = useMemo(() => {
+    const l = lines.find(x => String(x.id) === String(lineId));
+    return l && l.zone_id != null ? Number(l.zone_id) : null;
+  }, [lines, lineId]);
   const addableOperators = useMemo(() => {
     const q = pickSearch.trim().toLowerCase();
-    return allOperators
+    const hits = allOperators
       .filter(o => !poolIds.has(o.id))
       .filter(o => !q
         || (o.full_name||"").toLowerCase().includes(q)
         || (o.badge_code||"").toLowerCase().includes(q)
         || (o.employee_id||"").toLowerCase().includes(q));
-  }, [allOperators, poolIds, pickSearch]);
+    if (lineZoneId == null) return hits;
+    const own = o => o.zone_id != null && Number(o.zone_id) === lineZoneId;
+    return [...hits.filter(own), ...hits.filter(o => !own(o))];   // both halves stay sorted by name
+  }, [allOperators, poolIds, pickSearch, lineZoneId]);
 
   // ── Render ───────────────────────────────────────────────────────
   return (
@@ -722,14 +933,15 @@ export default function ShiftAllocation() {
           <div className="sa-hero-left" style={{ flex: 1, minWidth: 0 }}>
             {/* Title moved to <PageTopbar> above for cross-page consistency */}
             <div style={{ fontSize: 12, color: "#64748b" }}>
-              Drag operators from the pool onto process columns · same operator can cover multiple machines
+              {touchUI ? "Tap an operator, then tap a process to place them" : "Drag operators from the pool onto process columns"} · same operator can cover multiple machines
             </div>
 
             <div style={{ display: "flex", gap: 12, alignItems: "end", marginTop: 18, flexWrap: "wrap" }}>
               {(() => {
                 const zoneOf  = (l) => l?.zone_name || "No zone";
                 const zones   = [...new Set(lines.map(zoneOf))].sort((a, b) => a.localeCompare(b));
-                const curZone = zoneSel ?? zoneOf(lines.find(l => String(l.id) === String(lineId)));
+                // 16-Nov-2026 zone first: no "All zones" — the zone is the chosen one, else the line's own
+                const curZone = (zoneSel && zoneSel !== "__all") ? zoneSel : zoneOf(lines.find(l => String(l.id) === String(lineId)));
                 const shown   = curZone === "__all" ? lines : lines.filter(l => zoneOf(l) === curZone);
                 const pickZone = (z) => {
                   setZoneSel(z);
@@ -739,10 +951,9 @@ export default function ShiftAllocation() {
                 };
                 return (<>
                   <FilterCell label="Zone">
-                    <select value={curZone} onChange={e => pickZone(e.target.value)} style={glassSelect}>
-                      <option value="__all">All zones</option>
+                    <ZoneSelect allValue="__all" value={curZone} onChange={e => pickZone(e.target.value)} style={glassSelect}>
                       {zones.map(z => <option key={z} value={z}>{z}</option>)}
-                    </select>
+                    </ZoneSelect>
                   </FilterCell>
                   <FilterCell label="Line">
                     <select value={lineId} onChange={e => setLineId(Number(e.target.value))} style={glassSelect}>
@@ -752,7 +963,7 @@ export default function ShiftAllocation() {
                 </>);
               })()}
               <FilterCell label="Date">
-                <input type="date" value={date} onChange={e => setDate(e.target.value)} style={glassSelect} />
+                <DateInput value={date} onChange={e => setDate(e.target.value)} style={glassSelect} />
               </FilterCell>
               <FilterCell label="Shift">
                 <select value={shift} onChange={e => setShift(e.target.value)} style={glassSelect}>
@@ -776,7 +987,7 @@ export default function ShiftAllocation() {
                     shownOthers.forEach(l => { const k = l.zone_name || "No zone"; (byZone[k] = byZone[k] || []).push(l); });
                     return (
                       <>
-                        <select value={shiftLeader} disabled={leaderBusy || !writable || !!leaderLock}
+                        <select value={shiftLeader} disabled={leaderBusy || !writable || !!leaderLock || locked}
                                 title={leaderLock ? `This shift ended at ${String(leaderLock).slice(11, 16)}: its line leader is locked. A shift incharge or above can change it.` : undefined}
                                 onChange={e => saveLeader(e.target.value)} style={{ ...glassSelect, minWidth: 220 }}>
                           <option value="">— none —</option>
@@ -810,9 +1021,9 @@ export default function ShiftAllocation() {
               <button onClick={refreshClick} disabled={loading} style={glassBtn}>↻ {loading ? "…" : "Refresh"}</button>
               {!locked && writable && frozen && (!editLocked || adminEdit) && (
                 <button onClick={startEdit}
-                        title={editLocked ? "Admin: change this shift again" : "Correct a wrong operator — allowed once"}
-                        style={{ ...primaryBtn, background: editLocked ? "#7c3aed" : "#d97706" }}>
-                  {editLocked ? "✎ Admin edit" : "✎ Edit once"}
+                        title={(editLocked || isAdm) ? "Admin: change this shift's allocation" : "Correct a wrong operator — allowed once"}
+                        style={{ ...primaryBtn, background: (editLocked || isAdm) ? "#7c3aed" : "#d97706" }}>
+                  {(editLocked || isAdm) ? "✎ Admin edit" : "✎ Edit once"}
                 </button>
               )}
               {!locked && writable && editMode && (
@@ -840,14 +1051,17 @@ export default function ShiftAllocation() {
 
             {/* Status pills */}
             <div style={{ display: "flex", gap: 8, marginTop: 14, flexWrap: "wrap" }}>
-              {locked && <Pill color="#dc2626">🔒 LOCKED — past shift</Pill>}
-              {frozen && !editLocked && <Pill color="#16a34a">✓ Saved · 1 correction allowed — use ✎ Edit once</Pill>}
+              {locked && <Pill color="#dc2626">{(sstate && sstate.state === "future")
+                ? `🔒 Not started — opens at ${String(sstate.start || "").slice(11, 16)} (only the running shift can be allocated)`
+                : (isAdm ? "🔒 Future date — cannot be allocated yet" : "🔒 LOCKED — past shift")}</Pill>}
+              {pastAdmin && <Pill color="#7c3aed">✎ Past shift — admin can correct it</Pill>}
+              {frozen && !editLocked && !isAdm && <Pill color="#16a34a">✓ Saved · 1 correction allowed — use ✎ Edit once</Pill>}
               {!locked && editLocked && !editMode && (
                 <Pill color="#dc2626">🔒 Corrected once — locked{editStatus?.edited_by ? ` · by ${editStatus.edited_by}` : ""}{editStatus?.edited_at ? ` · ${new Date(editStatus.edited_at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}` : ""}</Pill>
               )}
               {editMode && (
-                <Pill color={editLocked ? "#7c3aed" : "#d97706"}>
-                  {editLocked ? "✎ Admin edit — Save to apply" : "✎ Correction mode — this is the one allowed edit; Save locks the shift"}
+                <Pill color={(editLocked || isAdm) ? "#7c3aed" : "#d97706"}>
+                  {(editLocked || isAdm) ? "✎ Admin edit — Save to apply" : "✎ Correction mode — this is the one allowed edit; Save locks the shift"}
                 </Pill>
               )}
               {!locked && config && (
@@ -855,6 +1069,7 @@ export default function ShiftAllocation() {
               )}
               {!locked && !config && <Pill color="#d97706">⚠ No config — defaults apply</Pill>}
               {!locked && carriedFrom && <Pill color="#0891b2">↩ Same crew carried from {carriedFrom} — review & Save to confirm</Pill>}
+              {!locked && poolCarriedFrom && <Pill color="#0891b2">↩ Pool carried from {fmtDate(poolCarriedFrom)}{poolCarriedShift ? ` (${poolCarriedShift} shift)` : ""} — add / remove, then Save</Pill>}
               {stats.mismatch > 0 && <Pill color="#dc2626">⚠ {stats.mismatch} skill-mismatch slot{stats.mismatch>1?"s":""}</Pill>}
             </div>
           </div>
@@ -898,6 +1113,7 @@ export default function ShiftAllocation() {
           onDragEnter={() => setDropHover("pool")}
           onDragLeave={(e) => { if (e.currentTarget === e.target) setDropHover(null); }}
           onDrop={dropOnPool}
+          onClick={touchUI ? tapPool : undefined}
           className="sa-pool"
           style={{
             flexShrink: 0, width: 260,
@@ -939,14 +1155,16 @@ export default function ShiftAllocation() {
                     onDragStart={(e, opId) => onCardDragStart(e, opId, null, null)}
                     onDragEnd={onCardDragEnd}
                     locked={ro}
+                    onTap={touchUI && !ro ? () => tapCard(op.id, null, null) : undefined}
+                    picked={!!pick && pick.opId === op.id && pick.fromProcessId == null}
                   />
                   {!ro && (
                     <button
-                      onClick={() => removeFromPool(op.id)}
+                      onClick={(e) => { e.stopPropagation(); removeFromPool(op.id); }}
                       title="Remove from pool"
                       style={{
                         position: "absolute", top: -6, right: -6, width: 18, height: 18,
-                        borderRadius: "50%", border: "2px solid #fff", background: "#ef4444",
+                        borderRadius: "50%", border: "2px solid #fff", background: "#c30010",
                         color: "#fff", fontSize: 11, lineHeight: "14px", cursor: "pointer",
                         padding: 0, zIndex: 3, boxShadow: "0 1px 2px rgba(0,0,0,.3)",
                       }}
@@ -977,7 +1195,8 @@ export default function ShiftAllocation() {
           processes.map(p => {
             const ops = pending[p.id] || Array(p.required_manpower_count).fill(null);
             const hasAny = ops.some(id => !!id);
-            const optional = isOptionalProc(lineId, p);
+            const inGrp = !!(tapeGrp && procGroup(lineId, p));
+            const optional = isOptionalProc(lineId, p) || (inGrp && tapeGrp.met);
             const isShaking = shakeIds.has(p.id);
             const isHovering = dropHover === p.id;
             const reqC = SKILL_COLOR(p.required_skill_level);
@@ -989,10 +1208,11 @@ export default function ShiftAllocation() {
                 onDragEnter={() => setDropHover(p.id)}
                 onDragLeave={(e) => { if (e.currentTarget === e.target) setDropHover(null); }}
                 onDrop={(e) => dropOnProcess(e, p.id)}
+                onClick={touchUI ? () => tapProcess(p.id) : undefined}
                 style={{
                   minWidth: 0,
                   background: (hasAny || optional) ? "#fff" : "#fef2f2",
-                  border: `1px solid ${isHovering ? "#2563eb" : (hasAny || optional) ? "#e2e8f0" : "#fecaca"}`,
+                  border: `1px solid ${(isHovering || (touchUI && pick)) ? "#2563eb" : (hasAny || optional) ? "#e2e8f0" : "#fecaca"}`,
                   borderRadius: 14, display: "flex", flexDirection: "column",
                   boxShadow: isHovering ? "0 0 0 3px rgba(37,99,235,.15)" : "0 1px 3px rgba(0,0,0,.04)",
                   transition: "border-color .15s, box-shadow .15s, background .15s",
@@ -1001,13 +1221,20 @@ export default function ShiftAllocation() {
                 <div style={{ padding: "10px 12px", borderBottom: "1px solid #e2e8f0" }}>
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "start", gap: 8 }}>
                     <div style={{ minWidth: 0, flex: 1 }}>
-                      <div style={{ fontSize: 12, fontWeight: 800, color: "#0f172a", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                      {/* 21-Dec (operator): the process name on two lines, not cut after one */}
+                      <div title={p.process_name} style={{ fontSize: 12, fontWeight: 800, color: "#0f172a", lineHeight: 1.25,
+                                    display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical",
+                                    overflow: "hidden", overflowWrap: "anywhere", wordBreak: "break-word" }}>
                         {p.process_name}
                       </div>
                       <div style={{ fontSize: 10, color: "#64748b", marginTop: 2, display: "flex", gap: 8 }}>
                         <span>{p.required_manpower_count} slot{p.required_manpower_count>1?"s":""}</span>
                         <span>·</span>
                         <span>{p.machines_covered} mc/op</span>
+                        {linkedOf(p.id).length > 0 && (
+                          <span data-sa-linked="1" title={"Linked (same operator): " + linkedOf(p.id).map(q => (processes.find(x => x.id === q) || {}).process_name).filter(Boolean).join(", ")}
+                                style={{ color: "#0891b2", fontWeight: 800 }}>· 🔗 linked</span>
+                        )}
                       </div>
                     </div>
                     <span style={{
@@ -1021,13 +1248,13 @@ export default function ShiftAllocation() {
                       marginTop: 8, fontSize: 9, fontWeight: 800, padding: "3px 8px", borderRadius: 6,
                       background: "#f1f5f9", color: "#64748b", textAlign: "center", letterSpacing: ".08em",
                       border: "1px dashed #cbd5e1",
-                    }}>OPTIONAL · CAN BE LEFT EMPTY</div>
+                    }}>{inGrp ? `OPTIONAL · ${tapeGrp.min} OF ${tapeGrp.members.length} TAPE FILLED` : "OPTIONAL · CAN BE LEFT EMPTY"}</div>
                   )}
                   {!hasAny && !optional && (
                     <div className="pulse-red" style={{
                       marginTop: 8, fontSize: 9, fontWeight: 800, padding: "3px 8px", borderRadius: 6,
                       background: "#dc2626", color: "#fff", textAlign: "center", letterSpacing: ".08em",
-                    }}>⚠ NEEDS ≥1 OPERATOR</div>
+                    }}>{inGrp ? `⚠ ANY ${tapeGrp.min} OF ${tapeGrp.members.length} TAPE NEED AN OPERATOR` : "⚠ NEEDS ≥1 OPERATOR"}</div>
                   )}
                 </div>
 
@@ -1053,6 +1280,8 @@ export default function ShiftAllocation() {
                               onDragStart={(e, oid) => onCardDragStart(e, oid, p.id, idx)}
                               onDragEnd={onCardDragEnd}
                               locked={ro}
+                              onTap={touchUI && !ro ? () => tapCard(op.id, p.id, idx) : undefined}
+                              picked={!!pick && pick.opId === op.id && pick.fromProcessId === p.id && pick.slotIdx === idx}
                             />
                             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "0 4px" }}>
                               {!match ? (
@@ -1061,7 +1290,7 @@ export default function ShiftAllocation() {
                                 </span>
                               ) : <span/>}
                               {!ro && (
-                                <button onClick={() => clearSlot(p.id, idx)} title="Remove"
+                                <button onClick={(e) => { e.stopPropagation(); clearSlot(p.id, idx); }} title="Remove"
                                         style={{
                                           background: "transparent", border: "none",
                                           color: "#94a3b8", cursor: "pointer", fontSize: 14,
@@ -1146,11 +1375,11 @@ export default function ShiftAllocation() {
                             <span style={{ color: SKILL_COLOR(h.required_skill_level), fontWeight: 700 }}>L{h.required_skill_level}</span>
                           </td>
                           <td style={{ ...tdStyle, fontFamily: "monospace", fontSize: 11, color: "#475569" }}>
-                            {h.allocated_at ? new Date(h.allocated_at).toLocaleString() : "—"}
+                            {h.allocated_at ? fmtDateTime(h.allocated_at, { sec: true }) : "—"}
                           </td>
                           <td style={tdStyle}>{h.allocated_by || "—"}</td>
                           <td style={{ ...tdStyle, fontFamily: "monospace", fontSize: 11, color: "#475569" }}>
-                            {h.removed_at ? new Date(h.removed_at).toLocaleString() : <em style={{ color: "#16a34a" }}>active</em>}
+                            {h.removed_at ? fmtDateTime(h.removed_at, { sec: true }) : <em style={{ color: "#16a34a" }}>active</em>}
                           </td>
                           <td style={tdStyle}>
                             {h.skill_match_flag === false
@@ -1221,8 +1450,9 @@ export default function ShiftAllocation() {
                     <Avatar op={o} size={36} />
                     <div style={{ flex: 1, minWidth: 0 }}>
                       <div style={{ fontSize: 12, fontWeight: 700, color: "#0f172a" }}>{o.full_name}</div>
-                      <div style={{ fontSize: 10, color: "#64748b", fontFamily: "monospace" }}>
-                        {o.badge_code}{o.employee_id ? ` · ${o.employee_id}` : ""}{o.department ? ` · ${o.department}` : ""}
+                      <div style={{ fontSize: 10, color: "#64748b", fontFamily: "monospace", display: "flex", alignItems: "center", flexWrap: "wrap", gap: "2px 6px" }}>
+                        <span>{o.badge_code}{o.employee_id ? ` · ${o.employee_id}` : ""}{o.department ? ` · ${o.department}` : ""}</span>
+                        <ZoneTag zone={o.zone_name} />
                       </div>
                     </div>
                     <span style={{
@@ -1247,6 +1477,25 @@ export default function ShiftAllocation() {
               </div>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* 2026-11-27 — tap-to-place bar (touch screens): who is picked, where to tap, Cancel */}
+      {touchUI && pick && !ro && (
+        <div role="status" data-sa-pick style={{
+          position: "fixed", left: 12, right: 84, bottom: 16, zIndex: 9000,
+          display: "flex", alignItems: "center", gap: 10, padding: "10px 12px",
+          background: "#1e40af", color: "#fff", borderRadius: 12,
+          boxShadow: "0 8px 24px rgba(15,23,42,.35)", fontSize: 13, fontWeight: 700,
+        }}>
+          <span style={{ flex: 1, minWidth: 0 }}>
+            {(pool.find(x => x.id === pick.opId) || {}).full_name || "Operator"} — tap a process to place
+            {pick.fromProcessId != null ? ", or the pool to take off" : ""}
+          </span>
+          <button onClick={() => setPick(null)} style={{
+            padding: "6px 12px", borderRadius: 8, border: "1px solid rgba(255,255,255,.5)",
+            background: "transparent", color: "#fff", fontWeight: 800, fontSize: 12, cursor: "pointer",
+          }}>Cancel</button>
         </div>
       )}
 

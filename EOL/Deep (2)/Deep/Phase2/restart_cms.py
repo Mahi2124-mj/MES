@@ -221,6 +221,12 @@ print(f"  set CLIP_RENDER_PARALLEL={env['CLIP_RENDER_PARALLEL']} — wider gate 
 env["VIDEO_LIVE_ENCODER"] = os.environ.get("VIDEO_LIVE_ENCODER") or env.get("VIDEO_LIVE_ENCODER") or "h264_nvenc"
 print(f"  set VIDEO_LIVE_ENCODER={env['VIDEO_LIVE_ENCODER']} — recorders forced to GPU across restarts (no flaky probe)")
 
+# 2026-12-01 — cap glibc's per-thread malloc pools.  On 64 cores the default is 512;
+# the CMS's short-lived video threads filled 502 of them and kept ~25 GiB of freed
+# memory (21 GiB RAM + 4 GiB swap).  8 pools keep the CMS to a few GiB.
+env["MALLOC_ARENA_MAX"] = os.environ.get("MALLOC_ARENA_MAX") or env.get("MALLOC_ARENA_MAX") or "8"
+print(f"  set MALLOC_ARENA_MAX={env['MALLOC_ARENA_MAX']} — caps per-thread memory pools")
+
 # relaunch detached
 logf = open(LOG, "ab")
 # 2026-10-09 — never relaunch with the shell's default 1024 open-file limit

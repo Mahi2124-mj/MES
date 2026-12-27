@@ -27,6 +27,14 @@ import { createPortal }                             from "react-dom";
 import { startTimer }                              from "../api/timing";
 import { useParams }                                from "react-router-dom";
 import axios                                        from "axios";
+// 18-Nov-2026 (operator): machine NAME only on this wall (no machine no. / M-n)
+import { machineOnly, shownNames }                 from "../utils/machineName";
+import PendingTasks, { fetchPendingTasks }          from "../components/PendingTasks";
+import { FourMPill }                              from "../components/FourMPendingBox";
+import { LanRefreshSlot } from "../components/LanRefresh";
+import DateInput from "../components/DateInput";
+import { fmtDateTime } from "../utils/dateFmt";
+import { isOverCt, ctLimit } from "../utils/ctTolerance";   // 2026-12-18: green up to ideal + 0.1 s
 
 axios.defaults.baseURL = "";  // same-origin
 
@@ -41,7 +49,33 @@ const AVG_CT_MAX_S = 60;   // same population as the AVG CT tab (wallboard.py)
 // machines, each from its own line (video, comments and Over Target stay on that
 // machine's line).  Ids, not names, so a renamed line keeps working; zone order:
 // YWD-SS, YWD Recliner, Gear Lifter, 2UA Recliner, Nut Lifting.
-const ZONE_WALL_LINES = ["6", "10", "7", "8", "9"];
+// 16-Nov-2026 — Nut Lifting (line 9) switched off in MES (not in the maintenance
+// master; operator: "koi jarurat nahi, baad me dekhenge"); put "9" back to show it again.
+const ZONE_WALL_LINES = ["6", "10", "7", "8"];
+// 2026-11-19 (operator: "shift end hone me 2 ghante bache tab pending task button red
+// ho jaye aur continue blink kare") — minutes until the CURRENT shift ends, on the
+// server's clock (panel clocks drift).  The shift name comes from the wallboard data,
+// its window from the line's shift config; crosses-midnight shifts handled.  After the
+// end (overtime / gap before the next shift) the value goes negative = overdue.
+function _shiftMinutesLeft(cfg, shiftName) {
+  if (/^GAP/i.test(String(shiftName || ""))) return -1;   // between shifts: the last shift is over
+  const s = (cfg || []).find(x => String(x.shift_name || "").toUpperCase() === String(shiftName || "").toUpperCase()
+                                  && x.start_time && x.end_time);
+  if (!s) return null;
+  const now = new Date(Date.now() + _srvSkewMs);
+  const [sh, sm] = String(s.start_time).split(":").map(Number);
+  const [eh, em] = String(s.end_time).split(":").map(Number);
+  let best = null;
+  for (const back of [0, 1]) {                 // the window that started most recently
+    const y = now.getFullYear(), m = now.getMonth(), d = now.getDate() - back;
+    const st = new Date(y, m, d, sh, sm);
+    const en = new Date(y, m, d + (s.crosses_midnight || (eh * 60 + em) <= (sh * 60 + sm) ? 1 : 0), eh, em);
+    if (st <= now && (!best || st > best.st)) best = { st, en };
+  }
+  return best ? Math.round((best.en - now) / 60000) : null;
+}
+const PT_ALERT_MIN = Number(import.meta.env.VITE_PT_ALERT_MIN || 120);   // red + blinking from 2 h before the shift ends (env only for tests)
+
 function _noteServerClock(hdr) {
   const m = String(hdr || "").match(/[A-Z][a-z]{2}, \d{2} [A-Z][a-z]{2} \d{4} \d{2}:\d{2}:\d{2} GMT/);
   const t = m ? Date.parse(m[0]) : NaN;
@@ -61,7 +95,7 @@ function useChartJS(cb, deps = []) {
 }
 
 // Tolerance band around ideal CT (matches Fullscreen.jsx logic exactly).
-const CT_TOL = 0.009;     // > ideal+0.009 = spike,  < ideal-0.009 = fast
+// 2026-12-18: CT_TOL (±0.009 s) replaced by utils/ctTolerance (green up to ideal + 0.1 s)
 // Match Fullscreen STATUS_CLR
 const FS_OK    = "#22c55e";   // RUNNING green
 const FS_BAD   = "#ef4444";   // BREAKDOWN red
@@ -147,13 +181,45 @@ function ctStroke(color) {
 // badge → last-30-day over-target graph, A-shift & B-shift separate, toggle
 // between % and cycle-count).  Data from GET /over-target-history.  Additive.
 // ─────────────────────────────────────────────────────────────────
+// 2026-12-21 — thin condensed font for the bar labels; text width measured once per size so labels fit their bar.
+const OT_FONT = "'Roboto Condensed', 'Arial Narrow', sans-serif-condensed, sans-serif";
+let _otCtx = null;
+function otTextW(txt, px, wt = 400) {
+  try {
+    _otCtx = _otCtx || document.createElement("canvas").getContext("2d");
+    _otCtx.font = `${wt} ${px}px ${OT_FONT}`;
+    return _otCtx.measureText(txt).width;
+  } catch { return String(txt).length * px * 0.5; }
+}
 function OtBars({ title, rows, metric, color = "#f59e0b", onToday }) {
   const data = (rows || []).map(r => ({
-    date: r.date, md: String(r.date || "").slice(5),
+    // 2026-12-21 (operator, panel 30.20): day first, then month (DD-MM)
+    date: r.date, dd: String(r.date || "").slice(8, 10), mm: String(r.date || "").slice(5, 7),
     val: metric === "pct" ? r.pct : r.over,
     over: r.over, total: r.total, pct: r.pct,
   }));
   const maxV = Math.max(1, ...data.map(d => Number(d.val) || 0));
+  // 2026-12-21 — the date stays inside its bar's width: "21-12" on one line when the bar is wide enough,
+  // else day over month ("21" / "12"); the text never runs into the next bar.
+  const rowRef = useRef(null);
+  const [rowW, setRowW] = useState(0);
+  useEffect(() => {
+    const el = rowRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => setRowW(el.clientWidth));
+    ro.observe(el); setRowW(el.clientWidth);
+    return () => ro.disconnect();
+  }, [data.length]);
+  // Date stays one line ("21-12"), thin, as wide as its bar; too narrow to read (< 7 px) -> inclined 45 deg.
+  // The value above each bar: one size for the whole chart, the longest value fits its column.
+  const colW = data.length && rowW ? (rowW - 3 * (data.length - 1)) / data.length : 0;
+  const barW = colW * 0.78;
+  const dFit = barW ? (10 * (barW - 1)) / otTextW("28-12", 10, 400) : 9;
+  const tilt = dFit < 7;
+  const dFs = tilt ? 8 : Math.min(10, dFit);
+  const vTxt = d => (metric === "pct" ? `${d.val}%` : String(d.val));
+  const vMax = Math.max(1, ...data.map(d => otTextW(vTxt(d), 10, 600)));
+  const vFs = colW ? Math.max(6, Math.min(9, (10 * (colW - 3)) / vMax)) : 8;   // a gap between neighbours
   return (
     <div style={{ marginTop: 12 }}>
       <div style={{ fontSize: 11, fontWeight: 800, color, letterSpacing: ".08em", marginBottom: 4 }}>
@@ -164,7 +230,7 @@ function OtBars({ title, rows, metric, color = "#f59e0b", onToday }) {
           No data yet for this shift.
         </div>
       ) : (
-        <div style={{ display: "flex", alignItems: "flex-end", gap: 3, height: 130,
+        <div ref={rowRef} style={{ display: "flex", alignItems: "flex-end", gap: 3, height: 130,
                       paddingTop: 14, borderBottom: "1px solid rgba(255,255,255,0.14)" }}>
           {data.map((d, i) => {
             const isToday = (i === data.length - 1) && typeof onToday === "function";
@@ -177,17 +243,34 @@ function OtBars({ title, rows, metric, color = "#f59e0b", onToday }) {
                    style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column",
                             alignItems: "center", justifyContent: "flex-end", height: "100%",
                             cursor: isToday ? "pointer" : "default" }}>
-                <span style={{ fontSize: 8, color, fontFamily: "monospace", fontWeight: 700, marginBottom: 2 }}>
-                  {metric === "pct" ? `${d.val}%` : d.val}
+                {/* 2026-12-21 — value + bar in their own box above the date, so the tallest bar never pushes its
+                    date out of the chart; every date sits on the same line */}
+                <div style={{ flex: 1, minHeight: 0, width: "100%", display: "flex", flexDirection: "column",
+                              alignItems: "center", justifyContent: "flex-end" }}>
+                <span data-ot-val style={{ fontSize: vFs, color, fontFamily: OT_FONT, fontWeight: 600, marginBottom: 2,
+                               whiteSpace: "nowrap", textAlign: "center", lineHeight: 1.1 }}>
+                  {vTxt(d)}
                 </span>
-                <div style={{ width: "78%", height: `${Math.max(2, (Number(d.val) / maxV) * 100)}%`,
+                <div data-ot-bar style={{ width: "78%", height: `${Math.max(2, (Number(d.val) / maxV) * 85)}%`,
                               background: color, borderRadius: "2px 2px 0 0",
                               opacity: isToday ? 1 : 0.9,
                               outline: isToday ? "2px solid rgba(255,255,255,0.55)" : "none",
                               outlineOffset: isToday ? "1px" : 0 }} />
-                <span style={{ fontSize: 7, color: isToday ? "#ffffff" : "#64748b",
-                               fontWeight: isToday ? 800 : 400, fontFamily: "monospace",
-                               marginTop: 2, whiteSpace: "nowrap" }}>{d.md}</span>
+                </div>
+                {tilt ? (
+                  <div style={{ flex: "0 0 auto", width: "100%", height: 22, position: "relative" }}>
+                    <span data-ot-date style={{ position: "absolute", right: "50%", top: 2, transformOrigin: "100% 0",
+                                   transform: "rotate(-45deg)", fontSize: dFs, lineHeight: 1, whiteSpace: "nowrap",
+                                   color: isToday ? "#ffffff" : "#94a3b8", fontWeight: isToday ? 700 : 400,
+                                   fontFamily: OT_FONT }}>{d.dd}-{d.mm}</span>
+                  </div>
+                ) : (
+                  <span data-ot-date style={{ width: "78%", flex: "0 0 auto", fontSize: dFs, lineHeight: 1.2,
+                                 color: isToday ? "#ffffff" : "#94a3b8", fontWeight: isToday ? 700 : 400,
+                                 fontFamily: OT_FONT, textAlign: "center", marginTop: 2, whiteSpace: "nowrap" }}>
+                    {d.dd}-{d.mm}
+                  </span>
+                )}
               </div>
             );
           })}
@@ -240,7 +323,7 @@ function OtHourlyAvg({ lineId, subId, ideal, D }) {
   return (
     <div style={{ marginTop: 12 }}>
       <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 6 }}>
-        <input type="date" value={curDate}
+        <DateInput value={curDate}
                max={new Date().toLocaleDateString("en-CA")}
                onChange={e => e.target.value && setSel(p => ({ ...p, date: e.target.value, shift: p.shift || curShift }))}
                style={{ padding: "3px 6px", fontSize: 11, borderRadius: 6,
@@ -408,7 +491,9 @@ function OtTable({ cycles, ideal, onVideo, onBack, D, lineId, isMain, machineId,
   // Comment status uses the SAME live cmtMap the COMMENT column renders.
   const _hasCmt   = (c) => !!String(_cmtFor(c) || "").trim();
   // 2026-10-12 — c.ideal = CT of the model that made the cycle (model-timeline lines).
-  const _overRows = (cycles || []).filter(c => c.ct != null && Number(c.ct) > (Number(c.ideal) > 0 ? Number(c.ideal) : ideal));
+  // 2026-12-18 (operator, photo of PIPE_SLIT_CUT ideal 9.4 s: a 9.44 s cycle listed) — over target = CT > ideal + 0.1 s
+  // from 18-12, like the graphs and the count badge (utils/ctTolerance); a past shift's own date keeps its rule.
+  const _overRows = (cycles || []).filter(c => isOverCt(c.ct, Number(c.ideal) > 0 ? Number(c.ideal) : ideal, c.record_date || c._date));
   const _totalOver = _overRows.length;
   const _filledN   = _overRows.filter(_hasCmt).length;
   const _unfilledN = _totalOver - _filledN;
@@ -683,7 +768,7 @@ function OtModal({ data, metric, setMetric, machineName, onClose, D, otCycles, o
             <div style={{ fontSize: 10, color: "#64748b", margin: "2px 0 10px" }}>
               {metric === "avg"
                 ? "Average cycle time per hour = the hour's planned working time (breaks excluded) ÷ parts made in it — an hour at plan reads exactly the ideal CT. Pick a date and shift. Red = slower than ideal, green = at or under ideal. Hover a bar for details."
-                : <>Cycles slower than ideal{data && data.ideal_ct ? ` (${data.ideal_ct}s)` : ""} — A &amp; B shift, toggle % / cycle count. Tap a shift's latest bar for its over-target videos.</>}
+                : <>Cycles slower than ideal{data && data.ideal_ct ? ` (${data.ideal_ct}s; from 18-12-2026 over ${+ctLimit(data.ideal_ct).toFixed(2)}s)` : " + 0.1 s"} — A &amp; B shift, toggle % / cycle count. Tap a shift's latest bar for its over-target videos.</>}
             </div>
             <div style={{ display: "flex", gap: 8, marginBottom: 4 }}>
               {tBtn("pct", "% OVER")}
@@ -706,7 +791,38 @@ function OtModal({ data, metric, setMetric, machineName, onClose, D, otCycles, o
   );
 }
 
-function MachineRow({ machine, idealCt, onPick, onCycleVideo, isMain = false, lossAll, chartReady, lineId, okOverride, ngOverride, shiftName, recordDate }) {
+// 2026-12-09 (operator: "real wali aani chahiye") - a machine's count register can
+// restart in the middle of a shift: LOOP_PIPE_2's bending PLC was switched off and
+// on at 11:53 and its counters came back at 5, so the page showed OK 560 (the old
+// maximum) while 755 parts had been made.  The cycles (in time order) are split
+// wherever the number drops back, each run is counted by the usual rule (its
+// highest number, or its row count when the register runs far past it) and the
+// runs are added up.  One run (no restart) = exactly the earlier figure.
+function seqRuns(arr) {
+  const runs = [];
+  let cur = null, prev = null;
+  (arr || []).forEach((c) => {
+    const s = Number(c.cycle_seq) || 0;
+    if (!cur || (s > 0 && prev != null && s + 2 < prev)) { cur = { rows: [], m: 0 }; runs.push(cur); }
+    cur.rows.push(c);
+    if (s > cur.m) cur.m = s;
+    if (s > 0) prev = s;                 // a row without a number never starts a run
+  });
+  let off = 0;
+  runs.forEach((r) => {
+    r.n = r.rows.length;
+    r.shift = r.m > 0 && r.m <= r.n * 1.5;
+    r.cnt = r.shift ? r.m : r.n;
+    r.off = off;
+    off += r.cnt;
+  });
+  return runs;
+}
+const seqTotal = (runs) => runs.reduce((a, r) => a + r.cnt, 0);
+
+function MachineRow({ machine, idealCt, onPick, onCycleVideo, isMain = false, lossAll, chartReady, lineId, okOverride, ngOverride, shiftName, recordDate, shownName }) {
+  // 18-Nov-2026 — the name as shown (no machine no.); twins numbered by the wall.
+  const nm = shownName || machineOnly(machine.machine_name);
   const _rawCycles = machine.cycles || [];
   // 2026-06-04 — Upper-Rail anti-swap DISPLAY safeguard.  A cycle flagged NG
   // with ~0s CT is a register-mirror PHANTOM (the collector OK<->NG swap
@@ -739,6 +855,11 @@ function MachineRow({ machine, idealCt, onPick, onCycleVideo, isMain = false, lo
   const _seqMaxAll  = allCycles.length ? Math.max(...allCycles.map(c => Number(c.cycle_seq) || 0)) : 0;
   const _seqIsShift = _seqMaxAll > 0 && _seqMaxAll <= allCycles.length * 1.5;
   allCycles.forEach((c, i) => { c._no = _seqIsShift ? c.cycle_seq : i + 1; });
+  // 2026-12-09: after a restart of the count register the OK parts keep the
+  // shift's running number (557 -> 563, not 6) - see seqRuns
+  const _okRuns = seqRuns(allCycles.filter(c => !c.is_ng));
+  if (_okRuns.length > 1)
+    _okRuns.forEach((r) => r.rows.forEach((c, j) => { c._no = r.off + (r.shift ? Number(c.cycle_seq) || 0 : j + 1); }));
   const cycNo = (c) => (c && c._no != null ? c._no : c?.cycle_seq);
   // 2026-05-28 — Operator: "thoda gap kr de ct to ct kuch dikh nhi rha".
   // Window halved (50 → 25) so each cycle gets ~2x horizontal space —
@@ -771,6 +892,24 @@ function MachineRow({ machine, idealCt, onPick, onCycleVideo, isMain = false, lo
 
   const canvasRef = useRef(null);
   const chartRef  = useRef(null);
+  // 2026-11-18 — COMPACT machine row.  On a short screen (a 900 px monitor:
+  // ~70 px per machine row) the chart was only ~22 px tall, too little for
+  // the cycle numbers under it.  Below 90 px the title strip, the slider strip
+  // and the padding get tighter, which gives the chart ~10 px more.  The
+  // Final row and normal TV rows (~100 px) are unchanged.
+  const cardRef = useRef(null);
+  const [compact, setCompact] = useState(false);
+  const _hasCycles = allCycles.length > 0;
+  useEffect(() => {
+    const el = cardRef.current;
+    if (isMain || !el || typeof ResizeObserver === "undefined") { setCompact(false); return undefined; }
+    const ro = new ResizeObserver((ents) => {
+      const h = ents && ents[0] ? ents[0].contentRect.height : el.clientHeight;
+      setCompact(h > 0 && h < 90);
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [isMain, _hasCycles]);
 
   const cycles  = allCycles.slice(winStart, winStart + WIN);
   const maxWin  = Math.max(0, allCycles.length - WIN);
@@ -883,12 +1022,15 @@ function MachineRow({ machine, idealCt, onPick, onCycleVideo, isMain = false, lo
               const a = cycles[seg.p0DataIndex]?.ct;
               const b = cycles[seg.p1DataIndex]?.ct;
               if (a == null || b == null) return "transparent";
-              const iA = idealOf(cycles[seg.p0DataIndex]);
-              const iB = idealOf(cycles[seg.p1DataIndex]);
-              const aUp = a > iA + CT_TOL;
-              const bUp = b > iB + CT_TOL;
-              const aDn = a < iA - CT_TOL;
-              const bDn = b < iB - CT_TOL;
+              // 2026-12-18 (operator): green up to ideal + 0.1 s (from 18-12), red above — no amber band at
+              // the ideal any more; iA / iB = the limits (the gradient's crossing point)
+              const cA = cycles[seg.p0DataIndex], cB = cycles[seg.p1DataIndex];
+              const iA = ctLimit(idealOf(cA), cA?.record_date || cA?._date);
+              const iB = ctLimit(idealOf(cB), cB?.record_date || cB?._date);
+              const aUp = isOverCt(a, idealOf(cA), cA?.record_date || cA?._date);
+              const bUp = isOverCt(b, idealOf(cB), cB?.record_date || cB?._date);
+              const aDn = !aUp;
+              const bDn = !bUp;
               if (aUp && bUp) return `${FS_BAD}cc`;
               if (aDn && bDn) return `${FS_OK}cc`;
               if (!aUp && !aDn && !bUp && !bDn) return "rgba(245,158,11,0.85)";
@@ -936,11 +1078,22 @@ function MachineRow({ machine, idealCt, onPick, onCycleVideo, isMain = false, lo
     // more "Math.max(..., observed_max)" — outliers stay clamped, the
     // normal-cycle resolution stays readable.
     const yMax = Y_CAP;
+    // 2026-11-18 — cycle numbers on EVERY machine row (operator: "final
+    // machine graph pr cycle count hai baki machine ke cycle mai kyu nahi").
+    // They are the x-axis ticks.  A machine row's chart is short (48 px on a
+    // 1080p TV, ~22 px on a 900 px screen) and the axis gets at most half of
+    // it, so the 8-px tick marks + paddings pushed the numbers off the bottom
+    // (cut in half on the TV, gone on smaller screens).  Machine rows now drop
+    // the tick marks and size the numbers to the room there is.  The Final
+    // row keeps its look.
+    const _chH   = canvasRef.current?.clientHeight || 0;
+    const _short = !isMain && _chH > 0 && _chH < 44;
+    const xFont  = isMain || _chH >= 44 ? 11 : _chH >= 32 ? 10 : 9;
     const options = {
       responsive: true,
       maintainAspectRatio: false,
       animation: false,
-      layout: { padding: { top: 12, bottom: 2, left: 4, right: 8 } },
+      layout: { padding: { top: _short ? 9 : 12, bottom: isMain ? 2 : 0, left: 4, right: 8 } },
       // 2026-05-18-r5 — `intersect:false, mode:"index"` so a click
       // ANYWHERE along an X-column opens that cycle's video.  Previous
       // `intersect:true` required pixel-perfect hit on a 4-6px dot,
@@ -1016,8 +1169,7 @@ function MachineRow({ machine, idealCt, onPick, onCycleVideo, isMain = false, lo
                 `Status:  ${status}`,
                 `CT:      ${Number(cy.ct).toFixed(2)}s`,
                 `Time:    ${ts_s}`,
-                `tap for video`,
-              ];
+              ];   // 18-Nov-2026: "tap for video" hint removed (operator)
             },
           },
           // 2026-05-27 — NG cycles get a red tooltip box (matches the
@@ -1055,10 +1207,12 @@ function MachineRow({ machine, idealCt, onPick, onCycleVideo, isMain = false, lo
           // so operator can read part serial numbers from a distance.
           ticks: {
             color: "#e2e8f0",
-            font: { size: 11, weight: "bold", family: "monospace" },
+            font: isMain ? { size: 11, weight: "bold", family: "monospace" }
+                         : { size: xFont, weight: "bold", family: "monospace", lineHeight: 1 },
             maxRotation: 0, autoSkipPadding: 14,
+            padding: isMain ? 3 : 1,
           },
-          grid: { color: "rgba(255,255,255,0.04)" },
+          grid: { color: "rgba(255,255,255,0.04)", drawTicks: isMain },
         },
         y: {
           beginAtZero: false,
@@ -1150,7 +1304,7 @@ function MachineRow({ machine, idealCt, onPick, onCycleVideo, isMain = false, lo
       // plugin's very first draw also sees fresh data, not closure.
       chartRef.current._cyclesRef = cycles;
     }
-  }, [cycles, idealCt, chartReady]);
+  }, [cycles, idealCt, chartReady, compact]);
 
   // Destroy chart on unmount to avoid memory leak between line reloads
   useEffect(() => () => {
@@ -1167,7 +1321,7 @@ function MachineRow({ machine, idealCt, onPick, onCycleVideo, isMain = false, lo
         display: "flex", alignItems: "center", justifyContent: "center",
         color: textMut, fontSize: 14,
       }}>
-        {machine._label || machine.machine_name} — no cycles this shift yet
+        {machine._label || nm} — no cycles this shift yet
       </div>
     );
   }
@@ -1195,20 +1349,21 @@ function MachineRow({ machine, idealCt, onPick, onCycleVideo, isMain = false, lo
 
   return (
     <div
+      ref={cardRef}
       style={{
         background: card,
         border: `1px solid ${border}`,
         borderRadius: 6,
-        padding: "4px 6px 2px",
+        padding: compact ? "2px 6px 0" : "4px 6px 2px",
         height: "100%",
         display: "flex", flexDirection: "column",
         position: "relative",
         overflow: "hidden",
       }}
     >
-      {/* Header strip */}
-      <div style={{ display: "flex", alignItems: "center",
-                    justifyContent: "space-between", height: 22,
+      {/* Header strip — 27-Nov: on a phone the name gets its own line (wl-chdr, index.html) */}
+      <div className="wl-chdr" style={{ display: "flex", alignItems: "center",
+                    justifyContent: "space-between", height: compact ? 18 : 22,
                     padding: "0 6px",
                     // 2026-08-06 — positioning context for the centred LOSS
                     // chip below, so it sits dead-centre of the row instead of
@@ -1227,13 +1382,11 @@ function MachineRow({ machine, idealCt, onPick, onCycleVideo, isMain = false, lo
           color: text,
           letterSpacing: ".02em",
         }}>
+          {/* 18-Nov-2026 (operator): "M-n · name" — the machine no. dropped
+              from the name (M-n stays), no "(tap dot for video)" hint. */}
           {isMain
-            ? `★ ${machine._label || machine.machine_name}`
-            : `M-${machine.machine_seq || "?"} · ${machine.machine_name}`}
-          <span style={{ marginLeft: 8, fontSize: 9, fontWeight: 700,
-                          color: textMut, letterSpacing: ".05em" }}>
-            (tap dot for video)
-          </span>
+            ? `★ ${machine._label || nm}`
+            : `M-${machine.machine_seq || "?"} · ${nm}`}
         </div>
 
         {/* 2026-08-07 — the Total Loss pill used to sit here, centred in the
@@ -1254,14 +1407,13 @@ function MachineRow({ machine, idealCt, onPick, onCycleVideo, isMain = false, lo
             // register carries a previous shift's count (>> this shift's real
             // cycle count) show the real count.  NG = D102 register.  Sub-machines
             // use cycle_seq (= their own D-register, per-shift, auto-reset).
-            const _okCy = allCycles.filter(c => !c.is_ng);
             const _ngCy = allCycles.filter(c => c.is_ng);
-            const _maxSeq   = (arr) => arr.length ? Math.max(...arr.map(x => Number(x.cycle_seq) || 0)) : 0;
-            const _seqCount = (arr) => { const m = _maxSeq(arr); return (m > 0 && m <= arr.length * 1.5) ? m : arr.length; };
-            const _mainOk = _seqCount(_okCy);
-            const okN = !isMain ? _seqCount(_okCy)
+            // 2026-12-09: counted across a restart of the count register (seqRuns)
+            const _mainOk = seqTotal(_okRuns);
+            const okN = !isMain ? _mainOk
                       : (okOverride == null ? _mainOk
-                         : ((okOverride - _mainOk) > 200 ? _mainOk : okOverride));
+                         : ((okOverride - _mainOk) > 200 ? _mainOk
+                            : (_okRuns.length > 1 && okOverride < _mainOk ? _mainOk : okOverride)));
             // Sub-machine NG (alarm) is recorded with ct=0 — the NG poller logs
             // the ng_bit event, it doesn't measure a cycle time — so the chart's
             // 0s-phantom filter (ct<0.1) wrongly dropped EVERY real sub NG and
@@ -1269,8 +1421,8 @@ function MachineRow({ machine, idealCt, onPick, onCycleVideo, isMain = false, lo
             // real alarms show on every machine/line; the chart still hides the
             // 0s points (allCycles).  Main keeps its PLC-register ngOverride.
             const _rawNgCy = _rawCycles.filter(c => c.is_ng);
-            const ngN = !isMain ? _seqCount(_rawNgCy)
-                      : (ngOverride != null ? ngOverride : _seqCount(_rawNgCy));
+            const ngN = !isMain ? seqTotal(seqRuns(_rawNgCy))
+                      : (ngOverride != null ? ngOverride : seqTotal(seqRuns(_rawNgCy)));
             return (
               <span style={{ fontSize: 10, fontWeight: 700, color: textMut,
                               fontFamily: "monospace" }}>
@@ -1312,12 +1464,14 @@ function MachineRow({ machine, idealCt, onPick, onCycleVideo, isMain = false, lo
             is already loaded for the graph — no API / collector / DB touch.
             pointerEvents:none so dot-tap (video) + panel-open pass through. */}
         {(() => {
-          const over  = allCycles.filter(c => c.ct != null && c.ct > idealOf(c)).length;
+          const over  = allCycles.filter(c => isOverCt(c.ct, idealOf(c), c.record_date || c._date)).length;   // 2026-12-18: + 0.1 s
           // 2026-06-06 — denominator = the SAME register-pinned per-shift cycle
           // count as the OK/NG tags (MAX cycle_seq), for main + subs alike, so
           // "of N" always matches the OK/NG / slider count.
           const _allMax = allCycles.length ? Math.max(...allCycles.map(c => Number(c.cycle_seq) || 0)) : 0;
-          const total = (_allMax > 0 && _allMax <= allCycles.length * 1.5) ? _allMax : allCycles.length;
+          const total = _okRuns.length > 1                // 2026-12-09: across a register restart
+            ? seqTotal(_okRuns) + allCycles.filter(c => c.is_ng).length
+            : ((_allMax > 0 && _allMax <= allCycles.length * 1.5) ? _allMax : allCycles.length);
           const pct   = total ? Math.round((over / total) * 100) : 0;
           return (
             <div
@@ -1344,7 +1498,7 @@ function MachineRow({ machine, idealCt, onPick, onCycleVideo, isMain = false, lo
         {otModal && createPortal(
           <OtModal
             data={otModal} metric={otMetric} setMetric={setOtMetric}
-            machineName={machine._label || machine.machine_name || (isMain ? "Final Inspection" : "Machine")}
+            machineName={machine._label || nm || (isMain ? "Final Inspection" : "Machine")}
             onClose={() => setOtModal(null)} D={D}
             otCycles={allCycles} otIdeal={idealCt} shiftName={shiftName} recordDate={recordDate}
             lossSeconds={lossSec}
@@ -1361,8 +1515,8 @@ function MachineRow({ machine, idealCt, onPick, onCycleVideo, isMain = false, lo
           slider so dragging it doesn't accidentally open the panel.       */}
       {maxWin > 0 && (
         <div onClick={e => e.stopPropagation()}
-              style={{ padding: "2px 8px 0", display: "flex", alignItems: "center",
-                       gap: 8, height: 16 }}>
+              style={{ padding: compact ? "0 8px" : "2px 8px 0", display: "flex", alignItems: "center",
+                       gap: 8, height: compact ? 12 : 16 }}>
           <span style={{ fontSize: 9, color: textMut, fontFamily: "monospace",
                           width: 32, textAlign: "right" }}>
             #{cycNo(allCycles[winStart])}
@@ -1387,7 +1541,7 @@ function MachineRow({ machine, idealCt, onPick, onCycleVideo, isMain = false, lo
             disabled={sticky && winStart === maxWin}
             style={{
               fontSize: 9, fontWeight: 700,
-              padding: "1px 6px", borderRadius: 3,
+              padding: compact ? "0 6px" : "1px 6px", borderRadius: 3, lineHeight: compact ? "11px" : undefined,
               border: `1px solid ${sticky ? "rgba(34,197,94,.4)" : border}`,
               background: sticky ? "rgba(34,197,94,.12)" : "transparent",
               color: sticky ? okClr : textSub, cursor: "pointer",
@@ -1592,21 +1746,38 @@ export default function WallboardLeft() {
       .catch(() => { /* keep last known list on transient errors */ });
     return () => { alive = false; };
   }, [lineId]);
-  // 2026-10-08 — pending breakdown slips of this line (operator: "supervisor
-  // dashboard me upar number, click pe kaun si slip pending aur kab se").
-  // Polled every minute; the header pill opens the list.
-  const [bdPend, setBdPend] = useState(null);
-  const [bdOpen, setBdOpen] = useState(false);
+  // 2026-11-19 — Control Board "Pending Tasks" of this line (operator: "supervisor
+  // dashboard me Pending Task ka ek button"): the header pill shows the count,
+  // a click opens the list (category tiles, zone / line filters).
+  const [ptTotal, setPtTotal] = useState(null);
+  // 2026-11-25 — date + shift of each open task (the blink counts only the
+  // tasks of the running shift)
+  const [ptWhen, setPtWhen] = useState([]);
+  const [ptOpen, setPtOpen] = useState(false);
+  const [shiftCfg, setShiftCfg] = useState([]);
+  const [, setPtTick] = useState(0);
+  useEffect(() => {                            // the line's shift windows, once per line
+    if (!lineId) return;
+    let alive = true;
+    const t = (typeof window !== "undefined" && sessionStorage.getItem("mes_token")) || "";
+    axios.get(`/api/config/shifts/${lineId}`, { headers: t ? { Authorization: `Bearer ${t}` } : {}, timeout: 20000 })
+      .then(r => { if (alive) setShiftCfg(Array.isArray(r.data) ? r.data : []); })
+      .catch(() => { /* no shift times → the pill just stays as it is */ });
+    return () => { alive = false; };
+  }, [lineId]);
+  useEffect(() => {                            // re-check the time left every 30 s
+    const t = setInterval(() => setPtTick(x => x + 1), 30000);
+    return () => clearInterval(t);
+  }, []);
   useEffect(() => {
     if (!lineId) return;
     let alive = true;
-    const load = () => {
-      const _tok = (typeof window !== "undefined" && sessionStorage.getItem("mes_token")) || "";
-      axios.get(`/api/prod-breakdown-slips/line-pending?line_id=${lineId}`,
-                { headers: _tok ? { Authorization: `Bearer ${_tok}` } : {} })
-        .then(r => { if (alive) setBdPend(r.data || null); })
-        .catch(() => { /* keep the last count on a transient error */ });
-    };
+    const load = () => fetchPendingTasks({ lineId, maxAge: 30000 })
+      .then(r => { if (alive) {
+        setPtTotal(r?.total ?? 0);
+        setPtWhen((r?.items || []).map(i => [String(i.date || "").slice(0, 10), String(i.shift || "").toUpperCase()]));
+      } })
+      .catch(() => { /* keep the last count on a transient error */ });
     load();
     const t = setInterval(load, 60000);
     return () => { alive = false; clearInterval(t); };
@@ -1928,6 +2099,13 @@ export default function WallboardLeft() {
     ? (_ownLabel ? { ...data.main, _label: _ownLabel } : data.main) : null), [data, _ownLabel]);
   // Combined list: main row FIRST, then sub-machines
   const allRows    = mainRow ? [mainRow, ...subs] : subs;
+  // 18-Nov-2026 (operator) — each row's name as shown: machine name only, the
+  // machine no. dropped; two machines with one name are numbered 1, 2.
+  const _shownList = shownNames(allRows);
+  const shownName  = {};
+  allRows.forEach((r, i) => { shownName[String(r.sub_id || 0)] = _shownList[i]; });
+  const rowName    = (r) => (!r ? "" : r._line_id ? machineOnly(r.machine_name)
+                             : (shownName[String(r.sub_id || 0)] || machineOnly(r.machine_name)));
   // YWD/2UA: the zone's other machines after this line's own rows.
   const zoneRows   = useMemo(() => zoneIds.map(id => {
     const zd = zoneCyc[id];
@@ -1951,7 +2129,7 @@ export default function WallboardLeft() {
   const lossBreakdown = allRows
     .filter(m => m.plan_loss_seconds != null || m.loss_seconds != null)
     .map(m => ({
-      name: String(m.machine_name || "").trim() || `M-${m.machine_seq}`,
+      name: rowName(m) || `M-${m.machine_seq}`,
       loss: Number(m.plan_loss_seconds != null ? m.plan_loss_seconds : m.loss_seconds),
       isMain: !!m.is_main,
       byPlan: m.plan_loss_seconds != null,
@@ -2001,85 +2179,9 @@ export default function WallboardLeft() {
           Trigger hidden; opened by the header-logo click below via the
           "tbdi:open-nav" window event. */}
       {createPortal(<SlideNav hideTrigger raise />, document.body)}
-      {/* 2026-10-08 — pending breakdown slips list (header B/D SLIPS pill).
-          Portal for the same reason as SlideNav: the wall may be rotated. */}
-      {bdOpen && createPortal((() => {
-        const slips = bdPend?.slips || [];
-        const fmtAge = (m) => m == null ? "—"
-          : m >= 1440 ? `${Math.floor(m / 1440)}d ${Math.floor((m % 1440) / 60)}h`
-          : m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m}m`;
-        const hhmm = (iso) => iso ? String(iso).replace("T", " ").slice(5, 16) : "—";
-        const groups = [];
-        for (const s of slips) {
-          const k = `${s.slip_date || (s.bd_start || "").slice(0, 10)} · ${s.shift || "—"} SHIFT`;
-          let g = groups.find(x => x.k === k);
-          if (!g) { g = { k, items: [] }; groups.push(g); }
-          g.items.push(s);
-        }
-        return (
-          <div onClick={() => setBdOpen(false)}
-               style={{ position: "fixed", inset: 0, background: "rgba(2,6,23,.6)", zIndex: 10050,
-                        display: "flex", alignItems: "flex-start", justifyContent: "center",
-                        padding: "6vh 12px", overflowY: "auto" }}>
-            <div onClick={e => e.stopPropagation()}
-                 style={{ width: "100%", maxWidth: 760, background: card, color: text,
-                          border: `1px solid ${border}`, borderRadius: 12,
-                          boxShadow: "0 20px 60px rgba(0,0,0,.5)", overflow: "hidden" }}>
-              <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "12px 16px",
-                            borderBottom: `1px solid ${border}` }}>
-                <strong style={{ fontSize: 15 }}>Pending breakdown slips</strong>
-                <span style={{ fontSize: 12, color: textMut }}>{summary?.kpi?.line_name || ""} · {slips.length}</span>
-                <span style={{ marginLeft: "auto", fontSize: 11, color: textMut }}>
-                  Locks {(() => { const g = bdPend?.grace_min ?? 180; return g % 60 === 0 ? `${g / 60} h` : `${g} min`; })()} after the shift ends
-                </span>
-                <button onClick={() => setBdOpen(false)}
-                  style={{ border: "none", background: "transparent", color: textMut, fontSize: 20,
-                           cursor: "pointer", lineHeight: 1 }}>×</button>
-              </div>
-              {slips.length === 0 && (
-                <div style={{ padding: 18, color: textMut, fontSize: 13 }}>No breakdown slip pending for this line.</div>
-              )}
-              {groups.map(g => (
-                <div key={g.k}>
-                  <div style={{ padding: "8px 16px", fontSize: 11, fontWeight: 800, letterSpacing: ".06em",
-                                color: textSub, background: D ? "#0a1322" : "#f1f5f9" }}>
-                    {g.k} · {g.items.length}
-                  </div>
-                  {g.items.map(s => (
-                    <div key={`${s.src}-${s.id}`}
-                         style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap",
-                                  padding: "10px 16px", borderTop: `1px solid ${border}`, fontSize: 13 }}>
-                      <strong>#{s.id}</strong>
-                      <span style={{ minWidth: 0, flex: "1 1 220px" }}>
-                        {s.machine_name || s.machine_no || "—"}
-                        <span style={{ color: textMut }}> · {s.src === "toolroom" ? "Tool Room" : "Maintenance"}</span>
-                      </span>
-                      <span style={{ color: textSub }}>B/D start {hhmm(s.bd_start)}</span>
-                      <span style={{ color: s.pending_min >= 60 ? badClr : warnClr, fontWeight: 800 }}>
-                        pending {fmtAge(s.pending_min)}
-                      </span>
-                      {s.locked && (
-                        <span title={`Window closed ${hhmm(s.fill_deadline)}`}
-                              style={{ fontSize: 11, fontWeight: 800, color: badClr,
-                                       border: `1px solid ${badClr}55`, borderRadius: 99, padding: "1px 8px" }}>
-                          🔒 Locked
-                        </span>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              ))}
-              <div style={{ padding: "10px 16px", borderTop: `1px solid ${border}`, display: "flex", justifyContent: "flex-end" }}>
-                <button onClick={() => window.open("/prod-breakdown-slip", "_blank")}
-                  style={{ fontSize: 12, fontWeight: 800, padding: "6px 14px", borderRadius: 8, cursor: "pointer",
-                           background: "#2563eb", color: "#fff", border: "1px solid #2563eb" }}>
-                  Open Breakdown Slip page
-                </button>
-              </div>
-            </div>
-          </div>
-        );
-      })(), document.body)}
+      {ptOpen && createPortal(
+        <PendingTasks lineId={lineId} onClose={() => setPtOpen(false)}
+                      theme={{ D, card, text, textMut, textSub, border, badClr, warnClr }} />, document.body)}
       {/* Header bar — 2026-05-18-r13 — Rebuilt to match Fullscreen.jsx
           header style (operator spec: "second screenshot wale me
           light dark ka option nhi aaya or ye line 2 kya h same head
@@ -2147,9 +2249,9 @@ export default function WallboardLeft() {
                         setLoopMenuOpen(false);
                         if (isCurrent) return;
                         // Preserve the Supervisor view and full-reload for fresh
-                        // line state. line_code resolves via resolve-ref.
+                        // line state. The line NAME resolves via resolve-ref (16-Nov-2026: no line code in the address).
                         const ref = encodeURIComponent(
-                          String(l.line_code || l.line_name || l.id).trim().replace(/\s+/g, "-"));
+                          String(l.line_name || l.line_code || l.id).trim().replace(/\s+/g, "-"));
                         const p = window.location.pathname;
                         const dest = p.endsWith("/MANAGEMENT")        ? `/${ref}/MANAGEMENT`
                                    : p.startsWith("/wallboard/left/")  ? `/wallboard/left/${l.id}`
@@ -2208,7 +2310,8 @@ export default function WallboardLeft() {
                          TOOLROOM: "#ec4899", QUALITY_ISSUE: "#f97316",
                          MATERIAL_WAIT: "#eab308", MODEL_SETUP: "#3b82f6",
                          SETUP: "#3b82f6", OTHER_LOSS: "#a855f7",
-                         CHANGE_OVER: "#06b6d4", BREAK: "#7dd3fc", IDLE: "#94a3b8" };
+                         CHANGE_OVER: "#06b6d4", BREAK: "#7dd3fc", IDLE: "#94a3b8",
+                         "SHIFT CLOSED": "#f97316" };
             const sc = SC[st] || warnClr;
             return (
               <span title={summary?.kpi?.andon_calls ? `Andon: ${summary.kpi.andon_calls}` : undefined}
@@ -2224,25 +2327,45 @@ export default function WallboardLeft() {
             );
           })()}
 
-          {/* 2026-10-08 — pending breakdown slips of this line; click = list */}
-          {bdPend && (() => {
-            const n = bdPend.count || 0;
-            const late = (bdPend.slips || []).filter(s => s.locked).length;
-            const c = n ? badClr : textMut;
+          {/* 2026-11-27 (operator: "Supervisor dashboard se b/d slip wala button remove kar de") —
+              the B/D SLIPS pill, its list and its once-a-minute poll are removed. */}
+
+          {/* 2026-11-19 — Control Board pending tasks of this line; click = list.
+              From 2 h before the shift ends an open task turns the pill red and it blinks.
+              2026-11-25 (operator: "blink sirf shift end tak, same shift ke task ke liye;
+              shift ke baad bas list me dikhe, next day blink na kare") — only the tasks
+              of the RUNNING shift (production date + shift) count for the red blink,
+              and only until the shift ends; older open tasks stay in the count and the
+              list (amber, no blink). */}
+          {ptTotal != null && (() => {
+            const left = ptTotal ? _shiftMinutesLeft(shiftCfg, shiftName) : null;
+            const curDate = String(data?.record_date || "").slice(0, 10);
+            const curShift = String(shiftName || "").toUpperCase();
+            const ptShift = curDate ? ptWhen.filter(([d, sh]) => d === curDate && sh === curShift).length : 0;
+            const urgent = ptShift > 0 && left != null && left >= 0 && left <= PT_ALERT_MIN;
+            const leftTxt = left == null || left < 0 ? ""
+              : `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")} left`;
             return (
-              <button onClick={() => setBdOpen(true)}
-                title={n ? `${n} breakdown slip(s) pending — click for the list` : "No breakdown slip pending"}
+              <button onClick={() => setPtOpen(true)}
+                title={!ptTotal ? "No Control Board task pending"
+                  : urgent ? `${ptTotal} Control Board task(s) pending, ${ptShift} of this shift — the shift ends in ${Math.floor(left / 60)} h ${left % 60} min; click for the list`
+                  : `${ptTotal} Control Board task(s) pending — click for the list`}
                 style={{ fontSize: 11, fontWeight: 800, padding: "3px 10px", borderRadius: 99,
                          cursor: "pointer", whiteSpace: "nowrap",
-                         background: n ? `${badClr}18` : "transparent",
-                         border: `1px solid ${n ? `${badClr}66` : border}`, color: c,
+                         background: urgent ? badClr : ptTotal ? `${warnClr}18` : "transparent",
+                         border: `1px solid ${urgent ? badClr : ptTotal ? `${warnClr}66` : border}`,
+                         color: urgent ? "#fff" : ptTotal ? warnClr : textMut,
+                         boxShadow: urgent ? `0 0 10px ${badClr}aa` : "none",
+                         animation: urgent ? "ptBlink 1s ease-in-out infinite" : "none",
                          display: "inline-flex", alignItems: "center", gap: 6 }}>
-                <span style={{ fontSize: 9, opacity: .8, textTransform: "uppercase", letterSpacing: ".06em" }}>B/D Slips</span>
-                <strong style={{ fontSize: 13 }}>{n}</strong>
-                {late > 0 && <span style={{ fontSize: 9, fontWeight: 800 }}>🔒 {late}</span>}
+                <span style={{ fontSize: 9, opacity: .85, textTransform: "uppercase", letterSpacing: ".06em" }}>Pending Tasks</span>
+                <strong style={{ fontSize: 13 }}>{ptTotal}</strong>
+                {urgent && <span style={{ fontSize: 9.5, fontWeight: 800 }}>⏱ {leftTxt}</span>}
               </button>
             );
           })()}
+          {/* 2026-12-10 — 4M pending (only while the line has some): tap → the 4M list */}
+          <FourMPill lineId={lineId} dark={D} />
 
           {/* 2026-05-18-r14 — "MACHINE Final Inspection" pill removed
               per operator spec: "ye final inspection kha se aa gyi".
@@ -2320,6 +2443,10 @@ export default function WallboardLeft() {
             {`${String(now.getHours()).padStart(2,"0")}:${String(now.getMinutes()).padStart(2,"0")}:${String(now.getSeconds()).padStart(2,"0")}`}
           </span>
 
+          {/* 2026-11-22 — LAN app: Refresh here, in the header (renders nothing on the website); the fixed corner copy
+              (App.jsx) sat on the MODEL pill (portrait) / 9:16 + Fullscreen (landscape). */}
+          <LanRefreshSlot tone={D ? "dark" : "light"}
+                          style={{ height: 24, padding: "0 9px", fontSize: 11, borderRadius: 4 }} />
           {/* 2026-05-18-r13 — LIGHT/DARK toggle.  No actual theme
               refactor of the chart rows yet (they stay dark for
               operator-eye comfort on the 65" TV) — but the button is
@@ -2363,6 +2490,7 @@ export default function WallboardLeft() {
       </div>
       {/* Live-indicator pulse keyframes (Wallboard scope). */}
       <style>{`@keyframes wbPulse { 0%,100% { opacity:1; } 50% { opacity:.3; } }
+        @keyframes ptBlink { 0%,100% { opacity:1; } 50% { opacity:.3; } }
         @keyframes wbShimmer { 0% { transform: translateX(-100%); } 100% { transform: translateX(100%); } }
         @keyframes wbFadeIn { from { opacity:0; } to { opacity:1; } }
         @keyframes wbSlide { 0% { transform: translateX(-115%); } 100% { transform: translateX(265%); } }
@@ -2393,6 +2521,7 @@ export default function WallboardLeft() {
                     minHeight: 0,
                   }}>
               <MachineRow machine={m}
+                          shownName={rowName(m)}
                           lossAll={m._line_id
                             ? [{ name: m._label, isMain: true,
                                  loss: Number(m.plan_loss_seconds != null ? m.plan_loss_seconds : m.loss_seconds) || 0,
@@ -2468,12 +2597,14 @@ export default function WallboardLeft() {
               <div style={{ fontSize: 13, fontWeight: 800, color: text,
                             letterSpacing: ".02em" }}>
                 <span style={{ color: videoCycle.isMain ? "#60a5fa" : "#fbbf24" }}>
+                  {/* 18-Nov-2026 (operator): M-n stays, the machine no. is dropped from the name */}
                   {videoCycle.isMain
-                    ? `★ ${videoCycle.machine._label || "Final Inspection"}`
+                    ? `★ ${videoCycle.machine._label || rowName(videoCycle.machine) || "Final Inspection"}`
                     : `M-${videoCycle.machine.machine_seq||"?"}`}
                 </span>
-                <span style={{ color: textMut, margin: "0 8px" }}>·</span>
-                {videoCycle.machine.machine_name}
+                {(!videoCycle.isMain || videoCycle.machine._label) && rowName(videoCycle.machine) && (
+                  <><span style={{ color: textMut, margin: "0 8px" }}>·</span>{rowName(videoCycle.machine)}</>
+                )}
                 <span style={{ color: textMut, margin: "0 8px" }}>·</span>
                 Cycle #{videoCycle.cy._no ?? videoCycle.cy.cycle_seq}
                 <span style={{ color: textMut, margin: "0 8px" }}>·</span>
@@ -2845,7 +2976,7 @@ export default function WallboardLeft() {
             {videoCycle.isMain && (
               <CycleCommentsPanel
                 lineId={videoCycle.lineId || lineId}
-                machineName="Final Inspection"
+                machineName={data?.main?.machine_name || "Final Inspection"}
                 /* 2026-06-05 — Key = cycle_seq + the cycle's DATE to MATCH
                    Fullscreen exactly AND stop a PAST day's cycle #N notes from
                    showing on today's cycle #N (cycle_seq resets daily).  Both
@@ -2896,6 +3027,7 @@ export default function WallboardLeft() {
                   partCode={synthPC}
                   machineId={machineId}
                   machineName={videoCycle.machine.machine_name}
+                  shownName={rowName(videoCycle.machine)}
                   isNg={!!videoCycle.cy.is_ng}
                   border={border}
                   text={text}
@@ -3347,7 +3479,7 @@ function MicDictateButton({ value = "", onChange, size = 34 }) {
 }
 
 function WbCycleRemarkPanel({
-  lineId, partCode, machineId, machineName, isNg,
+  lineId, partCode, machineId, machineName, shownName, isNg,
   border, text, textSub, textMut, bgDeep,
 }) {
   const [existing, setExisting] = useState(null);
@@ -3424,10 +3556,10 @@ function WbCycleRemarkPanel({
         marginBottom: 8, fontSize: 11, fontWeight: 800,
         color: accent, letterSpacing: ".08em",
       }}>
-        <span>{isNg ? "⚠ Alarm" : "📝 OK"} CYCLE REMARK · {machineName}</span>
+        <span>{isNg ? "⚠ Alarm" : "📝 OK"} CYCLE REMARK · {shownName || machineOnly(machineName)}</span>
         <span style={{ color: textMut, fontWeight: 600 }}>
           {existing && existing.updated_at
-            ? "last: " + new Date(existing.updated_at).toLocaleString("en-IN")
+            ? "last: " + fmtDateTime(existing.updated_at, { sec: true })
             : "no remark yet"}
         </span>
       </div>
@@ -3443,8 +3575,8 @@ function WbCycleRemarkPanel({
           onChange={e => setDraft(e.target.value)}
           suggestions={suggestions}
           placeholder={isNg
-            ? `Why did this part raise an Alarm at ${machineName}?  (e.g., "jig wear caused misalign", "operator missed torque")`
-            : `Any note about this OK cycle at ${machineName}?  (optional — usually leave blank)`}
+            ? `Why did this part raise an Alarm at ${shownName || machineOnly(machineName)}?  (e.g., "jig wear caused misalign", "operator missed torque")`
+            : `Any note about this OK cycle at ${shownName || machineOnly(machineName)}?  (optional — usually leave blank)`}
           rows={3}
           style={{
             flex: 1, padding: 8, borderRadius: 6,

@@ -11,6 +11,9 @@ import { useAuth } from "../context/AuthContext";
 import PageTopbar from "../components/PageTopbar";
 import AIAssistant from "../components/AIAssistant";
 import ShiftRollup from "../components/ShiftRollup";
+import DateInput from "../components/DateInput";
+import { fmtDateTime } from "../utils/dateFmt";
+import { ctLimit } from "../utils/ctTolerance";   // 2026-12-18: over target = CT above ideal + 0.1 s
 
 // Roles that get the COMPILED roll-up module (multi-line / zone totals +
 // historical + download).  Operator + leader keep the per-line view only.
@@ -127,7 +130,7 @@ function SlideToClose({ onConfirm, disabled }) {
 }
 
 export default function ShiftCompile() {
-  const { token, user, canAccessModule } = useAuth();
+  const { token, user, canAccess, canAccessModule } = useAuth();
   const [alarmVid, setAlarmVid] = useState(null);   // NG part {cycle_seq, part_code} → clip modal
   const [lines, setLines]   = useState([]);
   const [zoneSel, setZoneSel] = useState("");
@@ -251,7 +254,10 @@ export default function ShiftCompile() {
     try {
       const r = await api.post("/api/shift-compile/close",
         { line_id: Number(lineId), record_date: date, shift_name: detail.shift_name }, token);
-      flash(r.on_time ? "Shift closed — on time ✓" : "Shift closed (late)", r.on_time ? "ok" : "warn");
+      // 2026-12-01: a close while the shift is still running = the line stopped there
+      if (r.stopped) flash("Shift closed: line stopped now. Plan, losses and man-hours use the run time; "
+                           + "if the line makes parts again, the shift reopens by itself.", "ok");
+      else flash(r.on_time ? "Shift closed — on time ✓" : "Shift closed (late)", r.on_time ? "ok" : "warn");
       await loadDetail(); await loadOv();
     } catch (e) { flash("Close failed: " + (e.message || "error"), "err"); }
     finally { setSaving(false); }
@@ -359,7 +365,7 @@ export default function ShiftCompile() {
 
       {/* date + shift filter (drives the status board) */}
       <div style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "center", margin: "14px 0 8px" }}>
-        <input type="date" value={date} onChange={e => setDate(e.target.value)} style={inp} />
+        <DateInput value={date} onChange={e => setDate(e.target.value)} style={inp} />
         <span style={{ fontSize: 12, fontWeight: 700, color: "#64748b", marginLeft: 4 }}>SHIFT</span>
         {boardShiftOpts.map(s => (
           <button key={s.shift_name} onClick={() => setBoardShift(s.shift_name)} style={pill(boardShift === s.shift_name)}>{s.label}</button>
@@ -537,7 +543,7 @@ export default function ShiftCompile() {
             {[["Breakdown", "breakdown", "#dc2626"], ["Speed", "speed", "#2563eb"],
               ["Quality", "quality", "#7c3aed"], ["Material", "material", "#0e7490"],
               ["Setup", "setup", "#b45309"], ["Change-over", "change_over", "#0891b2"],
-              ["Others", "others", "#64748b"]].map(([lbl, k, c]) => {
+              ["Others", "others", "#64748b"], ["Power cut", "power", "#db2777"]].map(([lbl, k, c]) => {   // 3-Dec: power cut
               const v = detail.losses?.[k] || 0;
               return (
                 <div key={k} style={{ border: `1px solid ${v ? c : "#e5e7eb"}`, borderRadius: 10,
@@ -664,7 +670,7 @@ export default function ShiftCompile() {
               );
               return <>
                 {chip("Total parts", tp, "cycles this shift", "#0f172a")}
-                {chip("Over target", ot, `${pct(ot)} of parts · >${detail.target_ct}s`, ot ? "#dc2626" : "#0f172a")}
+                {chip("Over target", ot, `${pct(ot)} of parts · >${detail.target_ct != null ? +ctLimit(detail.target_ct, detail.record_date).toFixed(2) : detail.target_ct}s`, ot ? "#dc2626" : "#0f172a")}
                 {chip("Comments", cc, `${pct(cc)} of parts`, cc ? "#7c3aed" : "#0f172a")}
               </>;
             })()}
@@ -723,8 +729,10 @@ export default function ShiftCompile() {
                     )}
                     {bk.map((b, i) => {
                       const lbl  = b.hi == null ? `${b.lo}+` : `${b.lo}-${b.hi}`;
-                      const good = tgt != null && b.hi != null && b.hi <= tgt;  // fully within target
-                      const over = tgt != null && b.lo >= tgt;                  // fully over target
+                      // 2026-12-18: within / over = up to / above target + 0.1 s (from 18-12), as the count
+                      const lim  = tgt != null ? ctLimit(tgt, detail.record_date) : null;
+                      const good = tgt != null && b.hi != null && b.hi <= lim;  // fully within target
+                      const over = tgt != null && b.lo >= lim;                  // fully over target
                       const color = tgt == null ? "#2563eb" : good ? "#16a34a" : over ? "#dc2626" : "#f59e0b";
                       const h = Math.round((b.count / maxN) * chartH);
                       return (
@@ -786,10 +794,26 @@ export default function ShiftCompile() {
                 </div>
               ))}
               {[...new Set(detail.four_m_pending.map(p => p.sheet || "4m-change"))].map(k => (
-                <a key={k} href={`/control-board?sheet=${k}`} style={{ display: "inline-block", marginTop: 8, marginRight: 16,
-                                                                     fontSize: 13, fontWeight: 700, color: "#1e40af" }}>
-                  {k === "operator-visual" ? "Open the Operator Visualization Sheet →" : "Open the 4M Change Control Sheet →"}</a>
+                <a key={k} href={k === "change-info-note"
+                                   // 2026-11-30: no CIN & OJT page access -> the 4M sheet, whose rows open the note
+                                   ? (canAccess && canAccess("change-info-note") ? "/change-info-note" : "/control-board?sheet=4m-change")
+                                   : `/control-board?sheet=${k}`}
+                   style={{ display: "inline-block", marginTop: 8, marginRight: 16,
+                            fontSize: 13, fontWeight: 700, color: "#1e40af" }}>
+                  {k === "operator-visual" ? "Open the Operator Visualization Sheet →"
+                    : k === "change-info-note" ? "Open the Change Information Note →"
+                    : "Open the 4M Change Control Sheet →"}</a>
               ))}
+            </div>
+          )}
+          {/* 2026-12-01: the line stopped part of the shift (closed while running) */}
+          {detail.run && Array.isArray(detail.run.stops) && detail.run.stops.length > 0 && (
+            <div data-sc-run style={{ background: "#eff6ff", border: "1px solid #bfdbfe", borderRadius: 12,
+              padding: "10px 14px", marginBottom: 12, fontSize: 13, color: "#1e3a8a" }}>
+              <b>Line stopped</b> {detail.run.stops.map(x => `${x.from}–${x.to || "end"}`).join(", ")}
+              {" · "}run time <b>{Math.floor(detail.run.run_minutes / 60)} h {detail.run.run_minutes % 60} min</b>
+              {" "}(stopped {Math.floor(detail.run.stopped_minutes / 60)} h {detail.run.stopped_minutes % 60} min).
+              <span style={{ color: "#475569" }}> Plan, losses, OEE and man-hours use the run time only.</span>
             </div>
           )}
           {/* close control */}
@@ -800,7 +824,7 @@ export default function ShiftCompile() {
               <div>
                 <div style={{ fontWeight: 700, color: "#15803d" }}>
                   Shift closed {detail.close.on_time ? "on time" : "LATE"} by {detail.close.closed_by || "—"}</div>
-                <div style={{ fontSize: 12, color: "#94a3b8" }}>{new Date(detail.close.closed_at).toLocaleString()}</div>
+                <div style={{ fontSize: 12, color: "#94a3b8" }}>{fmtDateTime(detail.close.closed_at, { sec: true })}</div>
               </div>
               {["admin", "plant_head"].includes(user?.role) &&
                 <button onClick={reopen} style={{ marginLeft: "auto", ...btnGhost }}>Reopen</button>}
@@ -811,6 +835,9 @@ export default function ShiftCompile() {
                 Review the data above, then slide to close &amp; sign off your shift.
                 {detail.scheduled_end && new Date() > new Date(detail.scheduled_end) &&
                   <span style={{ color: "#b45309", fontWeight: 600 }}> (scheduled end passed — will mark LATE)</span>}
+                {detail.scheduled_end && new Date() < new Date(new Date(detail.scheduled_end).getTime() - 15 * 60000) &&
+                  <span style={{ color: "#1e40af", fontWeight: 600 }}> Closing now marks the line stopped from now; if it
+                    makes parts again, the shift reopens by itself.</span>}
               </div>
               <SlideToClose onConfirm={doClose} disabled={saving || (detail.four_m_pending || []).length > 0} />
             </div>

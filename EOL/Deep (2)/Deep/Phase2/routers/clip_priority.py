@@ -101,9 +101,21 @@ def _merged(saved: dict | None, zones: list) -> dict:
     for k, v in (saved or {}).items():
         if k in cfg:
             cfg[k] = v
-    order = [z for z in (cfg.get("zone_order") or []) if z in zones]
+    # 16-Nov-2026: zone names follow the maintenance master (SEAT_SLIDER …);
+    # a saved or default name matches its zone with separators/case ignored.
+    import re as _re_z
+    _k = lambda z: _re_z.sub(r"[^A-Z0-9]", "", str(z or "").upper())   # noqa: E731
+    by_key = {_k(z): z for z in zones}
+    def _pick(names):
+        out = []
+        for z in names or []:
+            cz = by_key.get(_k(z))
+            if cz and cz not in out:
+                out.append(cz)
+        return out
+    order = _pick(cfg.get("zone_order"))
     if not order:
-        order = [z for z in DEFAULT_ZONE_ORDER if z in zones]
+        order = _pick(DEFAULT_ZONE_ORDER)
     order += [z for z in zones if z not in order]          # new zones go last
     cfg["zone_order"] = order
     mt = [m for m in (cfg.get("machine_order") or []) if m in MACHINE_TYPES]

@@ -19,6 +19,28 @@ from typing import Optional, List
 from database import get_conn, dict_cursor
 from auth import get_current_user, require_admin
 
+
+# 16-Nov-2026 — Model Master (mes_model_master) is the source of a line's model
+# list; see routers/model_master.py.
+_MM_MSG = ("This line's models are set in Maintenance Panel → Model Master "
+           "(the MES reads them from there).")
+
+
+def _scalar0(cur, sql, args=()):
+    cur.execute(sql, args)
+    r = cur.fetchone()
+    if r is None:
+        return None
+    return list(r.values())[0] if isinstance(r, dict) else r[0]
+
+
+def _mm_is_managed(cur, line_id) -> bool:
+    try:
+        from routers.model_master import is_managed
+        return is_managed(cur, line_id)
+    except Exception:
+        return False
+
 router = APIRouter(prefix="/api/config", tags=["config"])
 
 
@@ -175,6 +197,8 @@ def get_models(line_id: int, user=Depends(get_current_user)):
 def save_models(line_id: int, entries: List[ModelEntry], admin=Depends(require_admin)):
     """Replace all model mappings for a line."""
     with get_conn() as conn:
+        if _mm_is_managed(conn.cursor(), line_id):     # 16-Nov-2026 — Model Master owns this line's list
+            raise HTTPException(409, _MM_MSG)
         conn.cursor().execute(
             "DELETE FROM mes_model_mappings WHERE line_id = %s", (line_id,)
         )
@@ -193,6 +217,26 @@ def get_line_py_models(line_id: int, user=Depends(get_current_user)):
     with get_conn() as conn:
         _check_operator_access(user, line_id, conn)
         cur = dict_cursor(conn)
+        # 16-Nov-2026 — the selection is kept in mes_line_py_models (seeded with
+        # exactly what this endpoint returned before Model Master took over the
+        # line's model names), so renaming a line's models can't change it.
+        # Model Master lines always read it; other lines read it once they have
+        # a saved selection, else the original name/bit match below.
+        if _scalar0(cur, "SELECT to_regclass('mes_line_py_models') IS NOT NULL") and (
+                _mm_is_managed(cur, line_id) or
+                _scalar0(cur, "SELECT EXISTS (SELECT 1 FROM mes_line_py_models WHERE line_id = %s)", (line_id,))):
+            cur.execute("""
+                SELECT mm.id         AS "id",
+                       mm.bit_number AS "bitNumber",
+                       mm.model_name AS "modelName",
+                       mm.model_type AS "type",
+                       mm.series     AS "model"
+                  FROM mes_line_py_models lp
+                  JOIN mes_py_model_master mm ON mm.id = lp.py_model_id AND mm.is_active = true
+                 WHERE lp.line_id = %s
+                 ORDER BY mm.bit_number NULLS LAST, mm.id
+            """, (line_id,))
+            return cur.fetchall()
         cur.execute("""
             SELECT mm.id         AS "id",
                    mm.bit_number AS "bitNumber",
@@ -230,6 +274,19 @@ def set_line_py_models(line_id: int, ids: List[int], admin=Depends(require_admin
     dashboard queries keep working unchanged."""
     with get_conn() as conn:
         cur = conn.cursor()
+        # 16-Nov-2026 — always keep the PY-model selection itself
+        if _scalar0(cur, "SELECT to_regclass('mes_line_py_models') IS NOT NULL"):
+            cur.execute("DELETE FROM mes_line_py_models WHERE line_id = %s", (line_id,))
+            if ids:
+                cur.execute("""INSERT INTO mes_line_py_models (line_id, py_model_id)
+                               SELECT %s, id FROM mes_py_model_master
+                                WHERE id = ANY(%s) AND is_active = true
+                               ON CONFLICT DO NOTHING""", (line_id, list(ids)))
+        # A Model Master line: its model list (numbers + names the collector
+        # reads) comes from Model Master, so only the selection is saved.
+        if _mm_is_managed(cur, line_id):
+            return {"ok": True, "count": len(ids or []),
+                    "note": "PY models saved. This line's model list comes from Model Master."}
         cur.execute("DELETE FROM mes_model_mappings WHERE line_id = %s", (line_id,))
         if ids:
             d_cur = dict_cursor(conn)
@@ -389,9 +446,16 @@ def save_slots(line_id: int, entries: List[SlotEntry], admin=Depends(require_adm
                         conn.rollback()
                         raise HTTPException(409, f"Slots not saved: could not add columns to {tbl} "
                                                  f"({str(exc).strip()[:120]}). Try again.")
+        # 2026-12-22 — dated plans: log each slot whose plan changes (routers/slot_plan_log.py)
+        from routers import slot_plan_log
+        _pcur = dict_cursor(conn)
+        _before = slot_plan_log.snapshot(_pcur, line_id)
         conn.cursor().execute(
             "DELETE FROM mes_hourly_slots WHERE line_id = %s", (line_id,)
         )
+        slot_plan_log.record(_pcur, line_id, _before,
+                             {(s.shift_name, s.slot_label): (None if s.plan_pieces is None else int(s.plan_pieces))
+                              for s in entries}, admin)
         for s in entries:
             conn.cursor().execute("""
                 INSERT INTO mes_hourly_slots

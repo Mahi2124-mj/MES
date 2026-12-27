@@ -8,6 +8,7 @@
 // training flag, so the best/most-capable leaders surface on top.
 // Backed by /api/leaders (list / {id}/lines / {id}/meta).
 // ───────────────────────────────────────────────────────────────────────
+import TrashIcon from "./TrashIcon";
 import { useEffect, useState, useCallback } from "react";
 import { api } from "../api/client";
 import { useAuth } from "../context/AuthContext";
@@ -299,7 +300,7 @@ export default function LeaderAllocation() {
                                style={{ height: 26, maxWidth: 110, objectFit: "contain",
                                         border: "1px solid #e2e8f0", borderRadius: 4,
                                         background: "#fff" }} />
-                          <button onClick={() => clearSignature(ld)} disabled={busy}
+                          <button data-delete onClick={() => clearSignature(ld)} disabled={busy}
                                   title="Remove this signature"
                                   style={{ ...btnG, padding: "2px 7px", fontSize: 11 }}>✕</button>
                         </span>
@@ -318,9 +319,9 @@ export default function LeaderAllocation() {
                               style={{ ...btnG, padding: "4px 10px", marginRight: 6, fontWeight: 700 }}>
                         ✎ Edit
                       </button>
-                      <button onClick={() => deleteLeader(ld)} disabled={busy} title="Delete this leader"
+                      <button data-delete onClick={() => deleteLeader(ld)} disabled={busy} title="Delete this leader"
                               style={{ ...btnG, padding: "4px 10px", borderColor: "#fecaca", color: "#b91c1c", fontWeight: 700 }}>
-                        🗑 Delete
+                        <TrashIcon /> Delete
                       </button>
                     </td>
                   </tr>

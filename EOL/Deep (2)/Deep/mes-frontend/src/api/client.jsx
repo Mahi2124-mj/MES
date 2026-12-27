@@ -9,10 +9,23 @@ const BASE = "";
 // header gets rejected by the backend as 401.  Send no Authorization
 // header at all so optional-auth endpoints (e.g. /api/lines/{id}/realtime)
 // can return data anonymously.
-function headers(token) {
+function headers(token, path) {
   const h = { "Content-Type": "application/json" };
   if (token) h.Authorization = `Bearer ${token}`;
+  for (const [prefix, [name, value]] of _pathHeaders) {
+    if (path && path.startsWith(prefix)) h[name] = value;
+  }
   return h;
+}
+
+// 2026-11-26 — an extra header for every request under a path prefix.  Used by
+// a password-locked page (Standard Data) to send its unlock token with its own
+// saves and deletes; the page clears it when it closes.  setPathHeader(prefix)
+// with no value removes it.
+const _pathHeaders = new Map();
+export function setPathHeader(prefix, name, value) {
+  if (name && value) _pathHeaders.set(prefix, [name, value]);
+  else _pathHeaders.delete(prefix);
 }
 
 // Methods that mutate state.  Successful responses fan out a global
@@ -86,7 +99,7 @@ function redirectToLogin() {
 async function request(method, path, body, token) {
   const opts = {
     method,
-    headers: headers(token),
+    headers: headers(token, path),
   };
   if (body !== undefined) opts.body = JSON.stringify(body);
   const res = await fetch(`${BASE}${path}`, opts);

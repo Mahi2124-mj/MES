@@ -21,7 +21,7 @@ export default function Login() {
   // Every user — admin, plant_head, department, production, operator —
   // ALWAYS lands on /dashboard after sign-in.  The Dashboard route is a
   // switch (DashboardForUser in App.jsx): Maintenance dept user → their
-  // MaintenanceDashboard, everyone else → the Production Dashboard.
+  // Production Dashboard too (MaintenanceDashboard removed 16-Nov-2026).
   // We deliberately ignore `location.state.from`: if user A logs out
   // while on /maintenance-capa and user B then signs in, B should NOT
   // be sent to A's last page.  Each role lands on its own home.

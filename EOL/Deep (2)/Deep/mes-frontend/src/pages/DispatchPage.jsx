@@ -14,6 +14,7 @@ import { api } from "../api/client";
 import AIAssistant from "../components/AIAssistant";
 import PageTopbar from "../components/PageTopbar";
 import LineSelect from "../components/LineSelect";
+import { fmtDateTime } from "../utils/dateFmt";
 
 const LOT_STATUS_COLOR = (s) => ({
   READY: "#10b981", LOADED: "#3b82f6", DISPATCHED: "#8b5cf6", CANCELLED: "#94a3b8",
@@ -286,7 +287,7 @@ function LotsTab({ token, showToast }) {
                     </span>
                   </td>
                   <td style={{ ...tdStyle, fontFamily: "monospace", fontSize: 10 }}>{r.load_no || "—"}</td>
-                  <td style={{ ...tdStyle, fontSize: 11 }}>{new Date(r.packed_at).toLocaleString()}</td>
+                  <td style={{ ...tdStyle, fontSize: 11 }}>{fmtDateTime(r.packed_at, { sec: true })}</td>
                   <td style={tdStyle}>
                     {(r.status === "READY" || r.status === "LOADED") && (
                       <button onClick={() => cancel(r.id)} style={{ ...glassBtn, padding: "4px 10px", fontSize: 11, color: "#dc2626", borderColor: "#fecaca" }}>
@@ -502,8 +503,8 @@ function LoadsTab({ token, showToast }) {
                     {r.status}
                   </span>
                 </td>
-                <td style={{ ...tdStyle, fontSize: 11 }}>{new Date(r.planned_at).toLocaleString()}</td>
-                <td style={{ ...tdStyle, fontSize: 11 }}>{r.dispatched_at ? new Date(r.dispatched_at).toLocaleString() : "—"}</td>
+                <td style={{ ...tdStyle, fontSize: 11 }}>{fmtDateTime(r.planned_at, { sec: true })}</td>
+                <td style={{ ...tdStyle, fontSize: 11 }}>{r.dispatched_at ? fmtDateTime(r.dispatched_at, { sec: true }) : "—"}</td>
                 <td style={{ ...tdStyle, display: "flex", gap: 6 }}>
                   {r.status === "PLANNED" && (
                     <>
@@ -572,10 +573,10 @@ function CustomersTab({ token, showToast, isAdmin }) {
       <div style={{ display: "flex", gap: 10, marginBottom: 14, justifyContent: "flex-end" }}>
         {isAdmin && (
           <>
-            <button onClick={() => dl("/api/dispatch/customers/template", "customers_template.xlsx")} style={glassBtn}>📄 Template</button>
+            <button data-export onClick={() => dl("/api/dispatch/customers/template", "customers_template.xlsx")} style={glassBtn}>📄 Template</button>
             <button onClick={() => fileRef.current?.click()} style={glassBtn}>⬆ Import</button>
             <input ref={fileRef} type="file" accept=".xlsx,.xls" onChange={handleFile} style={{ display: "none" }} />
-            <button onClick={() => dl("/api/dispatch/customers/export", `customers_${new Date().toISOString().slice(0,10)}.xlsx`)} style={glassBtn}>⬇ Export</button>
+            <button data-export onClick={() => dl("/api/dispatch/customers/export", `customers_${new Date().toISOString().slice(0,10)}.xlsx`)} style={glassBtn}>⬇ Export</button>
             <button onClick={() => { setEditing(null); setModal(true); }} style={primaryBtn}>+ New Customer</button>
           </>
         )}

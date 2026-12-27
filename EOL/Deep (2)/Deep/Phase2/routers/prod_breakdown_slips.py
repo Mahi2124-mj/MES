@@ -28,6 +28,7 @@ from typing import Optional
 
 import psycopg2
 import psycopg2.extras
+import maint_compat              # 25-Nov-2026: maintenance_db schema change -> old column names via maint_compat.src()
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
@@ -166,6 +167,8 @@ def _prod_to_flat(prod: dict) -> dict:
         "machine_operator_name": prod.get("machine_operator_name"),
         "category":              prod.get("category"),
         "model_no":              prod.get("model_no"),
+        # 2026-12-24 — like 9965 (22-12): Tool / Jig / Fixture / Pop Rivet Gun No., optional, VARCHAR(120)
+        "tool_no":               (str(prod.get("tool_no") or "").strip()[:120] or None),
         "bd_received_time":      prod.get("bd_received_time"),
         "response_time_minutes": _to_int(prod.get("response_time_minutes")),
         "frequency":             _to_int(prod.get("frequency")) or 1,
@@ -189,6 +192,7 @@ def _row_to_ticket(r: dict) -> dict:
         "slip_date": str(r["slip_date"]) if r.get("slip_date") else None,
         "shift": r.get("shift"),
         "model_no": r.get("model_no"),
+        "tool_no": r.get("tool_no"),
         "bd_start_date": str(r["bd_start_date"]) if r.get("bd_start_date") else None,
         "bd_start_time": r.get("bd_start_time"),
         "bd_received_time": r.get("bd_received_time"),
@@ -251,7 +255,7 @@ def _line_aliases(cur) -> dict:
     import time as _t
     if _t.time() - _alias_cache["at"] < _ALIAS_TTL and _alias_cache["map"]:
         return _alias_cache["map"]
-    from routers.machines import _resolve_nf2_line
+    import maint_master
     cur.execute("SELECT id, line_name, line_code, nf2_line_name FROM mes_lines")
     rows = cur.fetchall()
     out = {}
@@ -259,12 +263,15 @@ def _line_aliases(cur) -> dict:
         for nm in (r["line_name"], r["line_code"], r["nf2_line_name"]):
             if nm and _norm(nm) not in out:
                 out[_norm(nm)] = r["id"]
-    # The resolver may roll its connection back, so it gets its own — never
-    # the caller's transaction.
+    # The maintenance line name of each MES line (YHB Recliner -> YHB_RC).
+    # 16-Nov-2026: same rule as before, now on the maintenance master
+    # (maint_master.legacy_line_name) — the old copy mes_machines was dropped.
+    # Its own connection, never the caller's transaction.
     with get_conn() as rconn:
+        rcur = dict_cursor(rconn)
         for r in rows:
             try:
-                _z, nf2 = _resolve_nf2_line(rconn, r["id"])
+                nf2 = maint_master.legacy_line_name(rcur, r["id"])
             except Exception:
                 rconn.rollback()
                 continue
@@ -322,10 +329,29 @@ def _fill_deadline(cur, r: dict, shift_cache: dict) -> Optional[datetime]:
     return end + timedelta(minutes=FILL_GRACE_MIN)
 
 
-def _lock_fields(d: dict, deadline: Optional[datetime], user) -> dict:
-    locked = bool(deadline and datetime.now() > deadline)
+# 18-Nov-2026 — operator: "in sare slip ko unlock kar de".  A slip listed in
+# mes_prod_slip_unlocks (energydb; maintenance_db is not touched) skips the
+# 3 h lock until it is filled.  Delete its row to lock it again.
+def _unlocked_ids(cur) -> set:
+    """{(src, slip_id)} unlocked by hand; empty set if the table can't be read."""
+    try:
+        cur.execute("SELECT src, slip_id FROM mes_prod_slip_unlocks")
+        return {(str(r["src"]).lower(), int(r["slip_id"])) for r in cur.fetchall()}
+    except Exception:
+        try:
+            cur.connection.rollback()
+        except Exception:
+            pass
+        return set()
+
+
+def _lock_fields(d: dict, deadline: Optional[datetime], user, unlocked=None) -> dict:
+    key = (str(d.get("src") or d.get("_src") or "maintenance").lower(), d.get("id"))
+    manual = bool(unlocked) and key in unlocked
+    locked = bool(deadline and datetime.now() > deadline) and not manual
     role = (user or {}).get("role") if isinstance(user, dict) else None
     d["fill_deadline"] = deadline.isoformat(timespec="minutes") if deadline else None
+    d["unlocked"] = manual
     d["locked"] = locked
     d["can_fill"] = (not locked) or role in LATE_FILL_ROLES
     return d
@@ -379,8 +405,9 @@ def pending(user=Depends(get_current_user)):
     if out:
         with get_conn() as conn:
             cur, cache = dict_cursor(conn), {}
+            unl = _unlocked_ids(cur)
             for d in out:
-                _lock_fields(d, _fill_deadline(cur, d, cache), user)
+                _lock_fields(d, _fill_deadline(cur, d, cache), user, unl)
     return out
 
 
@@ -411,6 +438,7 @@ def line_pending(line_id: int = Query(...), user=Depends(get_current_user)):
                         d = dict(r); d["src"] = src
                         slips.append(d)
         cache, now = {}, datetime.now()
+        unl = _unlocked_ids(cur)
         out = []
         for d in slips:
             anchor = _slip_anchor(d)
@@ -425,7 +453,7 @@ def line_pending(line_id: int = Query(...), user=Depends(get_current_user)):
                 "pending_min": int((now - since).total_seconds() // 60) if since else None,
                 "down_min": d.get("mc_down_time_minutes"),
             }
-            out.append(_lock_fields(item, _fill_deadline(cur, d, cache), user))
+            out.append(_lock_fields(item, _fill_deadline(cur, d, cache), user, unl))
     out.sort(key=lambda x: x["bd_start"] or "", reverse=True)
     groups = {}
     for x in out:
@@ -445,9 +473,9 @@ def machines(zone: str = Query(...), line: str = Query(...),
     Matched on NORMALISED zone/line names."""
     with _maint_conn() as conn:
         cur = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
-        cur.execute("""
+        cur.execute(f"""
             SELECT machine_no, machine_name
-              FROM maintenance_machines
+              FROM {maint_compat.src(conn, "maintenance_machines")}
              WHERE COALESCE(is_active, TRUE)
                AND UPPER(REGEXP_REPLACE(COALESCE(zone_name,''),'[^A-Za-z0-9]','','g')) = %s
                AND UPPER(REGEXP_REPLACE(COALESCE(line_name,''),'[^A-Za-z0-9]','','g')) = %s
@@ -608,6 +636,7 @@ def _alloc_day(slip_date, shift, hhmm):
 
 @router.get("/allocated-operator")
 def allocated_operator(line: str = Query(...), machine_name: str = Query(""),
+                       machine_no: str = Query(""),
                        date: Optional[str] = Query(None), shift: Optional[str] = Query(None),
                        time: Optional[str] = Query(None), user=Depends(get_current_user)):
     out = {"line_id": None, "date": None, "shift": None, "process": None, "operators": [],
@@ -640,10 +669,13 @@ def allocated_operator(line: str = Query(...), machine_name: str = Query(""),
         if not sh:
             return out
         for day in days:
-            cur.execute("""SELECT o.full_name, p.process_name
+            cur.execute("""SELECT o.full_name, p.process_name,
+                                  NULLIF(TRIM(pc.machine_no), '') AS machine_no,
+                                  COALESCE(pc.station_tag, '') AS station_tag
                              FROM mes_manpower_allocations ma
                              JOIN mes_operators o ON o.id = ma.operator_id
                         LEFT JOIN mes_processes p ON p.id = ma.process_id
+                        LEFT JOIN mes_plc_configs pc ON pc.id = p.plc_config_id
                             WHERE ma.line_id = %s AND ma.shift_date = %s
                               AND ma.shift_name = %s AND ma.removed_at IS NULL
                          ORDER BY o.full_name""", (out["line_id"], day, sh))
@@ -660,9 +692,19 @@ def allocated_operator(line: str = Query(...), machine_name: str = Query(""),
     # Shift Allocation columns carry the MES machine editor's names since
     # 8-Oct, which differ slightly from maintenance_machines ("Upper Rail
     # Greasing Machine" vs "Upper Rail Greasing m/c") — take the closest.
+    # 16-Nov-2026: the slip carries the maintenance machine no., which every
+    # MES machine (and so its Shift Allocation column) now has — match on it
+    # first (an untagged station before a tagged one, e.g. Bending-01 before
+    # its KARAKURI station); the name match stays for slips without one.
     from routers.manpower import _name_score
     best, best_s = None, 0.0
-    for p in {r["process_name"] for r in rows if r["process_name"]}:
+    mno = (machine_no or "").strip().upper()
+    if mno:
+        hits = sorted({(bool(r["station_tag"]), r["process_name"]) for r in rows
+                       if r["process_name"] and (r["machine_no"] or "").upper() == mno})
+        if hits:
+            best, best_s = hits[0][1], 1.0
+    for p in ({r["process_name"] for r in rows if r["process_name"]} if best is None else ()):
         s = _name_score(machine_name, p)
         if s > best_s:
             best, best_s = p, s
@@ -688,7 +730,7 @@ def get_one(sid: int, src: str = Query("maintenance"), user=Depends(get_current_
     t = _row_to_ticket(d)
     with get_conn() as conn:
         cur = dict_cursor(conn)
-        _lock_fields(t, _fill_deadline(cur, t, {}), user)
+        _lock_fields(t, _fill_deadline(cur, t, {}), user, _unlocked_ids(cur))
         # 2026-10-14 — the MES line + the shift/date its allocation is filed
         # under, so the page can pull the line leader (with signature) and the
         # operators from Shift Allocation.  Without line_id the leader lookup
@@ -736,8 +778,11 @@ def submit(sid: int, body: ProdSubmit, user=Depends(get_current_user)):
         srow = rcur.fetchone()
     if srow:
         with get_conn() as econn:
-            deadline = _fill_deadline(dict_cursor(econn), dict(srow), {})
-        if (deadline and datetime.now() > deadline
+            ecur = dict_cursor(econn)
+            deadline = _fill_deadline(ecur, dict(srow), {})
+            src_key = "toolroom" if tbl == TOOLROOM_SLIP_TABLE else "maintenance"
+            manual = (src_key, sid) in _unlocked_ids(ecur)
+        if (deadline and datetime.now() > deadline and not manual
                 and (user or {}).get("role") not in LATE_FILL_ROLES):
             raise HTTPException(403,
                 f"This slip is locked: the fill window closed {deadline:%d-%b %H:%M} "

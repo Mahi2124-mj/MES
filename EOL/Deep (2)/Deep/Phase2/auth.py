@@ -648,4 +648,17 @@ def me(user=Depends(get_current_user)):
         "permissions":     permissions,
         "assigned_lines":  assigned_lines,
         "scope":           scope,
+        **_plant_info(user),
     }
+
+
+def _plant_info(user) -> dict:
+    """21-Dec-2026 — two plants (plant_scope.py): the plant this request sees, the login's own plant, and
+    for admin / plant_head the plants to switch between.  Never fails /me."""
+    try:
+        import plant_scope as PS
+        pid = PS.user_plant(user)
+        return {"plant_id": pid, "plant_name": PS.plant_name(pid), "home_plant_id": PS.home_plant(user),
+                "can_switch_plant": PS.can_switch(user), "plants": PS.plants_list()}
+    except Exception:
+        return {"plant_id": 1, "plant_name": "", "home_plant_id": 1, "can_switch_plant": False, "plants": []}

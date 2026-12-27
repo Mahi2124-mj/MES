@@ -42,6 +42,54 @@ export async function snapshotPdf(html, title) {
     return await window.cbPdf.render(fr.contentDocument, title);
   } finally { fr.remove(); }
 }
+// 2026-12-22 — several sheets in ONE PDF, one sheet per page, every page the same width (Old Breakdown Slip +
+// its retro check; operator "dono ek sath honi chahiye").  Each html is drawn like snapshotPdf (hidden script-less
+// frame, html2canvas on its .sheet) and put on a page pageW mm wide, as tall as the sheet needs.
+function loadScript(src) {
+  return new Promise((res, rej) => {
+    const s = document.createElement("script");
+    s.src = src; s.onload = res; s.onerror = () => rej(new Error("could not load the PDF tool"));
+    document.head.appendChild(s);
+  });
+}
+async function drawSheet(html) {
+  const fr = document.createElement("iframe");
+  fr.setAttribute("sandbox", "allow-same-origin");
+  fr.setAttribute("aria-hidden", "true");
+  fr.style.cssText = "position:fixed;left:-30000px;top:0;width:2000px;height:3000px;border:0;";
+  const loaded = new Promise((res) => { fr.onload = res; });
+  fr.srcdoc = html;
+  document.body.appendChild(fr);
+  try {
+    await loaded;
+    const doc = fr.contentDocument;
+    await Promise.all([...doc.images].map(im => (im.complete ? null
+      : new Promise(r => { im.onload = r; im.onerror = r; setTimeout(r, 4000); }))));
+    const el = doc.querySelector(".sheet") || doc.body;
+    const w = el.scrollWidth, h = el.scrollHeight;
+    const scale = Math.max(1, Math.min(2, 4000 / Math.max(w, h)));
+    return await window.html2canvas(el, { scale, backgroundColor: "#ffffff", logging: false, useCORS: true,
+      width: w, height: h, windowWidth: w + 40, windowHeight: h + 40, scrollX: 0, scrollY: 0 });
+  } finally { fr.remove(); }
+}
+export async function snapshotPdfPages(htmls, title, pageW = 297) {
+  if (!window.html2canvas) await loadScript("/html2canvas.min.js");
+  if (!window.jspdf) await loadScript("/jspdf.umd.min.js");
+  let pdf = null;
+  for (const html of htmls) {
+    const cv = await drawSheet(html);
+    const pw = pageW, ph = Math.round((cv.height * pageW / cv.width) * 10) / 10;
+    const o = pw >= ph ? "landscape" : "portrait";
+    if (!pdf) {
+      pdf = new window.jspdf.jsPDF({ orientation: o, unit: "mm", format: [pw, ph], compress: true });
+      pdf.setProperties({ title: title || "MES", creator: "TBDI MES" });
+    } else {
+      pdf.addPage([pw, ph], o);
+    }
+    pdf.addImage(cv.toDataURL("image/jpeg", 0.92), "JPEG", 0, 0, pw, ph);
+  }
+  return pdf.output("arraybuffer");
+}
 export const safeName = (s) => String(s || "").replace(/[\\/:*?"<>|]+/g, "-").replace(/\s+/g, " ").trim();
 export function saveFile(buf, name) {
   const url = URL.createObjectURL(new Blob([buf], { type: "application/pdf" }));
@@ -70,6 +118,18 @@ export async function savePdfFile(html, name, token) {
   let file = safeName(name);
   if (!file.toLowerCase().endsWith(".pdf")) file += ".pdf";
   const buf = await snapshotPdf(html, file.replace(/\.pdf$/i, ""));
+  if (inWebViewApp()) {
+    await appDownload(buf, file, token);
+    return "PDF opened in the browser — saved to Downloads";
+  }
+  saveFile(buf, file);
+  return `Saved ${file}`;
+}
+// as savePdfFile, several sheets = several pages of one PDF (snapshotPdfPages)
+export async function savePdfPages(htmls, name, token) {
+  let file = safeName(name);
+  if (!file.toLowerCase().endsWith(".pdf")) file += ".pdf";
+  const buf = await snapshotPdfPages(htmls, file.replace(/\.pdf$/i, ""));
   if (inWebViewApp()) {
     await appDownload(buf, file, token);
     return "PDF opened in the browser — saved to Downloads";

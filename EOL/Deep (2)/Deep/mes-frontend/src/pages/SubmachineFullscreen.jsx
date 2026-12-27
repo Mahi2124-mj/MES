@@ -24,6 +24,10 @@ import {
   ResponsiveContainer,
 } from "recharts";
 import { api } from "../api/client";
+import { LanRefreshSlot } from "../components/LanRefresh";
+import DateInput from "../components/DateInput";
+import { fmtDateTime } from "../utils/dateFmt";
+import { isOverCt } from "../utils/ctTolerance";   // 2026-12-18: green up to ideal + 0.1 s
 
 // ─── Shared theme/colour constants (match Fullscreen.jsx) ────────
 const STATUS_CLR = {
@@ -325,6 +329,7 @@ export default function SubmachineFullscreen() {
       ts_end:   r.ts_end,
       model_name: r.model_name,
       cycle_seq:  r.cycle_seq,
+      record_date: r.record_date,
     }));
     },
     [ctRows],
@@ -378,9 +383,7 @@ export default function SubmachineFullscreen() {
               <div style={{ fontSize: 11, color: textMut, marginTop: 3,
                             letterSpacing: ".04em" }}>
                 {meta.zone_name ? `${meta.zone_name} · ` : ""}{meta.line_name}
-                {meta.line_code && meta.line_code !== meta.line_name && (
-                  <span style={{ marginLeft: 4, opacity: 0.7 }}>({meta.line_code})</span>
-                )}
+                {/* 16-Nov-2026 — operator: no line code (YJC-L2 …) on the screens */}
               </div>
             )}
           </div>
@@ -540,6 +543,10 @@ export default function SubmachineFullscreen() {
                           color: textSub, letterSpacing: ".04em" }}>
             {now.toLocaleTimeString()}
           </span>
+          {/* 2026-11-22 — LAN app: Refresh here, in the header (renders nothing on the
+              website); the fixed corner copy sat on LIGHT / Fullscreen */}
+          <LanRefreshSlot tone={D ? "dark" : "light"}
+                          style={{ height: 24, padding: "0 9px", fontSize: 11, borderRadius: 6 }} />
           <button onClick={() => setDark(d => !d)}
             style={{
               padding: "4px 10px", borderRadius: 6,
@@ -686,7 +693,7 @@ export default function SubmachineFullscreen() {
                              content={(props) => {
                                const { x, y, value } = props;
                                if (value == null || !isFinite(value)) return null;
-                               const over = Number(value) > ideal;
+                               const over = isOverCt(value, ideal);
                                return (
                                  <text x={x} y={(y || 0) - 8}
                                        textAnchor="middle"
@@ -722,7 +729,7 @@ export default function SubmachineFullscreen() {
                       Cycle #{picked.no ?? picked.cycle_seq}
                       <span style={{
                         marginLeft: 8,
-                        color: picked.y > ideal ? "#ef4444" : "#22c55e",
+                        color: isOverCt(picked.y, ideal, picked.record_date) ? "#ef4444" : "#22c55e",
                         fontWeight: 700,
                       }}>{picked.y.toFixed(2)}s</span>
                       <span style={{ color: textSub, fontSize: 10, marginLeft: 4 }}>
@@ -981,13 +988,13 @@ export default function SubmachineFullscreen() {
               </div>
               <div>
                 <div style={{ fontSize: 9, color: textMut, fontWeight: 700, letterSpacing: ".08em", textTransform: "uppercase", marginBottom: 3 }}>From</div>
-                <input type="datetime-local" value={phFrom} onChange={e => setPhFrom(e.target.value)}
+                <DateInput type="datetime-local" value={phFrom} onChange={e => setPhFrom(e.target.value)}
                   style={{ padding: "6px 10px", borderRadius: 6, fontSize: 12,
                     background: bgDeep, color: text, border: `1px solid ${border}`, outline: "none" }}/>
               </div>
               <div>
                 <div style={{ fontSize: 9, color: textMut, fontWeight: 700, letterSpacing: ".08em", textTransform: "uppercase", marginBottom: 3 }}>To</div>
-                <input type="datetime-local" value={phTo} onChange={e => setPhTo(e.target.value)}
+                <DateInput type="datetime-local" value={phTo} onChange={e => setPhTo(e.target.value)}
                   style={{ padding: "6px 10px", borderRadius: 6, fontSize: 12,
                     background: bgDeep, color: text, border: `1px solid ${border}`, outline: "none" }}/>
               </div>
@@ -1009,7 +1016,7 @@ export default function SubmachineFullscreen() {
                     border: "1px solid #3b82f6", background: "#3b82f6", color: "#fff",
                     cursor: phLoading ? "not-allowed" : "pointer",
                   }}>{phLoading ? "Loading…" : "Search"}</button>
-                <button onClick={downloadPartHistoryCsv} disabled={phLoading}
+                <button data-export onClick={downloadPartHistoryCsv} disabled={phLoading}
                   style={{
                     padding: "8px 16px", borderRadius: 6, fontSize: 12, fontWeight: 800,
                     border: `1px solid ${border}`, background: bgDeep, color: textSub,
@@ -1058,7 +1065,7 @@ export default function SubmachineFullscreen() {
                             style={{ borderBottom: `1px solid ${border}`,
                                       background: idx % 2 ? (D ? "rgba(255,255,255,0.02)" : "rgba(0,0,0,0.02)") : "transparent" }}>
                           <td style={{ padding: "6px 10px", fontFamily: "monospace", color: text, whiteSpace: "nowrap" }}>
-                            {r.ts_server ? new Date(r.ts_server).toLocaleString() : "—"}
+                            {r.ts_server ? fmtDateTime(r.ts_server, { sec: true }) : "—"}
                           </td>
                           <td style={{ padding: "6px 10px", fontFamily: "monospace", color: textSub, fontWeight: 700 }}>{r.cycle_seq ?? "—"}</td>
                           <td style={{ padding: "6px 10px", color: textSub }}>{r.shift_name || "—"}</td>
@@ -1094,7 +1101,7 @@ export default function SubmachineFullscreen() {
 function CtDot(props) {
   const { cx, cy, payload, ideal, D, picked, onPick, onErr } = props;
   if (typeof cx !== "number" || typeof cy !== "number") return null;
-  const bad      = (payload?.y ?? 0) > ideal;
+  const bad      = isOverCt(payload?.y ?? 0, ideal, payload?.record_date);
   const fill     = bad ? "#ef4444" : "#22c55e";
   const isPicked = picked && picked.cycle_seq === payload?.cycle_seq;
   // Per-dot click handler — guarantees the click lands no matter what
@@ -1130,7 +1137,7 @@ function CtDot(props) {
 function CtTooltip({ active, payload, ideal, bgDeep, border, text, textMut }) {
   if (!active || !payload?.length) return null;
   const d   = payload[0].payload;
-  const bad = d.y > ideal;
+  const bad = isOverCt(d.y, ideal, d.record_date);
   return (
     <div style={{
       background: bgDeep, border: `1px solid ${border}`,

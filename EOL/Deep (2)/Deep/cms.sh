@@ -129,6 +129,7 @@ start() {
   # setsid so it leads its own process group and stop can take the whole tree.
   ( cd "$BACKEND" && exec env PYTHONUNBUFFERED=1 PYTHONIOENCODING=utf-8 \
       CLIP_RENDER_PARALLEL="$CLIP_RENDER_PARALLEL" \
+      MALLOC_ARENA_MAX="${MALLOC_ARENA_MAX:-8}" \
       setsid "$PY_CMS" api_server.py >>"$LOGFILE" 2>&1 ) &
   echo $! >"$PIDFILE"
   for _ in $(seq 1 60); do

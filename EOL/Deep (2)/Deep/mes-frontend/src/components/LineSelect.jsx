@@ -27,9 +27,9 @@ function loadLines(token) {
 
 // same colours as the Hourly Sheet's work-centre panel (fixed per zone name)
 const ZONE_TINT = [
-  [/seat\s*slider/i, "#e0f2fe", "#38bdf8"], [/recliner/i, "#dcfce7", "#4ade80"],
-  [/loop\s*pipe/i, "#fef3c7", "#f59e0b"], [/sub[\s-]*assem/i, "#ede9fe", "#a78bfa"],
-  [/ywd|2ua/i, "#fce7f3", "#f472b6"], [/press/i, "#ffedd5", "#fb923c"],
+  [/seat[\s_-]*slider/i, "#e0f2fe", "#38bdf8"], [/recliner/i, "#dcfce7", "#4ade80"],
+  [/loop[\s_-]*pipe/i, "#fef3c7", "#f59e0b"], [/sub[\s_-]*assem/i, "#ede9fe", "#a78bfa"],
+  [/ywd|2ua|two[\s_-]*ua/i, "#fce7f3", "#f472b6"], [/press/i, "#ffedd5", "#fb923c"],
   [/thin/i, "#ccfbf1", "#2dd4bf"],
 ];
 const SPARE_TINT = [["#e0e7ff", "#818cf8"], ["#fae8ff", "#e879f9"], ["#ecfccb", "#a3e635"], ["#f1f5f9", "#94a3b8"]];

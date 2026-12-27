@@ -11,13 +11,7 @@ import { NAV_ITEMS } from "./SlideNav";
 // canAccess(key) at render, so a user only ever sees pages they can open.
 const EXTRA_PAGES = [
   { key: "weld-monitor",          label: "Weld Monitor" },
-  { key: "maintenance-dashboard", label: "Maintenance Dashboard" },
-  { key: "maintenance-historical",label: "Maintenance Historical" },
-  { key: "maintenance-capa",      label: "Maintenance CAPA" },
-  { key: "maintenance-deviations",label: "Maintenance Deviations" },
   { key: "maintenance-poka-yoke", label: "Maintenance Poka Yoke" },
-  { key: "maintenance-logbook",   label: "Maintenance Log Book" },
-  { key: "maintenance-pm",        label: "Preventive Maintenance" },
   { key: "maintenance-air-flow",  label: "Air Flow" },
   { key: "maintenance-predictive", label: "Predictive Maintenance" },
   { key: "quality-dashboard",     label: "Quality Dashboard" },
@@ -27,6 +21,7 @@ const EXTRA_PAGES = [
   { key: "py-bypass",             label: "PY Bypass" },
   { key: "sa-fi-history",         label: "SA / FI History" },
   { key: "redbin-lock",           label: "Red Bin Lock" },
+  { key: "final-reject-bits",     label: "Final Reject Bits" },
   { key: "line-rejection",        label: "Line Rejection" },
   { key: "logs",                  label: "Log Viewer" },
 ].map(p => ({ ...p, path: "/" + p.key }));
@@ -55,6 +50,36 @@ const ALL_PAGES = (() => {
 // Draggable floating button: size, where its position is remembered, and a
 // clamp that keeps it fully on screen (also after a resize / rotation).
 const BTN_SIZE = 54;
+// 4-Dec-2026 (operator) — the robot picture on the button and in the panel header (transparent PNG)
+const BOT_ICON = "/chatbot-icon.png";
+// 4-Dec-2026 (operator: the suggested set) — the robot floats (outer layer), leans on hover / squeezes on
+// tap (inner layer, so both work at once), blinks (eyelids over the eyes, in % of the picture) and the
+// online dot pulses.  Transform / opacity only; hover only where a mouse can hover (a tap on a panel
+// does not leave it leaning); everything stops with the device's "reduce motion" setting.
+const BOT_ANIM_CSS = `
+@keyframes aiBotFloat{0%,100%{transform:translateY(0)}50%{transform:translateY(-4px)}}
+@keyframes aiBotBlink{0%,90%,100%{transform:scaleY(0)}93%{transform:scaleY(1)}96%{transform:scaleY(0)}}
+@keyframes aiBotPing{0%{transform:scale(1);opacity:.55}80%,100%{transform:scale(2.6);opacity:0}}
+.ai-bot-float{position:absolute;inset:0;animation:aiBotFloat 3.2s ease-in-out infinite;will-change:transform}
+.ai-bot-tilt{position:absolute;inset:0;transform-origin:50% 90%;transition:transform .18s cubic-bezier(.2,.8,.2,1)}
+.ai-bot-lid{position:absolute;background:#202427;border-radius:50%;transform:scaleY(0);transform-origin:50% 0;animation:aiBotBlink 4.5s ease-in-out infinite}
+.ai-bot-lid.l{left:36.62%;top:24.62%;width:12.4%;height:14.2%}
+.ai-bot-lid.r{left:51.68%;top:25.55%;width:12.6%;height:14.2%}
+.ai-bot-dot::after{content:"";position:absolute;inset:-2px;border-radius:50%;background:#22c55e;opacity:0;animation:aiBotPing 2s cubic-bezier(0,0,.2,1) infinite}
+@media (hover:hover){.ai-bot-btn:hover .ai-bot-tilt{transform:translateY(-3px) rotate(-6deg) scale(1.06)}}
+.ai-bot-btn:active .ai-bot-tilt{transform:scale(.9);transition-duration:.08s}
+@media (prefers-reduced-motion:reduce){.ai-bot-btn *,.ai-bot-btn *::after{animation:none!important;transition:none!important}}
+.ai-msg{position:relative}
+.ai-msg-u::after{content:"";position:absolute;top:0;right:-7px;border-style:solid;border-width:0 0 9px 8px;border-color:transparent transparent transparent ${"#cdebff"}}
+.ai-msg-a::before{content:"";position:absolute;top:0;left:-7px;border-style:solid;border-width:0 8px 9px 0;border-color:transparent ${"#ffffff"} transparent transparent;filter:drop-shadow(-1px 1px 0 rgba(0,0,0,.06))}
+@keyframes aiDot{0%,60%,100%{transform:translateY(0);opacity:.45}30%{transform:translateY(-3px);opacity:1}}
+.ai-typing span{display:inline-block;width:7px;height:7px;margin:0 2px;border-radius:50%;background:#94a3b8;animation:aiDot 1.2s ease-in-out infinite}
+.ai-typing span:nth-child(2){animation-delay:.15s}.ai-typing span:nth-child(3){animation-delay:.3s}
+@media (prefers-reduced-motion:reduce){.ai-typing span{animation:none}}
+@keyframes aiMic{0%{transform:scale(1);opacity:.5}100%{transform:scale(1.7);opacity:0}}
+.ai-mic-on::after{content:"";position:absolute;inset:0;border-radius:50%;background:#ef4444;animation:aiMic 1.1s ease-out infinite;z-index:-1}
+@media (prefers-reduced-motion:reduce){.ai-mic-on::after{animation:none}}
+`;
 const BTN_POS_KEY = "mes_ai_btn_pos";
 // 2026-11-03 — the LAN app zooms every page to 90 % (html zoom, App.jsx
 // PanelZoom).  left/top are then in zoomed px while innerWidth is screen px,
@@ -69,6 +94,17 @@ const clampBtn = (p) => {
   return {
     x: Math.min(Math.max(4, p.x), Math.max(4, w - BTN_SIZE - 4)),
     y: Math.min(Math.max(4, p.y), Math.max(4, h - BTN_SIZE - 4)),
+  };
+};
+// 4-Dec-2026 (operator: "chat box drag bhi ho jaye") — the chat panel itself can be moved by its header;
+// its place is kept per browser.  No saved place = next to the button (panelAnchor), as before.
+const PANEL_POS_KEY = "mes_ai_panel_pos";
+const clampPanel = (p, pw, ph) => {
+  const { w, h } = viewSize();
+  const W = pw || Math.min(400, w - 32), H = ph || Math.min(560, h - 88);
+  return {
+    x: Math.min(Math.max(4, p.x), Math.max(4, w - W - 4)),
+    y: Math.min(Math.max(4, p.y), Math.max(4, h - H - 4)),
   };
 };
 // The chat panel opens on the button's side of the screen (left/right,
@@ -122,11 +158,11 @@ const getStorageKey = () => {
 
 const QUICK_PROMPTS = [
   "Today's OEE summary",
-  "Aaj kitne fault aaye",
-  "Open PY bypass kitne hain",
-  "Kaun si line abhi band hai",
-  "Is hafte sabse zyada breakdown kis line par",
-  "Fault history page kholo",
+  "How many faults today?",
+  "How many open PY bypass cases?",
+  "Which line is stopped right now?",
+  "Which line had the most breakdown this week?",
+  "Open the fault history page",
 ];
 
 const WELCOME = {
@@ -142,27 +178,27 @@ const WELCOME = {
 // page's data.  First match wins; anything else gets the general set.
 const PAGE_INFO = [
   { test: p => p.startsWith("/fault-history"), key: "fault-history", title: "Fault History",
-    prompts: ["Aaj kitne fault aaye", "Aaj sabse zyada kaunsa fault aaya", "Is hafte kis machine pe sabse zyada fault",
-              "Kal sabse zyada fault kis line pe aaye"] },
+    prompts: ["How many faults today?", "Which fault came the most today?", "Which machine had the most faults this week?",
+              "Which line had the most faults yesterday?"] },
   { test: p => p.startsWith("/py-bypass"), key: "py-bypass", title: "PY Bypass",
-    prompts: ["Open PY bypass kitne hain", "Kal kitne bypass aaye", "Is hafte sabse zyada bypass kis line par"] },
+    prompts: ["How many open PY bypass cases?", "How many bypasses yesterday?", "Which line had the most bypasses this week?"] },
   { test: p => p.startsWith("/video-coverage") || p.startsWith("/cms"), key: "video-coverage", title: "Video Coverage",
-    prompts: ["Abhi kitne camera hung hain", "Kis line pe camera hung hain", "Abhi kitne camera online hain"] },
+    prompts: ["How many cameras are hung right now?", "Which line has hung cameras?", "How many cameras are online right now?"] },
   { test: p => p.startsWith("/comments-history"), key: "comments-history", title: "Comments History",
-    prompts: ["Aaj kitne comments likhe gaye", "Kal kis line pe sabse zyada comments", "Is hafte ke comments kitne"] },
+    prompts: ["How many comments were written today?", "Which line had the most comments yesterday?", "How many comments this week?"] },
   { test: p => p.startsWith("/shift-compile"), key: "shift-compile", title: "Shift Compile",
-    prompts: ["Aaj shift A vs B production", "Kal shift B me sabse zyada NG kis line par", "Kaun si line abhi band hai"] },
+    prompts: ["Today's production, shift A vs B", "Which line had the most NG in shift B yesterday?", "Which line is stopped right now?"] },
   { test: p => p.startsWith("/historical"), key: "historical", title: "Historical",
-    prompts: ["Kal ka plant production", "Is hafte sabse zyada breakdown kis line par", "Pichhle hafte sabse kam OEE kis line ka",
-              "Is mahine total production kitna"] },
+    prompts: ["Yesterday's plant production", "Which line had the most breakdown this week?", "Which line had the lowest OEE last week?",
+              "Total production this month"] },
   { test: p => p.startsWith("/quality") || p.startsWith("/sa-fi") || p.startsWith("/redbin"), key: "quality", title: "Quality",
-    prompts: ["Aaj plant me kitne NG", "Kal sabse zyada NG kis line par", "Is hafte ka NG line wise", "Open PY bypass kitne hain"] },
+    prompts: ["How many NG in the plant today?", "Which line had the most NG yesterday?", "Which line has the most NG this week?", "How many open PY bypass cases?"] },
   { test: p => p.startsWith("/maintenance") || p.startsWith("/prod-breakdown") || p.startsWith("/andon"), key: "maintenance", title: "Maintenance",
-    prompts: ["Aaj sabse zyada breakdown kis line par", "Aaj kitne fault aaye", "Kaun si line abhi band hai",
-              "Is hafte kis machine pe sabse zyada fault"] },
+    prompts: ["Which line had the most breakdown today?", "How many faults today?", "Which line is stopped right now?",
+              "Which machine had the most faults this week?"] },
   { test: p => p.startsWith("/dashboard") || p === "/" || p.startsWith("/department"), key: "dashboard", title: "Dashboard",
-    prompts: ["Today's OEE summary", "Aaj sabse zyada production kis line ka", "Kaun si line abhi band hai",
-              "Aaj sabse kam OEE kis line ka", "Aaj plant ka total production"] },
+    prompts: ["Today's OEE summary", "Which line has the most production today?", "Which line is stopped right now?",
+              "Which line has the lowest OEE today?", "Today's total production of the plant"] },
 ];
 const GENERAL = { key: "", title: "", prompts: QUICK_PROMPTS };
 const pageInfoFor = (path) => PAGE_INFO.find(i => i.test(path || "")) || GENERAL;
@@ -177,16 +213,124 @@ const NO_ASSISTANT = p => p === "/login" || /\/SUPERVISOR$/i.test(p) ||
   p.startsWith("/fullscreen/") || p.startsWith("/ywd-fullscreen/") ||
   p.startsWith("/wallboard/") || p.startsWith("/submachine-fullscreen/");
 
-// ── Colors (dark, matches app; no animation) ──────────────────────────────
+// ── Colors ─────────────────────────────────────────────────────────────────
+// 4-Dec-2026 (operator): off-white chat background, sky-blue chat bubbles like WhatsApp
+// (was the dark theme: bg #0b1220, panel #0e1524, user #1e40af).
 const C = {
-  bg:      "#0b1220",
-  panel:   "#0e1524",
-  border:  "#1e2a40",
-  userBg:  "#1e40af",
-  aiBg:    "#111a2b",
-  text:    "#dbe6f5",
-  textDim: "#8aa0c0",
-  accent:  "#3b82f6",
+  bg:      "#f7f5f0",   // chat area (off-white)
+  panel:   "#ffffff",   // header, prompt strip, input bar
+  border:  "#e4e0d8",
+  userBg:  "#cdebff",   // my question (sky blue)
+  aiBg:    "#ffffff",   // the assistant's answer
+  text:    "#1f2937",
+  textDim: "#6b7280",
+  accent:  "#0ea5e9",   // sky blue: send button, links
+};
+// 4-Dec-2026 (operator: "last question searched up down arrow key se") — the questions asked on this
+// device, newest last (max 50): ↑ / ↓ in the empty box step through them.
+const QHIST_KEY = "mes_ai_qhist";
+const QHIST_MAX = 50;
+const readQHist = () => {
+  try { const a = JSON.parse(localStorage.getItem(QHIST_KEY) || "[]"); return Array.isArray(a) ? a.filter(x => typeof x === "string") : []; }
+  catch { return []; }
+};
+const pushQHist = (q) => {
+  try {
+    const a = readQHist().filter(x => x !== q);
+    a.push(q);
+    localStorage.setItem(QHIST_KEY, JSON.stringify(a.slice(-QHIST_MAX)));
+  } catch { /* storage blocked: the session's own questions are still used */ }
+};
+// 4-Dec-2026 — the greeting (GET /api/ai/greeting): "🙏 Good evening, Seat Slider team! Welcome." /
+// "…, Sanjeev ji!", one line on the login's own lines right now, then "How can I help you today?".
+const partOfDay = () => {
+  const h = new Date().getHours();
+  return h >= 4 && h < 12 ? "Good morning" : h >= 12 && h < 17 ? "Good afternoon" : "Good evening";
+};
+const lineStatusText = (g) => {
+  const L = g && g.lines;
+  if (!L || !L.total) return "";
+  if (g.shift === "GAP") return "No shift is running right now (shift change).";
+  const run = L.running.length, stop = L.stopped || [], brk = L.on_break.length, off = L.no_shift.length;
+  if (L.total === 1) {
+    const one = run ? `${L.running[0]} is running.` : stop.length ? `${stop[0].line} is stopped (${stop[0].status}).`
+              : brk ? `${L.on_break[0]} is on break.` : `${L.no_shift[0]} is not running this shift.`;
+    return one;
+  }
+  if (run === L.total) return `All ${L.total} of your lines are running.`;
+  const names = stop.slice(0, 4).map(x => `${x.line} – ${x.status}`).join(", ") + (stop.length > 4 ? `, +${stop.length - 4} more` : "");
+  return `Your ${L.total} lines right now: ${run} running`
+    + (stop.length ? `, ${stop.length} stopped (${names})` : "")
+    + (brk ? `, ${brk} on break` : "")
+    + (off ? `, ${off} not in this shift` : "") + ".";
+};
+const greetingText = (g, pageTitle) => {
+  const who = g && g.name ? `, ${g.name}` : "";
+  const st = lineStatusText(g);
+  return `🙏 ${partOfDay()}${who}! Welcome.\n`
+    + (st ? st + "\n" : "")
+    + "How can I help you today?\n\n"
+    + (pageTitle ? `You're on ${pageTitle}. ` : "")
+    + "Tap a question below or type your own. I can read production, OEE, NG, losses, faults, "
+    + "PY bypass, cameras and comments, and open any page (\"Open the fault history page\").";
+};
+// 4-Dec-2026 (operator: voice) — asking by voice = the browser's speech recognition (Chrome / Edge; needs a
+// secure page, https://mes.local, and internet: the browser converts speech online).  Reading aloud =
+// speechSynthesis (the device's own voices).  Where neither exists (LAN panel app) the buttons stay hidden.
+const SpeechRec = typeof window !== "undefined" ? (window.SpeechRecognition || window.webkitSpeechRecognition || null) : null;
+const canSpeak = () => {
+  try { return "speechSynthesis" in window && typeof window.SpeechSynthesisUtterance === "function"; } catch { return false; }
+};
+// an answer as it should sound: codes letter by letter, "·" tables as "line: value", H:MM:SS as minutes
+const speakable = (text) => {
+  const rows = String(text || "").split("\n").map(l => l.trim()).filter(Boolean)
+    .filter(l => !/^line name\b/i.test(l));
+  const said = rows.slice(0, 9).map(l => l
+    .replace(/[\u{1F300}-\u{1FAFF}\u2600-\u27BF\u2190-\u21FF]/gu, "")
+    .replace(/_/g, " ")
+    .replace(/\s*·\s*/g, ": ").replace(/\s+—\s+/g, ", ").replace(/\|/g, ", ")
+    .replace(/\b(\d+):(\d{2}):(\d{2})\b/g, (_, h, m, sec) =>
+      (+h ? `${+h} hours ` : "") + `${+m} minutes` + (!+h && +sec ? ` ${+sec} seconds` : ""))
+    .replace(/\b([A-Z]{2,5})\b/g, w => w.split("").join(" "))
+    .replace(/(\d)%/g, "$1 percent"));
+  if (rows.length > 9) said.push(`and ${rows.length - 9} more`);
+  return said.map(r => r.trim()).filter(Boolean).map(r => (/[.?!]$/.test(r) ? r : r + ".")).join(" ");
+};
+const pickVoice = () => {
+  try {
+    const vs = window.speechSynthesis.getVoices() || [];
+    return vs.find(v => /en[-_]IN/i.test(v.lang)) || vs.find(v => /^en[-_]GB/i.test(v.lang))
+        || vs.find(v => /^en/i.test(v.lang)) || null;
+  } catch { return null; }
+};
+// the panel / phone app (Capacitor WebView) has no browser speech recognition: no 🎤 there
+const IN_APP = (() => {
+  try { const c = window.Capacitor; return !!(c && (c.isNativePlatform ? c.isNativePlatform() : c.platform && c.platform !== "web")); }
+  catch { return false; }
+})();
+const TAILNET_HTTPS = "https://server-thinksystem-st650-v3.tailb7c0d7.ts.net:8443";
+// Browsers allow the microphone only on a secure (https) page: say what works where the page was opened
+const insecureVoiceMsg = () => {
+  const h = (window.location && window.location.hostname) || "";
+  const tailscale = /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(h) || /\.ts\.net$/i.test(h);
+  if (tailscale)
+    return `The microphone works only on a secure page. Over Tailscale open ${TAILNET_HTTPS}, `
+      + `or in Edge / Chrome open edge://flags (chrome://flags), find "Insecure origins treated as secure", `
+      + `add ${window.location.origin} and relaunch.`;
+  return "The microphone works only on a secure page. Open MES at https://mes.local (plant network) and allow the microphone.";
+};
+const VOICE_ERR = {
+  "not-allowed": "The microphone is not allowed for this site. Click the lock / ⓘ icon in the address bar, allow the microphone, then tap 🎤 again.",
+  "service-not-allowed": "Voice input is blocked here. Open MES at https://mes.local in Chrome or Edge.",
+  "network": "Voice input needs internet (the browser converts speech to text online).",
+  "no-speech": "I didn't hear anything. Tap 🎤 and speak again.",
+  "audio-capture": "No microphone found on this device.",
+};
+const msgTime = (m) => {
+  const t = parseInt(String(m.id || ""), 10);
+  if (!t || t < 1e12) return "";
+  const d = new Date(t);
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 };
 
 // The per-page <AIAssistant /> tags that 19 pages still carry render nothing:
@@ -200,6 +344,25 @@ export default function AIAssistant({ global = false, pageContext = {} }) {
 function AssistantPanel({ pageContext = {}, path = "" }) {
   const navigate = useNavigate();
   const { canAccess } = useAuth();
+  const [greet, setGreet] = useState(null);       // 4-Dec-2026: GET /api/ai/greeting
+  const [listening, setListening] = useState(false);   // 4-Dec-2026: voice
+  const [speaking, setSpeaking] = useState(false);
+  const recRef = useRef(null);
+  const speak = (text) => {
+    if (!canSpeak()) return;
+    try {
+      window.speechSynthesis.cancel();
+      const u = new window.SpeechSynthesisUtterance(speakable(text));
+      const v = pickVoice();
+      if (v) { u.voice = v; u.lang = v.lang; } else u.lang = "en-IN";
+      u.rate = 1;
+      u.onend = () => setSpeaking(false);
+      u.onerror = () => setSpeaking(false);
+      setSpeaking(true);
+      window.speechSynthesis.speak(u);
+    } catch { setSpeaking(false); }
+  };
+  const stopSpeaking = () => { try { window.speechSynthesis.cancel(); } catch { /* */ } setSpeaking(false); };
   const info = pageInfoFor(path);
   const [messages, setMessages] = useState(() => {
     try {
@@ -211,6 +374,8 @@ function AssistantPanel({ pageContext = {}, path = "" }) {
 
   const [open, setOpen]     = useState(false);
   const [input, setInput]   = useState("");
+  const [histIdx, setHistIdx] = useState(-1);   // -1 = not stepping through the question history
+  const histDraft = useRef("");
   const [thinking, setThink] = useState(false);
   const [error, setError]   = useState("");
   const [lineNames, setLineNames] = useState([]);
@@ -230,6 +395,57 @@ function AssistantPanel({ pageContext = {}, path = "" }) {
   });
   const drag = useRef(null);
   const justDragged = useRef(false);
+  const [panelPos, setPanelPos] = useState(() => {
+    try {
+      const p = JSON.parse(localStorage.getItem(PANEL_POS_KEY) || "null");
+      if (p && Number.isFinite(p.x) && Number.isFinite(p.y)) return clampPanel(p);
+    } catch {}
+    return null;
+  });
+  const pdrag = useRef(null);
+  useEffect(() => {
+    const onResize = () => setPanelPos(p => {
+      if (!p) return p;
+      const el = panelRef.current;
+      return clampPanel(p, el ? el.offsetWidth : 0, el ? el.offsetHeight : 0);
+    });
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+  const onHeadDown = (e) => {
+    if (e.button !== undefined && e.button !== 0) return;
+    if (e.target.closest && e.target.closest("button")) return;      // ↺ / ✕ stay buttons
+    const el = panelRef.current;
+    if (!el) return;
+    // pointer and rect in screen px; left/top in page px (the LAN app zooms the page) — as the button
+    const r = el.getBoundingClientRect();
+    const s = (r.width / (el.offsetWidth || r.width)) || 1;
+    pdrag.current = { sx: e.clientX, sy: e.clientY, ox: r.left / s, oy: r.top / s, s,
+                      pw: el.offsetWidth, ph: el.offsetHeight, moved: false };
+    try { e.currentTarget.setPointerCapture(e.pointerId); } catch {}
+  };
+  const onHeadMove = (e) => {
+    const d = pdrag.current;
+    if (!d) return;
+    const dx = e.clientX - d.sx, dy = e.clientY - d.sy;
+    if (!d.moved && Math.hypot(dx, dy) < 5) return;
+    d.moved = true;
+    setPanelPos(clampPanel({ x: d.ox + dx / d.s, y: d.oy + dy / d.s }, d.pw, d.ph));
+  };
+  const onHeadUp = () => {
+    const d = pdrag.current;
+    pdrag.current = null;
+    if (!d?.moved) return;
+    setPanelPos(p => {
+      try { if (p) localStorage.setItem(PANEL_POS_KEY, JSON.stringify(p)); } catch {}
+      return p;
+    });
+  };
+  const onHeadReset = (e) => {
+    if (e.target.closest && e.target.closest("button")) return;
+    setPanelPos(null);
+    try { localStorage.removeItem(PANEL_POS_KEY); } catch {}
+  };
   useEffect(() => {
     const onResize = () => setBtnPos(p => (p ? clampBtn(p) : p));
     window.addEventListener("resize", onResize);
@@ -345,10 +561,21 @@ function AssistantPanel({ pageContext = {}, path = "" }) {
 
   useEffect(() => { bottomRef.current?.scrollIntoView({ behavior: "smooth" }); }, [messages, thinking]);
   useEffect(() => { if (open) setTimeout(() => inputRef.current?.focus(), 120); }, [open]);
+  // the greeting and the line status, fresh every time the chat opens
+  useEffect(() => {
+    if (!open) return;
+    let alive = true;
+    api.get("/api/ai/greeting", { timeout: 8000 })
+      .then(r => { if (alive && r && r.data && typeof r.data === "object") setGreet(r.data); })
+      .catch(() => {});
+    return () => { alive = false; };
+  }, [open]);
 
-  const send = async (text) => {
+  const send = async (text, opts = {}) => {
     const msg = (text || input).trim();
     if (!msg || thinking) return;
+    pushQHist(msg);
+    setHistIdx(-1);
     setInput("");
     setError("");
     setMessages(p => [...p, { role: "user", content: msg, id: Date.now() + "u" }]);
@@ -372,6 +599,7 @@ function AssistantPanel({ pageContext = {}, path = "" }) {
         }
       }
       setMessages(p => [...p, { role: "assistant", content: reply, id: Date.now() + "a" }]);
+      if (opts.voice) speak(reply);                // asked by voice: the answer is read aloud
     } catch (e) {
       setMessages(p => [...p, { role: "assistant", content: "Connection error. Please try again.", id: Date.now() + "e" }]);
       setError(e.message);
@@ -382,9 +610,54 @@ function AssistantPanel({ pageContext = {}, path = "" }) {
 
   const clear = () => setMessages([{ ...WELCOME, id: Date.now() + "c" }]);
 
+  // 🎤 — listen once; what was heard goes into the box as it comes and is sent when the speaker stops
+  const startVoice = () => {
+    if (listening) { try { recRef.current && recRef.current.stop(); } catch { /* */ } return; }
+    if (!SpeechRec) { setError("Voice input is not available in this browser. Use Chrome or Edge."); return; }
+    if (typeof window !== "undefined" && window.isSecureContext === false) { setError(insecureVoiceMsg()); return; }
+    stopSpeaking();
+    setError("");
+    let heard = "";
+    try {
+      const r = new SpeechRec();
+      r.lang = "en-IN"; r.interimResults = true; r.continuous = false; r.maxAlternatives = 1;
+      r.onresult = (e) => {
+        let interim = "";
+        for (let i = e.resultIndex; i < e.results.length; i++) {
+          const t = e.results[i][0].transcript;
+          if (e.results[i].isFinal) heard += t; else interim += t;
+        }
+        setInput((heard + interim).trim());
+      };
+      r.onerror = (e) => {
+        setListening(false);
+        if (e.error === "not-allowed" && window.isSecureContext === false) setError(insecureVoiceMsg());
+        else if (VOICE_ERR[e.error]) setError(VOICE_ERR[e.error]);
+      };
+      r.onend = () => {
+        setListening(false); recRef.current = null;
+        const q = heard.trim();
+        if (q) send(q, { voice: true });
+      };
+      recRef.current = r;
+      r.start();
+      setListening(true);
+    } catch { setListening(false); setError("Voice input could not start. Tap 🎤 again."); }
+  };
+  // closing the chat stops listening and speaking
+  useEffect(() => {
+    if (open) return;
+    try { recRef.current && recRef.current.abort(); } catch { /* */ }
+    try { if (canSpeak()) window.speechSynthesis.cancel(); } catch { /* */ }
+    setListening(false); setSpeaking(false);
+  }, [open]);
+  useEffect(() => {        // some browsers load their voices late
+    try { if (canSpeak()) window.speechSynthesis.getVoices(); } catch { /* */ }
+  }, []);
+
   return (
     <>
-      <style>{`@keyframes aiSpin{to{transform:rotate(360deg)}}`}</style>
+      <style>{`@keyframes aiSpin{to{transform:rotate(360deg)}}` + BOT_ANIM_CSS}</style>
 
       {/* Floating button */}
       {!open && (
@@ -392,56 +665,74 @@ function AssistantPanel({ pageContext = {}, path = "" }) {
           onClick={() => { if (justDragged.current) { justDragged.current = false; return; } setOpen(true); }}
           onPointerDown={onBtnDown} onPointerMove={onBtnMove}
           onPointerUp={onBtnUp} onPointerCancel={() => { drag.current = null; }}
-          title="Assistant (drag to move)" style={{
+          className="ai-bot-btn" title="Assistant (drag to move)" style={{
           position: "fixed", zIndex: 10000,
           ...(btnPos ? { left: btnPos.x, top: btnPos.y } : { bottom: 20, right: 20 }),
-          width: BTN_SIZE, height: BTN_SIZE, borderRadius: 14,
-          background: C.panel, border: `1px solid ${C.border}`,
+          width: BTN_SIZE, height: BTN_SIZE, padding: 0,
+          background: "transparent", border: "none",
           cursor: "grab", outline: "none", touchAction: "none",
           display: "flex", alignItems: "center", justifyContent: "center",
-          fontSize: 24, boxShadow: "0 6px 18px rgba(0,0,0,.35)",
         }}>
-          🤖
-          <span style={{
-            position: "absolute", top: 7, right: 7,
-            width: 8, height: 8, borderRadius: "50%",
-            background: "#22c55e", border: `2px solid ${C.panel}`,
-          }} />
+          {/* 4-Dec-2026 (operator): the robot picture, no background; a soft shadow keeps it
+              visible on light and dark pages.  Animated: see BOT_ANIM_CSS. */}
+          <span className="ai-bot-float" aria-hidden="true" style={{ pointerEvents: "none" }}>
+            <span className="ai-bot-tilt">
+              <img src={BOT_ICON} alt="" draggable={false} style={{
+                width: "100%", height: "100%", objectFit: "contain", display: "block",
+                pointerEvents: "none", userSelect: "none",
+                filter: "drop-shadow(0 3px 6px rgba(0,0,0,.35))",
+              }} />
+              <span className="ai-bot-lid l" />
+              <span className="ai-bot-lid r" />
+            </span>
+            <span className="ai-bot-dot" style={{
+              position: "absolute", top: 3, right: 3,
+              width: 9, height: 9, borderRadius: "50%", boxSizing: "border-box",
+              background: "#22c55e", border: "2px solid #fff",
+            }} />
+          </span>
         </button>
       )}
 
       {/* Panel — responsive width/height so it never overflows the screen */}
       {open && (
         <div ref={panelRef} style={{
-          position: "fixed", zIndex: 10000, ...panelAnchor(btnPos),
+          position: "fixed", zIndex: 10000,
+          ...(panelPos ? { left: panelPos.x, top: panelPos.y } : panelAnchor(btnPos)),
           width: "min(400px, calc(100vw - 32px))",
           height: "min(560px, calc(100dvh - 88px))",
           maxWidth: "calc(100vw - 32px)", maxHeight: "calc(100dvh - 88px)",
           background: C.bg, borderRadius: 16,
           border: `1px solid ${C.border}`,
-          boxShadow: "0 18px 48px rgba(0,0,0,.5)",
+          boxShadow: "0 18px 48px rgba(15,23,42,.22)",
           display: "flex", flexDirection: "column", overflow: "hidden",
           fontFamily: "system-ui, sans-serif",
         }}>
 
-          {/* Header */}
-          <div style={{
+          {/* Header — drag it to move the chat; double-click = default place */}
+          <div onPointerDown={onHeadDown} onPointerMove={onHeadMove} onPointerUp={onHeadUp}
+               onPointerCancel={() => { pdrag.current = null; }} onDoubleClick={onHeadReset}
+               title="Drag to move · double-click to put it back"
+               style={{
             padding: "12px 14px",
             borderBottom: `1px solid ${C.border}`,
             display: "flex", alignItems: "center", justifyContent: "space-between",
             background: C.panel, flexShrink: 0,
+            cursor: "grab", touchAction: "none", userSelect: "none",
           }}>
             <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
-              <span style={{ fontSize: 20 }}>🤖</span>
+              <img src={BOT_ICON} alt="" draggable={false}
+                   style={{ width: 30, height: 30, objectFit: "contain", flexShrink: 0 }} />
               <div style={{ minWidth: 0 }}>
                 <div style={{ fontSize: 14, fontWeight: 700, color: C.text }}>MES Assistant</div>
                 <div style={{ fontSize: 10, color: "#22c55e", fontWeight: 600 }}>
-                  {thinking ? "Analyzing…" : "Online"}
+                  {thinking ? "Analyzing…" : listening ? "Listening…" : speaking ? "Speaking…" : "Online"}
                 </div>
               </div>
             </div>
             <div style={{ display: "flex", gap: 6 }}>
-              {[{ i: "↺", t: "Clear", a: clear }, { i: "✕", t: "Close", a: () => setOpen(false) }].map(b => (
+              {[...(speaking ? [{ i: "⏹", t: "Stop speaking", a: stopSpeaking }] : []),
+                { i: "↺", t: "Clear", a: clear }, { i: "✕", t: "Close", a: () => setOpen(false) }].map(b => (
                 <button key={b.t} title={b.t} onClick={b.a} style={{
                   width: 30, height: 30, borderRadius: 8,
                   background: "transparent", border: `1px solid ${C.border}`,
@@ -453,42 +744,60 @@ function AssistantPanel({ pageContext = {}, path = "" }) {
           </div>
 
           {/* Messages */}
-          <div style={{ flex: 1, overflowY: "auto", overflowX: "hidden", padding: "12px 12px", minHeight: 0 }}>
+          <div style={{ flex: 1, overflowY: "auto", overflowX: "hidden", padding: "12px 12px", minHeight: 0, background: C.bg }}>
             {messages.map(m => {
               const isUser = m.role === "user";
+              const shown = (m.welcome || m.content === WELCOME.content)
+                ? (greet ? greetingText(greet, info.title)
+                         : (info.title ? `You're on ${info.title}. Tap a question below or type your own.\n` : "") + m.content)
+                : m.content;
               return (
                 <div key={m.id} style={{
-                  display: "flex", justifyContent: isUser ? "flex-end" : "flex-start", marginBottom: 10,
+                  display: "flex", justifyContent: isUser ? "flex-end" : "flex-start",
+                  marginBottom: 8, padding: isUser ? "0 8px 0 0" : "0 0 0 8px",
                 }}>
-                  <div style={{
+                  {/* 4-Dec-2026: WhatsApp-like bubble — tail at the top corner, time bottom-right.
+                      Answers keep the fixed-width font so their number tables stay lined up. */}
+                  <div className={`ai-msg ${isUser ? "ai-msg-u" : "ai-msg-a"}`} style={{
                     maxWidth: "85%",
-                    padding: "9px 12px",
-                    borderRadius: isUser ? "14px 14px 4px 14px" : "14px 14px 14px 4px",
+                    padding: "7px 10px 6px",
+                    borderRadius: isUser ? "10px 0 10px 10px" : "0 10px 10px 10px",
                     background: isUser ? C.userBg : C.aiBg,
-                    color: isUser ? "#eaf2ff" : C.text,
-                    fontSize: 12.5, lineHeight: 1.55,
-                    fontFamily: "'JetBrains Mono', ui-monospace, monospace",
-                    border: `1px solid ${isUser ? "#2b4fd0" : C.border}`,
+                    color: isUser ? "#0b2540" : C.text,
+                    fontSize: isUser || m.welcome ? 13 : 12.5, lineHeight: 1.5,
+                    fontFamily: isUser || m.welcome ? "system-ui, sans-serif" : "'JetBrains Mono', ui-monospace, monospace",
+                    boxShadow: "0 1px 1px rgba(0,0,0,.08)",
                     whiteSpace: "pre-wrap", wordBreak: "break-word",
-                  }}>{(m.welcome || m.content === WELCOME.content) && info.title
-                        ? `You're on ${info.title}. Tap a question below or type your own.\n` + m.content
-                        : m.content}</div>
+                  }}>{shown}
+                    {msgTime(m) && (
+                      <span style={{ float: "right", margin: "6px 0 -2px 10px", fontSize: 10, lineHeight: 1,
+                                     color: isUser ? "#4b6b88" : "#94a3b8", fontFamily: "system-ui, sans-serif" }}>
+                        {msgTime(m)}
+                      </span>
+                    )}
+                    {!isUser && canSpeak() && (
+                      <button type="button" title="Read aloud" aria-label="Read aloud" onClick={() => speak(shown)}
+                              data-ai-speak="1" style={{
+                        float: "right", margin: "2px 0 -4px 8px", padding: 0, width: 20, height: 18,
+                        background: "transparent", border: "none", cursor: "pointer", fontSize: 12, lineHeight: 1,
+                        color: "#0ea5e9", opacity: .8,
+                      }}>🔊</button>
+                    )}
+                  </div>
                 </div>
               );
             })}
             {thinking && (
-              <div style={{ display: "flex", alignItems: "center", gap: 8, color: C.textDim, fontSize: 12, margin: "4px 2px" }}>
-                <span style={{
-                  width: 14, height: 14, borderRadius: "50%",
-                  border: `2px solid ${C.border}`, borderTopColor: C.accent,
-                  display: "inline-block", animation: "aiSpin .7s linear infinite",
-                }} />
-                Analyzing…
+              <div style={{ display: "flex", justifyContent: "flex-start", marginBottom: 8, padding: "0 0 0 8px" }}>
+                <div className="ai-msg ai-msg-a ai-typing" title="Analyzing…" style={{
+                  padding: "10px 12px", borderRadius: "0 10px 10px 10px", background: C.aiBg,
+                  boxShadow: "0 1px 1px rgba(0,0,0,.08)", lineHeight: 0,
+                }}><span /><span /><span /></div>
               </div>
             )}
             {error && (
               <div style={{ margin: "6px 0", padding: "7px 10px", borderRadius: 8,
-                background: "#2a1414", border: "1px solid #7f1d1d", fontSize: 11, color: "#fca5a5" }}>
+                background: "#fef2f2", border: "1px solid #fecaca", fontSize: 11, color: "#b91c1c" }}>
                 {error}
               </div>
             )}
@@ -499,10 +808,11 @@ function AssistantPanel({ pageContext = {}, path = "" }) {
           {messages.length <= 2 && (
             <div style={{ padding: "8px 12px", borderTop: `1px solid ${C.border}`, background: C.panel, flexShrink: 0 }}>
               <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-                {info.prompts.map(q => (
+                {[...new Set([...((greet && greet.lines && greet.lines.total && greet.suggest) || []).slice(0, 3),
+                              ...info.prompts])].slice(0, 7).map(q => (
                   <button key={q} onClick={() => send(q)} style={{
-                    background: C.aiBg, border: `1px solid ${C.border}`, borderRadius: 99,
-                    padding: "5px 10px", fontSize: 11, color: C.textDim, cursor: "pointer",
+                    background: "#f0f9ff", border: "1px solid #bae6fd", borderRadius: 99,
+                    padding: "5px 10px", fontSize: 11, color: "#0369a1", cursor: "pointer",
                   }}>{q}</button>
                 ))}
               </div>
@@ -510,7 +820,7 @@ function AssistantPanel({ pageContext = {}, path = "" }) {
           )}
 
           {/* Input */}
-          <div style={{ padding: "10px 12px", borderTop: `1px solid ${C.border}`, background: C.panel, flexShrink: 0 }}>
+          <div style={{ padding: "8px 10px", borderTop: `1px solid ${C.border}`, background: "#f0f2f5", flexShrink: 0 }}>
             {/* Page / module name suggestions — click to open, ↑/↓ then Enter to pick */}
             {pageMatches.length > 0 && (
               <div style={{ marginBottom: 8, borderRadius: 10, overflow: "hidden",
@@ -523,7 +833,7 @@ function AssistantPanel({ pageContext = {}, path = "" }) {
                        onMouseEnter={() => setPageIdx(i)}
                        style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer",
                                 padding: "8px 10px", fontSize: 12.5, color: C.text,
-                                background: i === pageIdx ? C.aiBg : "transparent",
+                                background: i === pageIdx ? "#e0f2fe" : "transparent",
                                 borderTop: `1px solid ${C.border}` }}>
                     <span style={{ fontSize: 14, flexShrink: 0 }}>{p.icon && !/^\//.test(p.icon) ? p.icon : "📄"}</span>
                     <span style={{ flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{p.label}</span>
@@ -547,11 +857,11 @@ function AssistantPanel({ pageContext = {}, path = "" }) {
             <div style={{ display: "flex", gap: 8, alignItems: "flex-end" }}>
               {/* Ghost overlay + transparent textarea share identical text metrics
                   so the gray continuation lines up right after the typed text. */}
-              <div style={{ flex: 1, position: "relative", background: C.bg,
-                            border: `1px solid ${C.border}`, borderRadius: 10, overflow: "hidden" }}>
+              <div style={{ flex: 1, position: "relative", background: "#ffffff",
+                            border: `1px solid ${C.border}`, borderRadius: 20, overflow: "hidden" }}>
                 {ghost && (
                   <div aria-hidden style={{
-                    position: "absolute", inset: 0, padding: "9px 12px",
+                    position: "absolute", inset: 0, padding: "9px 14px",
                     fontSize: 12.5, fontFamily: "system-ui, sans-serif", lineHeight: 1.5,
                     whiteSpace: "pre-wrap", wordBreak: "break-word",
                     color: "transparent", pointerEvents: "none", overflow: "hidden",
@@ -562,8 +872,30 @@ function AssistantPanel({ pageContext = {}, path = "" }) {
                 <textarea
                   ref={inputRef}
                   value={input}
-                  onChange={e => setInput(e.target.value)}
+                  onChange={e => { setInput(e.target.value); if (histIdx >= 0) setHistIdx(-1); }}
                   onKeyDown={e => {
+                    // 4-Dec-2026 — ↑ / ↓ step through the questions asked before (empty box, or while
+                    // stepping); ↓ past the newest gives back what was being typed.
+                    if ((e.key === "ArrowUp" || e.key === "ArrowDown") && !e.shiftKey && !e.altKey &&
+                        (histIdx >= 0 || (e.key === "ArrowUp" && !input.trim()))) {
+                      const qs = readQHist();
+                      const list = qs.length ? qs : messages.filter(x => x.role === "user").map(x => x.content);
+                      if (list.length) {
+                        e.preventDefault();
+                        let i = histIdx;
+                        if (e.key === "ArrowUp") {
+                          if (i < 0) { histDraft.current = input; i = list.length - 1; } else i = Math.max(0, i - 1);
+                        } else {
+                          i = i + 1;
+                          if (i >= list.length) { setHistIdx(-1); setInput(histDraft.current || ""); return; }
+                        }
+                        setHistIdx(i);
+                        setInput(list[i]);
+                        const el = e.target;
+                        setTimeout(() => { try { el.selectionStart = el.selectionEnd = el.value.length; } catch { /* */ } }, 0);
+                        return;
+                      }
+                    }
                     if (pageMatches.length) {
                       if (e.key === "ArrowDown") { e.preventDefault(); setPageIdx(i => Math.min(i + 1, pageMatches.length - 1)); return; }
                       if (e.key === "ArrowUp")   { e.preventDefault(); setPageIdx(i => Math.max(i - 1, -1)); return; }
@@ -575,28 +907,41 @@ function AssistantPanel({ pageContext = {}, path = "" }) {
                     }
                     if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); }
                   }}
-                  placeholder="Ask about production data…"
+                  placeholder="Ask here…  (↑ last question)"
                   rows={1}
                   style={{
                     position: "relative", display: "block", width: "100%", resize: "none",
-                    padding: "9px 12px", background: "transparent", border: "none",
+                    padding: "9px 14px", background: "transparent", border: "none",
                     fontSize: 12.5, color: C.text, outline: "none", lineHeight: 1.5,
                     fontFamily: "system-ui, sans-serif", boxSizing: "border-box", maxHeight: 90,
                   }}
                 />
               </div>
+              {SpeechRec && !IN_APP && (
+                <button type="button" onClick={startVoice} disabled={thinking} data-ai-mic="1"
+                        className={listening ? "ai-mic-on" : ""}
+                        title={listening ? "Listening… tap to stop" : "Ask by voice (the answer is read aloud)"}
+                        aria-label="Ask by voice"
+                        style={{
+                          width: 40, height: 40, borderRadius: "50%", flexShrink: 0, position: "relative", zIndex: 0,
+                          background: listening ? "#ef4444" : "#e0f2fe", color: listening ? "#fff" : "#0369a1",
+                          border: "none", cursor: thinking ? "not-allowed" : "pointer", fontSize: 17,
+                          display: "flex", alignItems: "center", justifyContent: "center",
+                        }}>🎤</button>
+              )}
               <button
                 onClick={() => send()}
                 disabled={thinking || !input.trim()}
+                title="Send"
                 style={{
-                  width: 40, height: 40, borderRadius: 10, flexShrink: 0,
-                  background: thinking || !input.trim() ? C.aiBg : C.accent,
-                  border: `1px solid ${C.border}`,
+                  width: 40, height: 40, borderRadius: "50%", flexShrink: 0,
+                  background: thinking || !input.trim() ? "#bfe3f6" : C.accent,
+                  border: "none",
                   cursor: thinking || !input.trim() ? "not-allowed" : "pointer",
-                  color: "#fff", fontSize: 18,
+                  color: "#fff", fontSize: 17,
                   display: "flex", alignItems: "center", justifyContent: "center",
                 }}
-              >↑</button>
+              >➤</button>
             </div>
           </div>
         </div>

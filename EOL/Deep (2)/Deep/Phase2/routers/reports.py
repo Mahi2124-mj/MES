@@ -249,11 +249,14 @@ def _slot_bounds(label: str, record_date: date):
 
 
 def _slot_losses(line_id: int, record_date: date, shift_name: str,
-                 slots: List[dict]) -> None:
+                 slots: List[dict], run_date: Optional[date] = None) -> None:
     """Annotate each slot in-place with speed_loss / breakdown_loss / remarks.
 
     Never raises: a report that is missing its loss columns is far better than
     a report that fails to send.
+    2026-12-01: a shift with stopped periods (routers/shift_runs; `run_date` = the shift's own
+    production date when record_date is a slot's calendar day, as the Hourly Sheet calls it):
+    each slot's plan shrinks by its stopped share and andon breakdown in a stop is no loss.
     """
     for s in slots:
         s.setdefault("speed_loss", 0.0)
@@ -270,6 +273,14 @@ def _slot_losses(line_id: int, record_date: date, shift_name: str,
                 return
             ct_tbl = f"{ln['db_table_name']}_ct_log"
             ideal  = float(ln["ict"] or 15.0)
+            from routers.shift_runs import context_safe as _sr_context, cut as _sr_cut
+            _rc = _sr_context(cur, line_id, run_date or record_date, shift_name)
+            if _rc is not None:
+                _now_rc = datetime.now()
+                for s in slots:
+                    _a, _b = _rc.label_window(s.get("label") or "")
+                    if _a and s.get("plan"):
+                        s["plan"] = int(round(float(s["plan"]) * _rc.frac(_a, _b, _now_rc)))
 
             # 2026-10-19 — the slot speed loss is the dashboard's parts-based one
             # (lines._hourly_loss_core 4c: parts short × part time − the slot's
@@ -279,7 +290,11 @@ def _slot_losses(line_id: int, record_date: date, shift_name: str,
             _parts_speed = None
             try:
                 from routers.lines import _hourly_loss_core
-                _core = _hourly_loss_core(cur, line_id, str(record_date), shift_name)
+                # 2026-12-03: the SHIFT's own date (run_date).  The Hourly Sheet calls this with the next
+                # calendar day for a B shift's after-midnight slots; with that date the core found no shift
+                # and those slots fell back to SUM(ct - ideal), which counted the breakdown gaps as speed
+                # loss again (YRA_SS 2-Dec B 00:05-01:05: 35 min breakdown + 41.1 min "speed" in 60 min).
+                _core = _hourly_loss_core(cur, line_id, str(run_date or record_date), shift_name)
                 if _core.get("speed_mode") == "parts":
                     _parts_speed = {r["slot_label"]: float(r.get("loss_speed") or 0)
                                     for r in (_core.get("slots") or [])}
@@ -312,6 +327,9 @@ def _slot_losses(line_id: int, record_date: date, shift_name: str,
                             _andon_ivs = andon_breakdown_intervals(
                                 _andon_ln, min(x[0] for x in _bs),
                                 max(x[1] for x in _bs)) or []
+                            if _rc is not None:       # 2026-12-01: stopped = no loss
+                                _andon_ivs = [(x, y) for x, y, _z in
+                                              _sr_cut([(x, y, 0) for x, y in _andon_ivs], _rc.stopped)]
                         except Exception:
                             _andon_ivs = []
             except Exception:
@@ -1480,7 +1498,8 @@ LOSS_KINDS = [
 # worker (key includes the stored row's timestamp, so a late update re-runs).
 _LOSS_ADJ_CACHE: dict = {}
 _LOSS_KEY_OF = {"breakdown": "Breakdown", "quality": "Quality", "setup": "Setup",
-                "material": "Material", "others": "Others"}
+                "material": "Material", "others": "Others",
+                "change_over": "Change over"}        # 2026-12-12: the andon Model Setup button
 
 
 def _display_losses(line: dict, rec_date: date, shift_name: str, row: dict,
@@ -1495,6 +1514,11 @@ def _display_losses(line: dict, rec_date: date, shift_name: str, row: dict,
     if shift_cfg.get("xm") or en <= st:
         en += timedelta(days=1)
     key = (line["id"], rec_date, shift_name, str(row.get("timestamp")))
+    try:                                         # 2026-12-01: + the shift's stopped periods
+        from routers.shift_runs import stops_sig_cached as _sr_sig
+        key = key + (_sr_sig(line["id"], rec_date, shift_name),)
+    except Exception:
+        pass
     if key in _LOSS_ADJ_CACHE:
         return dict(_LOSS_ADJ_CACHE[key])
     if andon_on:
@@ -1521,6 +1545,9 @@ def _display_losses(line: dict, rec_date: date, shift_name: str, row: dict,
             if _core.get("speed_mode") == "parts":
                 losses["Speed"] = int((_core.get("totals") or {}).get("loss_speed") or 0)
                 _core_parts = True
+                if _core.get("stopped"):              # 2026-12-01: stopped periods are no loss
+                    for k, lbl in _LOSS_KEY_OF.items():
+                        losses[lbl] = int((_core.get("totals") or {}).get(f"loss_{k}") or 0)
         except Exception as exc:
             print(f"[REPORTS] losses parts speed skipped {line['line_name']} {rec_date} {shift_name}: {exc}")
     if parts_on and ideal_ct > 0 and not _core_parts:
@@ -1548,7 +1575,8 @@ def _loss_rows(cur, user, d0: date, d1: date, shift: Optional[str],
         where.append("l.id = %s")
         args.append(line_id)
     if zone and zone.upper() != "ALL":
-        where.append("z.zone_name = %s")
+        # 16-Nov-2026: SEAT SLIDER = SEAT_SLIDER (old links keep working)
+        where.append("regexp_replace(upper(z.zone_name),'[^A-Z0-9]','','g') = regexp_replace(upper(%s),'[^A-Z0-9]','','g')")
         args.append(zone)
     if where:
         q += "WHERE " + " AND ".join(where) + " "
@@ -1596,7 +1624,7 @@ def _loss_rows(cur, user, d0: date, d1: date, shift: Optional[str],
                          FROM mes_shift_configs WHERE line_id=%s""", (ln["id"],))
         shift_cfgs = {r["shift_name"]: r for r in cur.fetchall()}
         andon_on = _anorm(ln["line_name"]) in andon_set
-        parts_on = (ln.get("zone_name") or "").strip().lower() in ("loop pipe", "sub-assembly")
+        parts_on = re.sub(r"[^a-z]", "", (ln.get("zone_name") or "").lower()) in ("looppipe", "subassembly")  # LOOP_PIPE / SUB_ASSEMBLY or old spelling
         ss_parts = True                      # parts-based speed for every zone (19-Oct)
         ideal_ct = 0.0
         if parts_on:
@@ -1680,6 +1708,137 @@ def losses(from_date: str = Query(...), to_date: Optional[str] = Query(None),
             "totals": totals, "total_seconds": grand, "pareto": pareto,
             "kinds": [label for _, label in LOSS_KINDS],
             "zones": zones, "lines": lines}
+
+
+# 2026-12-10 (operator: "historical data me losses par click karne par uski puri summary with time and
+# other details tabular format — kitne aur kis time ki slip bani hai, kiski nahi, aur other losses ka full
+# detail").  One loss figure of the Losses tab (line / date / shift / kind) taken apart:
+#   • andon calls of that bucket (breakdown / quality / setup / material / others), each with its window,
+#     open time, the time the line lost to it and — breakdown — its slip or why there is none
+#     (routers.andon.andon_shift_calls, the Control Board table);
+#   • the PLC's own periods of that loss (mes_status_log -> mes_status_mappings), each with its window;
+#   • hour by hour (lines._hourly_loss_core, the Hourly Loss Breakup), with the parts basis for Speed.
+# Read-only.
+_KIND_OF_LABEL = {label: k[5:-8] for k, label in LOSS_KINDS}        # "Change over" -> "change_over"
+_ANDON_KINDS = ("breakdown", "quality", "change_over", "setup", "material", "others")   # 12-Dec: + change over
+
+
+@router.get("/loss-detail")
+def loss_detail(line_id: int = Query(...), date_: str = Query(..., alias="date"),
+                shift: str = Query(...), kind: str = Query(..., description="Losses-tab label or key"),
+                user=Depends(get_current_user)):
+    kk = (kind or "").strip()
+    key = _KIND_OF_LABEL.get(kk) or kk.lower().replace(" ", "_")
+    label = {v: k for k, v in _KIND_OF_LABEL.items()}.get(key)
+    if not label:
+        raise HTTPException(400, "kind must be one of " + ", ".join(_KIND_OF_LABEL))
+    try:
+        d = datetime.strptime(date_, "%Y-%m-%d").date()
+    except ValueError:
+        raise HTTPException(400, "date must be YYYY-MM-DD")
+    with get_conn() as conn:
+        cur = dict_cursor(conn)
+        rows = [r for r in _loss_rows(cur, user, d, d, shift, line_id) if r["shift"] == shift]
+        cur.execute("SELECT l.line_name, z.zone_name FROM mes_lines l LEFT JOIN mes_zones z ON z.id = l.zone_id "
+                    "WHERE l.id = %s", (line_id,))
+        ln = cur.fetchone()
+        if not ln:
+            raise HTTPException(404, "line not found")
+        if not rows:
+            # not visible to this user, or nothing lost that shift
+            conn.rollback()
+            raise HTTPException(404, "no loss recorded for this line / date / shift")
+        figure = int(rows[0]["losses"].get(label) or 0)
+        from routers.lines import _hourly_loss_core
+        core = _hourly_loss_core(cur, line_id, d.isoformat(), shift)
+        # the PLC's own periods of this loss (the status-log spans the hourly engine adds up)
+        cur.execute("SELECT status_name, LOWER(COALESCE(loss_type, '')) AS lt FROM mes_status_mappings WHERE line_id = %s",
+                    (line_id,))
+        lt_of = {r["status_name"]: r["lt"] for r in cur.fetchall()}
+        cur.execute("""SELECT ts, status FROM mes_status_log
+                        WHERE line_id = %s AND record_date = %s AND shift_name = %s ORDER BY ts""",
+                    (line_id, d, shift))
+        ev = [(r["ts"].replace(tzinfo=None), r["status"]) for r in cur.fetchall() if r["ts"]]
+        cur.execute("SELECT start_time FROM mes_shift_configs WHERE line_id = %s AND shift_name = %s", (line_id, shift))
+        sc = cur.fetchone() or {}
+        conn.rollback()
+    slots = core.get("slots") or []
+
+    def _at(hhmm, base):
+        t = datetime.combine(base, dtime(int(hhmm[:2]), int(hhmm[3:5])))
+        return t
+
+    # slot windows as datetimes (a night shift's after-midnight slots are the next day)
+    sh_start = sc.get("start_time")
+    wins = []
+    for s in slots:
+        a = _at(s["start"], d)
+        if sh_start and a.time() < sh_start:
+            a += timedelta(days=1)
+        b = datetime.combine(a.date(), dtime(int(s["end"][:2]), int(s["end"][3:5])))
+        if b <= a:
+            b += timedelta(days=1)
+        wins.append((s["slot_label"], a, b))
+    w0 = min((a for _l, a, _b in wins), default=None)
+    w1 = max((b for _l, _a, b in wins), default=None)
+
+    def _slot_of(t):
+        return next((lab for lab, a, b in wins if a <= t < b), "")
+
+    plc = []
+    andon_on = False
+    try:
+        from routers.andon import andon_line_set, _norm as _anorm
+        andon_on = _anorm(ln["line_name"]) in andon_line_set()
+    except Exception:
+        pass
+    if key != "speed" and not (key == "breakdown" and andon_on) and w0 is not None:
+        now = datetime.now()
+        for i, (t, stt) in enumerate(ev):
+            if lt_of.get(stt, "") != key:
+                continue
+            e = ev[i + 1][0] if i + 1 < len(ev) else min(now, w1)
+            a, b = max(t, w0), min(e, w1)
+            if b <= a:
+                continue
+            if plc and plc[-1]["status"] == stt and abs((a - plc[-1]["_b"]).total_seconds()) < 1:
+                plc[-1]["_b"] = b
+            else:
+                plc.append({"status": stt, "_a": a, "_b": b})
+        for p in plc:
+            p["start"], p["end"] = p["_a"].isoformat(timespec="seconds"), p["_b"].isoformat(timespec="seconds")
+            p["seconds"] = int(round((p["_b"] - p["_a"]).total_seconds()))
+            p["slot"] = _slot_of(p["_a"])
+            del p["_a"], p["_b"]
+
+    calls = None
+    if key in _ANDON_KINDS and andon_on:
+        try:
+            from routers.andon import andon_shift_calls
+            calls = andon_shift_calls(line_id=line_id, date=d.isoformat(), shift=shift, loss_type=key,
+                                      end=None, user=user)
+        except HTTPException as exc:
+            calls = {"error": str(exc.detail)}
+        except Exception as exc:
+            calls = {"error": str(exc)[:200]}
+
+    hours = []
+    for s in slots:
+        h = {"slot": s["slot_label"], "seconds": int(s.get(f"loss_{key}") or 0),
+             "total_loss": int(s.get("total_loss") or 0)}
+        if key == "speed" and s.get("parts"):
+            p = s["parts"]
+            h.update({"plan": p.get("plan"), "ok": p.get("ok"), "short": p.get("short"),
+                      "sec_per_part": p.get("sec_per_part"),
+                      "other_loss": int(sum(int(s.get(f"loss_{k}") or 0) for k in
+                                            ("breakdown", "quality", "material", "setup", "change_over", "others", "power")))})
+        hours.append(h)
+    return {"line_id": line_id, "line": ln["line_name"], "zone": ln.get("zone_name") or "—",
+            "date": d.isoformat(), "shift": shift, "kind": label, "key": key,
+            "figure_seconds": figure, "andon_line": andon_on,
+            "hours_seconds": sum(h["seconds"] for h in hours),
+            "calls": calls, "plc": plc, "plc_seconds": sum(p["seconds"] for p in plc),
+            "hours": hours, "speed_mode": core.get("speed_mode")}
 
 
 @router.get("/losses-excel")

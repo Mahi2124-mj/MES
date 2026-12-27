@@ -103,6 +103,7 @@ export default function QualityDeviations() {
   const [ncrCreateOpen, setNcrCreateOpen] = useState(false);
   const [ncrCloseTarget, setNcrCloseTarget] = useState(null);  // NCR row to close
   const [ncrViewTarget, setNcrViewTarget] = useState(null);    // NCR row to inspect (closed)
+  const [ncrEditTarget, setNcrEditTarget] = useState(null);    // 2026-11-20: admin correction of any NCR
 
   // Sprint-2: Inspection + First/Last Piece + PPM + Control Plans
   const [inspChars, setInspChars]         = useState([]);
@@ -557,6 +558,13 @@ export default function QualityDeviations() {
                                 View
                               </button>
                             )}
+                            {isAdmin && (
+                              <button className="qd-btn qd-btn-view" style={{marginLeft:6}}
+                                      title="Admin: correct this NCR"
+                                      onClick={() => setNcrEditTarget(n)}>
+                                ✎ Edit
+                              </button>
+                            )}
                           </td>
                         </tr>
                       ))}
@@ -993,7 +1001,7 @@ export default function QualityDeviations() {
                               Open
                             </button>
                             {isAdmin && (
-                              <button className="qd-btn qd-btn-deny"
+                              <button className="qd-btn qd-btn-deny" data-delete
                                       style={{marginLeft:6}}
                                       onClick={async () => {
                                         if (!confirm(`Delete control plan ${c.file_name}?`)) return;
@@ -1023,6 +1031,7 @@ export default function QualityDeviations() {
           deviation={devForm}
           token={token}
           mode={devForm.status === "PENDING_QA" ? "review" : "view"}
+          adminEdit={!!isAdmin}
           onClose={() => setDevForm(null)}
           onSaved={() => { setDevForm(null); reload(); }}
         />
@@ -1048,6 +1057,18 @@ export default function QualityDeviations() {
           ncr={ncrCloseTarget}
           onClose={() => setNcrCloseTarget(null)}
           onSaved={() => { setNcrCloseTarget(null); reload(); reloadPareto(); }}
+        />
+      )}
+
+      {/* NCR Edit (admin correction, any status) */}
+      {ncrEditTarget && (
+        <NCREditModal
+          token={token}
+          theme={theme}
+          ncr={ncrEditTarget}
+          defectTypes={defectTypes}
+          onClose={() => setNcrEditTarget(null)}
+          onSaved={() => { setNcrEditTarget(null); reload(); reloadPareto(); }}
         />
       )}
 
@@ -1104,6 +1125,89 @@ export default function QualityDeviations() {
   );
 }
 
+
+/* ─── NCR Edit Modal (admin) ──────────────────────────────────────── */
+// 2026-11-20 — operator: admin may edit all data, past included.  Saves through
+// PUT /api/quality/ncr/{id}; the status and the raise / close stamps stay.
+function NCREditModal({ token, theme, ncr, defectTypes, onClose, onSaved }) {
+  const [typeId, setTypeId]       = useState(ncr.defect_type_id ? String(ncr.defect_type_id) : "");
+  const [qty, setQty]             = useState(ncr.qty_rejected ?? 1);
+  const [dispo, setDispo]         = useState(ncr.disposition || "PENDING");
+  const [rootCause, setRootCause] = useState(ncr.root_cause || "");
+  const [notes, setNotes]         = useState(ncr.notes || "");
+  const [saving, setSaving]       = useState(false);
+  const [err, setErr]             = useState("");
+
+  const save = async () => {
+    setErr("");
+    const q = parseInt(qty, 10);
+    if (!q || q < 1) return setErr("Qty must be 1 or more");
+    setSaving(true);
+    try {
+      await api.put(`/api/quality/ncr/${ncr.id}`, {
+        defect_type_id: typeId ? parseInt(typeId, 10) : null,
+        qty_rejected:   q,
+        disposition:    dispo,
+        root_cause:     rootCause,
+        notes:          notes,
+      }, token);
+      onSaved();
+    } catch (e) {
+      setErr(e.message || "Failed to save NCR");
+    } finally { setSaving(false); }
+  };
+
+  return (
+    <ModalShell title={`Edit ${ncr.ncr_number} (admin)`} theme={theme} onClose={onClose}>
+      <div style={{fontSize:11, color:"#64748b", marginBottom:12}}>
+        Status <b>{ncr.status}</b> stays as it is. Raised by {ncr.raised_by || "—"} · {fmtDt(ncr.raised_at)}
+      </div>
+      <Field label="Defect type">
+        <select className="qd-input" style={fullW} value={typeId} onChange={e => setTypeId(e.target.value)}>
+          <option value="">— keep —</option>
+          {(defectTypes || []).map(t => (
+            <option key={t.id} value={t.id}>{t.name}{t.category ? ` · ${t.category}` : ""}</option>
+          ))}
+        </select>
+      </Field>
+      <div style={{display:"grid", gridTemplateColumns:"1fr 1fr", gap:12, marginTop:12}}>
+        <Field label="Qty rejected">
+          <input type="number" min={1} className="qd-input" style={fullW}
+                 value={qty} onChange={e => setQty(e.target.value)} />
+        </Field>
+        <Field label="Disposition">
+          <select className="qd-input" style={fullW} value={dispo} onChange={e => setDispo(e.target.value)}>
+            <option value="PENDING">Pending</option>
+            <option value="REWORK">Rework</option>
+            <option value="SCRAP">Scrap</option>
+            <option value="ACCEPT_AS_IS">Accept as-is</option>
+            <option value="RETURN_TO_VENDOR">Return to Vendor</option>
+          </select>
+        </Field>
+      </div>
+      <div style={{marginTop:12}}>
+        <Field label="Root cause">
+          <textarea className="qd-input" style={{...fullW, minHeight:70, resize:"vertical"}}
+                    value={rootCause} onChange={e => setRootCause(e.target.value)} />
+        </Field>
+      </div>
+      <div style={{marginTop:12}}>
+        <Field label="Notes">
+          <textarea className="qd-input" style={{...fullW, minHeight:60, resize:"vertical"}}
+                    value={notes} onChange={e => setNotes(e.target.value)} />
+        </Field>
+      </div>
+      {err && <div style={{color:"#dc2626", fontSize:12, marginTop:10}}>{err}</div>}
+      <div style={{display:"flex", justifyContent:"flex-end", gap:8, marginTop:16}}>
+        <button className="qd-btn qd-btn-view" onClick={onClose}>Cancel</button>
+        <button className="qd-btn qd-btn-approve" style={{background:"#7c3aed", borderColor:"#7c3aed"}}
+                disabled={saving} onClick={save}>
+          {saving ? "Saving…" : "✎ Save admin correction"}
+        </button>
+      </div>
+    </ModalShell>
+  );
+}
 
 /* ─── NCR Create Modal ───────────────────────────────────────────── */
 function NCRCreateModal({ token, theme, lines, defectTypes, onClose, onSaved }) {

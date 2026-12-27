@@ -115,7 +115,7 @@ export default function PanelMapPage({ toast, readOnly = false }) {
                 <td style={td}>
                   {!readOnly && (<>
                     <button onClick={() => edit(m)} style={{ fontSize: 12, border: "1px solid #cbd5e1", background: "#fff", borderRadius: 7, padding: "4px 10px", cursor: "pointer", marginRight: 6 }}>Edit</button>
-                    <button onClick={() => del(m.panel_ip)} style={{ fontSize: 12, border: "1px solid #fecaca", color: "#dc2626", background: "#fff", borderRadius: 7, padding: "4px 10px", cursor: "pointer" }}>Delete</button>
+                    <button data-delete onClick={() => del(m.panel_ip)} style={{ fontSize: 12, border: "1px solid #fecaca", color: "#dc2626", background: "#fff", borderRadius: 7, padding: "4px 10px", cursor: "pointer" }}>Delete</button>
                   </>)}
                 </td>
               </tr>

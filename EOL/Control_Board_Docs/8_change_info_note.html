@@ -1,0 +1,405 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Change Information Note</title>
+    <style>
+        * {
+            box-sizing: border-box;
+            font-family: "Arial", sans-serif;
+        }
+
+        body {
+            background: #f4f4f4;
+            margin: 0;
+            padding: 20px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+
+        .toolbar {
+            width: 100%;
+            max-width: 1050px;
+            display: flex;
+            justify-content: space-between;
+            background: #fff;
+            padding: 12px 20px;
+            border: 1px solid #ccc;
+            margin-bottom: 15px;
+            box-shadow: 0 2px 5px rgba(0, 0, 0, 0.1);
+        }
+
+        .toolbar button {
+            padding: 6px 16px;
+            font-weight: bold;
+            cursor: pointer;
+            border: 1px solid #333;
+            margin-left: 8px;
+        }
+
+        .sheet-wrapper {
+            width: 1050px;
+            background: #fff;
+            padding: 15px;
+            border: 2px solid #000;
+            box-shadow: 0 4px 10px rgba(0, 0, 0, 0.15);
+        }
+
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            border: 2px solid #000;
+            table-layout: fixed;
+        }
+
+        td,
+        th {
+            border: 1px solid #000;
+            padding: 4px 6px;
+            font-size: 13px;
+            vertical-align: middle;
+            height: 28px;
+        }
+
+        .bold {
+            font-weight: bold;
+        }
+
+        .center {
+            text-align: center;
+        }
+
+        .left {
+            text-align: left;
+        }
+
+        .right {
+            text-align: right;
+        }
+
+        .title-text {
+            font-size: 20px;
+            font-family: "Times New Roman", serif;
+            font-weight: bold;
+            text-align: center;
+        }
+
+        .sub-title {
+            font-size: 18px;
+            font-weight: bold;
+            text-align: center;
+        }
+
+        .section-header {
+            font-weight: bold;
+            text-align: center;
+            background-color: #f0f0f0;
+        }
+
+        .inp {
+            width: 100%;
+            border: none;
+            outline: none;
+            background: transparent;
+            font-family: inherit;
+            font-size: 13px;
+        }
+
+        .inp:focus {
+            background-color: #fff9c4;
+        }
+
+        .inp-line {
+            border-bottom: 1px dashed #000;
+        }
+
+        textarea {
+            width: 100%;
+            border: none;
+            outline: none;
+            resize: none;
+            background: transparent;
+            font-family: inherit;
+            font-size: 13px;
+            overflow: hidden;
+        }
+
+        textarea:focus {
+            background-color: #fff9c4;
+        }
+
+        .checkbox-label {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+            font-weight: normal;
+        }
+
+        .checkbox-label input {
+            margin-right: 5px;
+            cursor: pointer;
+        }
+
+        .sign-box {
+            position: relative;
+            height: 90px;
+        }
+
+        .sign-text {
+            position: absolute;
+            bottom: 5px;
+            right: 10px;
+            font-weight: bold;
+            font-size: 12px;
+        }
+
+        /* 11 Column Grid Setup */
+        colgroup col {
+            width: 9.09%;
+        }
+
+        @media print {
+            body {
+                padding: 0;
+                background: #fff;
+            }
+
+            .toolbar {
+                display: none;
+            }
+
+            .sheet-wrapper {
+                box-shadow: none;
+                border: none;
+                padding: 0;
+                width: 100%;
+            }
+
+            .section-header {
+                background-color: #f0f0f0 !important;
+                -webkit-print-color-adjust: exact;
+            }
+
+            input::placeholder,
+            textarea::placeholder {
+                color: transparent;
+            }
+        }
+    </style>
+</head>
+
+<body>
+
+    <div class="toolbar">
+        <div>
+            <strong>CHANGE INFORMATION NOTE (CIN)</strong>
+        </div>
+        <div>
+            <button onclick="location.reload()">Clear Form</button>
+            <button onclick="window.print()" style="background:#0056b3; color:#fff;">Print / Save PDF</button>
+        </div>
+    </div>
+
+    <div class="sheet-wrapper">
+        <table>
+            <colgroup>
+                <col>
+                <col>
+                <col>
+                <col>
+                <col>
+                <col>
+                <col>
+                <col>
+                <col>
+                <col>
+                <col>
+            </colgroup>
+            <tbody>
+
+                <!-- Logo & Title -->
+                <tr>
+                    <td colspan="3" rowspan="2" class="center bold" style="color:#b30000; font-size:16px;">
+                        <div style="border:2px solid #b30000; padding:8px; display:inline-block;">YOUR<br>COMPANY</div>
+                    </td>
+                    <td colspan="8" class="title-text">YOUR COMPANY DEVICE INDIA PVT. LTD.</td>
+                </tr>
+                <tr>
+                    <td colspan="8" class="sub-title">CHANGE INFORMATION NOTE</td>
+                </tr>
+
+                <!-- PART A Header -->
+                <tr>
+                    <td colspan="11" class="section-header" style="font-size:15px; padding:6px;">PART - A</td>
+                </tr>
+
+                <!-- Basic Info -->
+                <tr>
+                    <td colspan="3" class="bold">PART NAME :-</td>
+                    <td colspan="4"><input type="text" class="inp"></td>
+                    <td colspan="2" class="bold">MODEL:-</td>
+                    <td colspan="2"><input type="text" class="inp"></td>
+                </tr>
+                <tr>
+                    <td colspan="3" class="bold">CUSTOMER PART NO :-</td>
+                    <td colspan="4"><input type="text" class="inp"></td>
+                    <td colspan="2" class="bold">ISSUE DATE :-</td>
+                    <td colspan="2"><input type="text" class="inp"></td>
+                </tr>
+                <tr>
+                    <td colspan="3" class="bold">TBDI PART NO :-</td>
+                    <td colspan="4"><input type="text" class="inp"></td>
+                    <td colspan="2" class="bold">SHIFT :-</td>
+                    <td colspan="2"><input type="text" class="inp"></td>
+                </tr>
+                <tr>
+                    <td colspan="3" class="bold">START BATCH CODE :-</td>
+                    <td colspan="4"><input type="text" class="inp"></td>
+                    <td colspan="2" class="bold">ORIGINATOR NAME :-</td>
+                    <td colspan="2"><input type="text" class="inp"></td>
+                </tr>
+
+                <!-- Blank Separator -->
+                <tr style="height: 10px;">
+                    <td colspan="11" style="background:#f4f4f4;"></td>
+                </tr>
+
+                <!-- Changing Points -->
+                <tr>
+                    <td colspan="11" class="section-header">CHANGING POINT</td>
+                </tr>
+                <tr>
+                    <td colspan="1"><label class="checkbox-label"><input type="checkbox"> MAN</label></td>
+                    <td colspan="2"><label class="checkbox-label"><input type="checkbox"> MACHINE</label></td>
+                    <td colspan="2"><label class="checkbox-label"><input type="checkbox"> MATERIAL</label></td>
+                    <td colspan="2"><label class="checkbox-label"><input type="checkbox"> METHOD</label></td>
+                    <td colspan="2"><label class="checkbox-label"><input type="checkbox"> TOOL</label></td>
+                    <td colspan="2"><label class="checkbox-label"><input type="checkbox"> OTHERS</label></td>
+                </tr>
+
+                <tr>
+                    <td colspan="11" class="section-header">DETAILS OF CHANGING POINTS</td>
+                </tr>
+                <tr>
+                    <td colspan="11" class="sign-box">
+                        <textarea rows="4" placeholder="Enter details here..."></textarea>
+                        <div class="sign-text">ORIGINATOR SIGN</div>
+                    </td>
+                </tr>
+
+                <!-- Supplier Info -->
+                <tr>
+                    <td colspan="11" class="bold">IF SUPPLIER RELATED CHANGE :-</td>
+                </tr>
+                <tr>
+                    <td colspan="6" class="bold">CHILD PART NAME :- <input type="text" class="inp inp-line"
+                            style="width:60%;"></td>
+                    <td colspan="5" class="bold">SUPPLIER NAME :- <input type="text" class="inp inp-line"
+                            style="width:60%;"></td>
+                </tr>
+
+                <!-- PART B -->
+                <tr>
+                    <td colspan="11" class="section-header" style="font-size:15px; padding:6px; margin-top:10px;">PART -
+                        B (QUALITY FEEDBACK)</td>
+                </tr>
+                <tr>
+                    <td colspan="8" class="bold">CHANGE ACCEPTANCE :-</td>
+                    <td colspan="2" class="center bold">YES/NO</td>
+                    <td colspan="1" class="center"><input type="checkbox" style="transform:scale(1.3);"></td>
+                </tr>
+                <tr>
+                    <td colspan="8" class="bold">CUSTOMER INTIMATION REQUIRED (IF CHANGE ACCEPT)</td>
+                    <td colspan="2" class="center bold">YES/NO</td>
+                    <td colspan="1" class="center"><input type="checkbox" style="transform:scale(1.3);"></td>
+                </tr>
+
+                <!-- QA Remarks -->
+                <tr>
+                    <td colspan="11" class="sign-box" style="height:120px;">
+                        <div class="bold" style="margin-bottom:5px;">REMARKS IF ANY BY QA (CONFIRMATION METHOD) :-</div>
+                        <textarea rows="4"></textarea>
+                        <div class="sign-text">QA SIGN.</div>
+                    </td>
+                </tr>
+
+                <!-- Datewise Status -->
+                <tr>
+                    <td colspan="11" class="section-header">DATEWISE DETAILED STATUS OF OK / NG QTY. DURING CHANGE</td>
+                </tr>
+
+                <!-- Sub table Headers -->
+                <tr class="center bold" style="background:#fafafa;">
+                    <td>SR. NO.</td>
+                    <td>DATE</td>
+                    <td>SHIFT</td>
+                    <td>OK QTY.</td>
+                    <td>NG QTY.</td>
+                    <td rowspan="8" style="background:#e0e0e0; width:15px;"></td> <!-- Middle Separator -->
+                    <td>SR. NO.</td>
+                    <td>DATE</td>
+                    <td>SHIFT</td>
+                    <td>OK QTY.</td>
+                    <td>NG QTY.</td>
+                </tr>
+
+                <!-- Data Rows (7 Rows as per Excel) -->
+                <script>
+                    for (let i = 1; i <= 7; i++) {
+                        document.write(`
+            <tr>
+              <td class="center">${i}</td>
+              <td><input type="text" class="inp center"></td>
+              <td><input type="text" class="inp center"></td>
+              <td><input type="text" class="inp center"></td>
+              <td><input type="text" class="inp center"></td>
+              
+              <td class="center">${i + 7}</td>
+              <td><input type="text" class="inp center"></td>
+              <td><input type="text" class="inp center"></td>
+              <td><input type="text" class="inp center"></td>
+              <td><input type="text" class="inp center"></td>
+            </tr>
+          `);
+                    }
+                </script>
+
+                <!-- Batch closing -->
+                <tr>
+                    <td colspan="3" class="bold">END BATCH CODE:-</td>
+                    <td colspan="2"><input type="text" class="inp"></td>
+                    <td colspan="2" class="bold">QTY. PRODUCED:-</td>
+                    <td colspan="2"><input type="text" class="inp"></td>
+                    <td colspan="1" class="bold">NG QTY.</td>
+                    <td colspan="1"><input type="text" class="inp"></td>
+                </tr>
+
+                <tr>
+                    <td colspan="11" class="sign-box" style="height:60px;">
+                        <div class="bold">RETROACTIVE CHECK STATUS (OK/NG):-</div>
+                        <textarea rows="2"></textarea>
+                    </td>
+                </tr>
+                <tr>
+                    <td colspan="11" class="sign-box" style="height:60px;">
+                        <div class="bold">COMMENTS IF ANY:-</div>
+                        <textarea rows="2"></textarea>
+                    </td>
+                </tr>
+                <tr>
+                    <td colspan="7" class="bold">TERMINATION DATE :- <input type="text" class="inp inp-line"
+                            style="width:50%;"></td>
+                    <td colspan="4" class="right bold" style="padding-right:20px;">QA SIGN</td>
+                </tr>
+
+            </tbody>
+        </table>
+    </div>
+
+</body>
+
+</html>

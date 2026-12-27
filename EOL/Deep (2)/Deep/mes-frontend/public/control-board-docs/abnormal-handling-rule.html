@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Abnormal Handling Rule - TBDI/PROD/WI/002</title>
+<!-- 2026-12-01 (operator): Control Board Sheet 11 "Abnormal Handling Rule" = the signed
+     Abnormality Handling Work Instructions (TBDI/PROD/WI/002, Rev 00, 20-03-2024, QMS
+     controlled copy), shown as scanned: view only. -->
+<style>
+  html, body { margin: 0; padding: 0; background: #e9ecef; font-family: Arial, Helvetica, sans-serif; }
+  .toolbar { display: flex; align-items: center; gap: 8px; width: 1415px; margin: 0 auto; padding: 10px 0; }
+  .toolbar .title { flex: 1; font-size: 16px; font-weight: 700; color: #1e293b; }
+  .toolbar button { font: inherit; font-size: 13px; padding: 6px 14px; border: 1px solid #cbd5e1; border-radius: 6px;
+                    background: #fff; color: #1e293b; cursor: pointer; }
+  .toolbar button.primary { background: #0056b3; border-color: #0056b3; color: #fff; }
+  .sheet { width: 1415px; margin: 0 auto 12px; background: #fff; box-shadow: 0 1px 6px rgba(15, 23, 42, .18); }
+  .sheet img { display: block; width: 1415px; height: 2000px; }
+  @page { size: A4 portrait; margin: 6mm; }
+  @media print {
+    html, body { background: #fff; }
+    .toolbar { display: none !important; }
+    .sheet { width: auto; margin: 0; box-shadow: none; }
+    .sheet img { width: 100%; height: auto; }
+  }
+</style>
+</head>
+<body>
+<div class="toolbar">
+  <div class="title">Abnormal Handling Rule &middot; TBDI/PROD/WI/002</div>
+  <button class="primary cb-pdf-btn" onclick="cbSavePdf()">Save PDF</button><button onclick="window.print()">Print</button>
+</div>
+<div class="sheet">
+  <img src="abnormal-handling-rule.webp" width="1415" height="2000"
+       alt="Abnormality Handling Work Instructions - TBDI/PROD/WI/002, Rev 00, 20-03-2024">
+</div>
+<script src="cb-pdf.js?v=72d67864"></script>
+<script>
+/* MES Control Board: fit-to-width zoom requested by the page around this frame. */
+(function () {
+  var ok = window.CSS && CSS.supports && CSS.supports("zoom", "0.5");
+  window.addEventListener("message", function (e) {
+    if (e.source !== window.parent || !e.data || e.data.type !== "cb-zoom" || !ok) return;
+    var z = Number(e.data.zoom) || 1;
+    document.documentElement.style.zoom = (z === 1) ? "" : String(z);
+    try { window.parent.postMessage({ type: "cb-zoom-ok", zoom: z }, "*"); } catch (x) {}
+  });
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,2300 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>OPERATOR SKILL MATRIX (FLEXIBILITY CHART)</title>
+    <style>
+        * {
+            box-sizing: border-box;
+            font-family: "Calibri", "Arial", sans-serif;
+        }
+
+        body {
+            background: #e9ecef;
+            margin: 0;
+            padding: 14px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+
+        .toolbar {
+            width: 100%;
+            max-width: 1420px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            background: #fff;
+            padding: 10px 18px;
+            border: 1px solid #ccc;
+            margin-bottom: 14px;
+            box-shadow: 0 2px 5px rgba(0, 0, 0, 0.08);
+        }
+
+        .toolbar button {
+            padding: 6px 16px;
+            font-weight: bold;
+            cursor: pointer;
+            border: 1px solid #333;
+            margin-left: 8px;
+        }
+
+        .page-container {
+            width: 1420px;
+            background: #fff;
+            padding: 12px;
+            border: 2px solid #000;
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12);
+            font-size: 10.5px;
+        }
+
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            border: 2px solid #000;
+            table-layout: fixed;
+        }
+
+        th,
+        td {
+            border: 1px solid #000;
+            padding: 2px 3px;
+            vertical-align: middle;
+            text-align: center;
+            word-wrap: break-word;
+        }
+
+        .bold {
+            font-weight: bold;
+        }
+
+        .left {
+            text-align: left;
+            padding-left: 6px;
+        }
+
+        .bg-head {
+            background: #f2f2f2;
+        }
+
+        /* Top Company Header */
+        .company-title {
+            font-size: 19px;
+            font-weight: bold;
+            letter-spacing: 0.6px;
+        }
+
+        .sheet-title {
+            font-size: 14px;
+            font-weight: bold;
+            letter-spacing: 0.4px;
+        }
+
+        /* Vertical text for PLAN / ACTUAL & Process Names */
+        .v-text {
+            writing-mode: vertical-rl;
+            transform: rotate(180deg);
+            white-space: nowrap;
+            margin: 0 auto;
+            font-weight: bold;
+            font-size: 10.5px;
+            letter-spacing: 0.5px;
+        }
+
+        .v-proc-cell {
+            padding: 4px 1px;
+            vertical-align: middle;
+            height: 115px;
+        }
+
+        .v-proc {
+            writing-mode: vertical-rl;
+            transform: rotate(180deg);
+            margin: 0 auto;
+            font-weight: bold;
+            font-size: 10.5px;
+            line-height: 1.15;
+            min-height: 95px;
+            max-height: 110px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            outline: none;
+            cursor: text;
+            white-space: nowrap;
+        }
+
+        .v-proc:focus {
+            background: #fff9c4;
+        }
+
+        /* Inputs */
+        .inp {
+            width: 100%;
+            height: 100%;
+            border: none;
+            outline: none;
+            background: transparent;
+            font-size: 11px;
+            font-family: inherit;
+            text-align: center;
+            padding: 1px;
+        }
+
+        .inp-left {
+            text-align: left;
+            padding-left: 5px;
+        }
+
+        .inp-bold {
+            font-weight: bold;
+        }
+
+        .inp:focus {
+            background: #fff9c4;
+        }
+
+        /* Interactive Skill Circle */
+        .skill-cell {
+            cursor: pointer;
+            user-select: none;
+            padding: 3px;
+        }
+
+        .skill-cell:hover {
+            background: #eef5ff;
+        }
+
+        .skill-svg {
+            width: 30px;
+            height: 30px;
+            display: block;
+            margin: 0 auto;
+        }
+
+        .guide-svg {
+            width: 20px;
+            height: 20px;
+            display: block;
+            margin: 0 auto;
+        }
+
+        /* Operator Rows (Increased Height for Photo) */
+        .op-row {
+            height: 36px;
+            font-size: 10.5px;
+        }
+
+        /* 2 sub-rows = 72px total per operator */
+        .pa-row {
+            height: 22px;
+            font-size: 9.5px;
+        }
+
+        .pa-label {
+            font-weight: bold;
+            font-size: 9px;
+        }
+
+        /* Photo upload cell */
+        .photo-cell {
+            cursor: pointer;
+            padding: 3px;
+            height: 72px;
+        }
+
+        .photo-cell:hover {
+            background: #f5f5f5;
+        }
+
+        .photo-preview {
+            width: 56px;
+            height: 64px;
+            object-fit: cover;
+            display: block;
+            margin: 0 auto;
+            border: 1px solid #666;
+        }
+
+        .photo-placeholder {
+            font-size: 9px;
+            color: #888;
+        }
+
+        /* Guidelines & Notes */
+        .guide-desc {
+            text-align: left;
+            padding: 2px 6px;
+            font-size: 9.5px;
+            line-height: 1.25;
+            font-weight: bold;
+        }
+
+        .notes-box {
+            text-align: left;
+            vertical-align: top;
+            padding: 6px 10px;
+            font-size: 10px;
+            line-height: 1.45;
+            font-weight: bold;
+        }
+
+        /* Bottom Signature Row */
+        .sign-footer {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 20px 30px 6px 30px;
+            font-weight: bold;
+            font-size: 12px;
+        }
+
+        .sign-item {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+
+        .sign-line {
+            border: none;
+            border-bottom: 1px solid #000;
+            width: 190px;
+            outline: none;
+            font-size: 11px;
+        }
+
+        @media print {
+            body {
+                padding: 0;
+                background: #fff;
+            }
+
+            .toolbar {
+                display: none;
+            }
+
+            .page-container {
+                border: none;
+                box-shadow: none;
+                padding: 0;
+                width: 100%;
+                max-width: 100%;
+            }
+
+            .bg-head {
+                -webkit-print-color-adjust: exact;
+                print-color-adjust: exact;
+            }
+
+            .photo-placeholder {
+                display: none;
+            }
+
+            @page {
+                size: A3 landscape;
+                margin: 6mm;
+            }
+        }
+    </style>
+</head>
+
+<body>
+
+    <div class="toolbar">
+        <div>
+            <strong>OPERATOR SKILL MATRIX (FLEXIBILITY CHART) — A3</strong>
+            <span style="font-size:12px; color:#555; margin-left:10px;">(Process Name par click karke edit karein |
+                Circles par click karke Level 0–4 set karein)</span>
+        </div>
+        <div>
+            
+            <button class="cb-pdf-btn" onclick="cbSavePdf()" style="background:#0056b3; color:#fff;">Save PDF</button><button onclick="window.print()">Print</button>
+        </div>
+    </div>
+
+    <div class="page-container">
+        <table>
+            <colgroup>
+                <col style="width: 3.0%;"> <!-- A: S.NO -->
+                <col style="width: 12.5%;"> <!-- B: OPERATOR NAME -->
+                <col style="width: 7.0%;"> <!-- C: OPERATOR PHOTO -->
+                <!-- D to O: 6 Process Blocks x 2 vertical sub-columns = 12 cols -->
+                <script>
+                    for (let p = 0; p < 12; p++) document.write(`<col style="width: 3.4%;">`);
+                </script>
+                <!-- P, Q: PLAN / ACTUAL -->
+                <col style="width: 2.8%;">
+                <col style="width: 2.8%;">
+                <!-- R: PLAN / ACTUAL label -->
+                <col style="width: 4.4%;">
+                <!-- S to AD: 12 Compact Months (APR to MAR) -->
+                <script>
+                    for (let m = 0; m < 12; m++) document.write(`<col style="width: 2.225%;">`);
+                </script>
+            </colgroup>
+
+            <thead>
+                <!-- Row 1 & 2: Logo + Company Title + Subtitle -->
+                <tr style="height: 30px;">
+                    <td rowspan="2" colspan="2" style="padding: 2px;"><div style="text-align:center; line-height:1;"><img src="data:image/png;base64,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" alt="Toyota Boshoku" style="display:block; margin:0 auto; height:34px; max-width:100%; object-fit:contain;"><div style="margin-top:3px; font-size:9px; font-weight:bold; color:#000; letter-spacing:0.3px; white-space:nowrap;">TOYOTA BOSHOKU</div></div></td>
+                    <td colspan="28" class="company-title">TOYOTA BOSHOKU DEVICE INDIA PVT. LTD.</td>
+                </tr>
+                <tr style="height: 24px;">
+                    <td colspan="28" class="sheet-title">OPERATOR SKILL MATRIX (FLEXIBILITY CHART)</td>
+                </tr>
+
+                <!-- Row 3: NATURE OF PROCESS -->
+                <tr style="height: 24px;">
+                    <td rowspan="5" class="bold">S.NO.</td>
+                    <td colspan="2" class="bold left">NATURE OF PROCESS</td>
+                    <td colspan="2"><input type="text" class="inp inp-bold"></td>
+                    <td colspan="2"><input type="text" class="inp inp-bold"></td>
+                    <td colspan="2"><input type="text" class="inp inp-bold"></td>
+                    <td colspan="2"><input type="text" class="inp inp-bold"></td>
+                    <td colspan="2"><input type="text" class="inp inp-bold"></td>
+                    <td colspan="2"><input type="text" class="inp inp-bold"></td>
+                    <td colspan="2" rowspan="2" class="bold" style="font-size:8.5px; line-height:1.15;">NUMBER OF
+                        PROCESSES PER PERSON</td>
+                    <td colspan="13" class="bold">SKILL UPGRADATION PLAN</td>
+                </tr>
+
+                <!-- Row 4: PROCESS NUMBER -->
+                <tr style="height: 24px;">
+                    <td colspan="2" class="bold left">PROCESS NUMBER</td>
+                    <td colspan="2"><input type="text" class="inp inp-bold"></td>
+                    <td colspan="2"><input type="text" class="inp inp-bold"></td>
+                    <td colspan="2"><input type="text" class="inp inp-bold"></td>
+                    <td colspan="2"><input type="text" class="inp inp-bold"></td>
+                    <td colspan="2"><input type="text" class="inp inp-bold"></td>
+                    <td colspan="2"><input type="text" class="inp inp-bold"></td>
+                    <td colspan="13" class="bold left">
+                        <div style="display:flex; align-items:center; gap:6px;">
+                            <span style="white-space:nowrap;">DEPT/ LINE:</span>
+                            <input type="text" class="inp inp-left inp-bold">
+                        </div>
+                    </td>
+                </tr>
+
+                <!-- Row 5: MIN. DESIRED - SKILL LEVEL -->
+                <tr style="height: 36px;">
+                    <td colspan="2" class="bold left">MIN. DESIRED - SKILL LEVEL</td>
+                    <td colspan="2" class="skill-cell" data-level="2" onclick="cycleSkill(this)"></td>
+                    <td colspan="2" class="skill-cell" data-level="2" onclick="cycleSkill(this)"></td>
+                    <td colspan="2" class="skill-cell" data-level="2" onclick="cycleSkill(this)"></td>
+                    <td colspan="2" class="skill-cell" data-level="2" onclick="cycleSkill(this)"></td>
+                    <td colspan="2" class="skill-cell" data-level="2" onclick="cycleSkill(this)"></td>
+                    <td colspan="2" class="skill-cell" data-level="2" onclick="cycleSkill(this)"></td>
+                    <td></td>
+                    <td></td>
+                    <td colspan="13"><input type="text" class="inp inp-left inp-bold"></td>
+                </tr>
+
+                <!-- Row 6: PROCESS NAME -> (2 vertical parts per process block) -->
+                <tr style="height: 60px;">
+                    <td colspan="2" class="bold left">PROCESS NAME &nbsp;&nbsp;&nbsp;&rarr;</td>
+                    <td rowspan="2" class="v-proc-cell">
+                        <div class="v-proc" contenteditable="true"></div>
+                    </td>
+                    <td rowspan="2" class="v-proc-cell">
+                        <div class="v-proc" contenteditable="true"></div>
+                    </td>
+                    <td rowspan="2" class="v-proc-cell">
+                        <div class="v-proc" contenteditable="true"></div>
+                    </td>
+                    <td rowspan="2" class="v-proc-cell">
+                        <div class="v-proc" contenteditable="true"></div>
+                    </td>
+                    <td rowspan="2" class="v-proc-cell">
+                        <div class="v-proc" contenteditable="true"></div>
+                    </td>
+                    <td rowspan="2" class="v-proc-cell">
+                        <div class="v-proc" contenteditable="true"></div>
+                    </td>
+                    <td rowspan="2" class="v-proc-cell">
+                        <div class="v-proc" contenteditable="true"></div>
+                    </td>
+                    <td rowspan="2" class="v-proc-cell">
+                        <div class="v-proc" contenteditable="true"></div>
+                    </td>
+                    <td rowspan="2" class="v-proc-cell">
+                        <div class="v-proc" contenteditable="true"></div>
+                    </td>
+                    <td rowspan="2" class="v-proc-cell">
+                        <div class="v-proc" contenteditable="true"></div>
+                    </td>
+                    <td rowspan="2" class="v-proc-cell">
+                        <div class="v-proc" contenteditable="true"></div>
+                    </td>
+                    <td rowspan="2" class="v-proc-cell">
+                        <div class="v-proc" contenteditable="true"></div>
+                    </td>
+                    <td rowspan="2">
+                        <div class="v-text">PLAN</div>
+                    </td>
+                    <td rowspan="2">
+                        <div class="v-text">ACTUAL</div>
+                    </td>
+                    <td colspan="13" class="bold left">
+                        <div style="display:flex; align-items:center; gap:6px;">
+                            <span style="white-space:nowrap;">YEAR:</span>
+                            <input type="text" class="inp inp-left inp-bold" id="sm-year" value="2025/2026" style="width:120px;">
+                        </div>
+                    </td>
+                </tr>
+
+                <!-- Row 7: OPERATOR NAME | OPERATOR PHOTO | 12 Months -->
+                <tr style="height: 55px;" class="bold">
+                    <td>OPERATOR NAME&darr;</td>
+                    <td style="font-size:9px;">OPERATOR PHOTO&darr;</td>
+                    <td></td>
+                    <td>APR</td>
+                    <td>MAY</td>
+                    <td>JUN</td>
+                    <td>JUL</td>
+                    <td>AUG</td>
+                    <td>SEP</td>
+                    <td>OCT</td>
+                    <td>NOV</td>
+                    <td>DEC</td>
+                    <td>JAN</td>
+                    <td>FEB</td>
+                    <td>MAR</td>
+                </tr>
+            </thead>
+
+            <!-- 10 Operator Rows -->
+            <tbody id="operatorBody"></tbody>
+
+            <!-- Footer -->
+            <tfoot>
+                <tr class="pa-row">
+                    <td colspan="2" rowspan="2" class="bold" style="font-size:9.5px;">NUMBER OF PERSON PER PROCESS</td>
+                    <td class="bold">PLAN</td>
+                    <td colspan="2"><input type="text" class="inp inp-bold"></td>
+                    <td colspan="2"><input type="text" class="inp inp-bold"></td>
+                    <td colspan="2"><input type="text" class="inp inp-bold"></td>
+                    <td colspan="2"><input type="text" class="inp inp-bold"></td>
+                    <td colspan="2"><input type="text" class="inp inp-bold"></td>
+                    <td colspan="2"><input type="text" class="inp inp-bold"></td>
+                    <td><input type="text" class="inp inp-bold"></td>
+                    <td><input type="text" class="inp inp-bold"></td>
+                    <td colspan="13" rowspan="2"></td>
+                </tr>
+                <tr class="pa-row">
+                    <td class="bold">ACTUAL</td>
+                    <td colspan="2"><input type="text" class="inp inp-bold"></td>
+                    <td colspan="2"><input type="text" class="inp inp-bold"></td>
+                    <td colspan="2"><input type="text" class="inp inp-bold"></td>
+                    <td colspan="2"><input type="text" class="inp inp-bold"></td>
+                    <td colspan="2"><input type="text" class="inp inp-bold"></td>
+                    <td colspan="2"><input type="text" class="inp inp-bold"></td>
+                    <td><input type="text" class="inp inp-bold"></td>
+                    <td><input type="text" class="inp inp-bold"></td>
+                </tr>
+
+                <tr style="height: 24px;">
+                    <td colspan="10" class="bold">SKILL LEVEL GUIDELINE</td>
+                    <td colspan="7" class="bold left">UPDATION DATE</td>
+                    <td></td>
+                    <script>
+                        for (let m = 0; m < 12; m++) document.write(`<td><input type="text" class="inp"></td>`);
+                    </script>
+                </tr>
+
+                <tr style="height: 24px;">
+                    <td id="guideIcon0"></td>
+                    <td class="bold">Level 0</td>
+                    <td colspan="8" class="guide-desc">UNDER TRAINING PERIOD</td>
+                    <td colspan="7" class="bold left">SIGN.</td>
+                    <td></td>
+                    <script>
+                        for (let m = 0; m < 12; m++) document.write(`<td><input type="text" class="inp"></td>`);
+                    </script>
+                </tr>
+
+                <tr style="height: 28px;">
+                    <td id="guideIcon1"></td>
+                    <td class="bold">0 ~25 % (Level 1)</td>
+                    <td colspan="8" class="guide-desc">FULFILL THE SKILL MATRIX CRITERIA 25% OR<br>CAN WORK UNDER
+                        SUPERVISION</td>
+                    <td colspan="20" rowspan="4" class="notes-box">
+                        * MINIMUM SKILL LEVEL SHOULD BE 50 % (LEVEL- 2) FOR WORK INDEPENDENTLY,<br>
+                        * (LEVEL -1) OPERATOR CAN WORK UNDER SUPERVISION OF SUPERVISOR OR LEVEL 4 OPERATOR<br><br>
+                        LEGENDS:- (NATURE OF PROCESS)<br>
+                        <span class="sm-legred">A --- MARU-A PROCESS</span><br>
+                        <span class="sm-legred">I &nbsp;--- INSPECTION PROCESS</span>
+                    </td>
+                </tr>
+                <tr style="height: 28px;">
+                    <td id="guideIcon2"></td>
+                    <td class="bold">26 ~ 50% (Level 2)</td>
+                    <td colspan="8" class="guide-desc">FULFILL THE SKILL MATRIX CRITERIA 50% OR<br>CAN PERFORM QUALITY
+                        JOB SAFELY IN TAKT TIME WITHOUT SUPERVISION</td>
+                </tr>
+                <tr style="height: 28px;">
+                    <td id="guideIcon3"></td>
+                    <td class="bold">51 ~ 75% (Level 3)</td>
+                    <td colspan="8" class="guide-desc">FULFILL THE SKILL MATRIX CRITERIA 75% OR<br>CAN SOLVE PROBLEMS
+                    </td>
+                </tr>
+                <tr style="height: 28px;">
+                    <td id="guideIcon4"></td>
+                    <td class="bold">76 ~ 100 %(Level 4)</td>
+                    <td colspan="8" class="guide-desc">FULFILL THE SKILL MATRIX CRITERIA 100% OR<br>CAN TRAIN OTHERS
+                    </td>
+                </tr>
+            </tfoot>
+        </table>
+
+        <div class="sign-footer">
+            <div class="sign-item">PREPARED BY :- <input type="text" class="sign-line"></div>
+            <div class="sign-item">CHECKED BY:- <input type="text" class="sign-line"></div>
+            <div class="sign-item">APPROVED BY :- <input type="text" class="sign-line"></div>
+        </div>
+    </div>
+
+    <input type="file" id="photoUploader" accept="image/*" style="display:none;">
+
+    <script>
+        function getSkillSVG(level, cls = "skill-svg") {
+            const q1 = level >= 1 ? `<path d="M16,16 L16,2 A14,14 0 0,1 30,16 Z" fill="#111"/>` : "";
+            const q2 = level >= 2 ? `<path d="M16,16 L30,16 A14,14 0 0,1 16,30 Z" fill="#111"/>` : "";
+            const q3 = level >= 3 ? `<path d="M16,16 L16,30 A14,14 0 0,1 2,16 Z" fill="#111"/>` : "";
+            const q4 = level >= 4 ? `<path d="M16,16 L2,16 A14,14 0 0,1 16,2 Z" fill="#111"/>` : "";
+            return `
+      <svg class="${cls}" viewBox="0 0 32 32" width="${cls === "guide-svg" ? 20 : 30}" height="${cls === "guide-svg" ? 20 : 30}">
+        <circle cx="16" cy="16" r="14" fill="#fff" stroke="#111" stroke-width="1.6"/>
+        ${q1}${q2}${q3}${q4}
+        <line x1="16" y1="2" x2="16" y2="30" stroke="#111" stroke-width="1"/>
+        <line x1="2" y1="16" x2="30" y2="16" stroke="#111" stroke-width="1"/>
+        <circle cx="16" cy="16" r="14" fill="none" stroke="#111" stroke-width="1.6"/>
+      </svg>`;
+        }
+
+        function cycleSkill(td) {
+            // MES: the level is kept in data-state (saved by the Control Board)
+            let s = td.getAttribute("data-state");
+            let lvl = parseInt(s != null ? s : (td.getAttribute("data-level") || "0"), 10);
+            lvl = ((lvl >= 0 && lvl <= 4 ? lvl : 0) + 1) % 5;
+            td.setAttribute("data-level", lvl);
+            td.setAttribute("data-state", String(lvl));
+            td.innerHTML = getSkillSVG(lvl);
+        }
+
+        const tbody = document.getElementById("operatorBody");
+        let rowsHtml = "";
+        for (let i = 1; i <= 10; i++) {
+            let planMonths = "", actualMonths = "";
+            for (let m = 0; m < 12; m++) {
+                planMonths += `<td><input type="text" class="inp"></td>`;
+                actualMonths += `<td><input type="text" class="inp"></td>`;
+            }
+            rowsHtml += `
+      <tr class="op-row">
+        <td rowspan="2" class="bold">${i}</td>
+        <td rowspan="2"><input type="text" class="inp inp-left"></td>
+        <td rowspan="2" class="photo-cell" onclick="pickPhoto(this)">
+          <span class="photo-placeholder">+ Photo</span><input type="text" class="sm-photo" style="display:none">
+        </td>
+        <td colspan="2" rowspan="2" class="skill-cell" data-level="0" onclick="cycleSkill(this)">${getSkillSVG(0)}</td>
+        <td colspan="2" rowspan="2" class="skill-cell" data-level="0" onclick="cycleSkill(this)">${getSkillSVG(0)}</td>
+        <td colspan="2" rowspan="2" class="skill-cell" data-level="0" onclick="cycleSkill(this)">${getSkillSVG(0)}</td>
+        <td colspan="2" rowspan="2" class="skill-cell" data-level="0" onclick="cycleSkill(this)">${getSkillSVG(0)}</td>
+        <td colspan="2" rowspan="2" class="skill-cell" data-level="0" onclick="cycleSkill(this)">${getSkillSVG(0)}</td>
+        <td colspan="2" rowspan="2" class="skill-cell" data-level="0" onclick="cycleSkill(this)">${getSkillSVG(0)}</td>
+        <td rowspan="2"><input type="text" class="inp inp-bold"></td>
+        <td rowspan="2"><input type="text" class="inp inp-bold"></td>
+        <td class="pa-label">PLAN</td>
+        ${planMonths}
+      </tr>
+      <tr class="op-row">
+        <td class="pa-label">ACTUAL</td>
+        ${actualMonths}
+      </tr>
+    `;
+        }
+        tbody.innerHTML = rowsHtml;
+
+        document.querySelectorAll("thead .skill-cell").forEach(td => {
+            const lvl = parseInt(td.getAttribute("data-level") || "0", 10);
+            td.innerHTML = getSkillSVG(lvl);
+        });
+        for (let lvl = 0; lvl <= 4; lvl++) {
+            document.getElementById("guideIcon" + lvl).innerHTML = getSkillSVG(lvl, "guide-svg");
+        }
+
+        let activePhotoCell = null;
+        const uploader = document.getElementById("photoUploader");
+        function pickPhoto(td) {
+            activePhotoCell = td;
+            uploader.value = "";
+            uploader.click();
+        }
+        uploader.addEventListener("change", function (e) {
+            const file = e.target.files[0];
+            if (!file || !activePhotoCell) return;
+            if (window.smPhoto) window.smPhoto(file, activePhotoCell);   // MES: cropped, shrunk + saved
+            e.target.value = "";                                          // MES: the same file may be picked again
+        });
+    </script>
+
+
+<script src="cb-pdf.js?v=1a9152d0"></script>
+
+<script>
+/* MES Control Board: fit-to-width zoom requested by the page around this frame. */
+(function () {
+  var ok = window.CSS && CSS.supports && CSS.supports("zoom", "0.5");
+  window.addEventListener("message", function (e) {
+    if (e.source !== window.parent || !e.data || e.data.type !== "cb-zoom" || !ok) return;
+    var z = Number(e.data.zoom) || 1;
+    document.documentElement.style.zoom = (z === 1) ? "" : String(z);
+    try { window.parent.postMessage({ type: "cb-zoom-ok", zoom: z }, "*"); } catch (x) {}
+  });
+})();
+</script>
+
+<script>
+(function () {
+  var MAX = 40, body = document.getElementById("operatorBody");
+  if (!body) return;
+  var trs = body.querySelectorAll("tr.op-row");
+  if (trs.length < 2 || trs.length % 2) return;
+  var N0 = trs.length / 2, a = trs[trs.length - 2], b = trs[trs.length - 1];
+  var st = document.createElement("style");
+  st.textContent = "tr.sm-xrow.sm-blank.cb-screen{display:table-row!important}" +
+    "@media print{tr.sm-xrow.sm-blank.cb-screen{display:none!important}}";
+  (document.head || document.documentElement).appendChild(st);
+  for (var r = N0 + 1; r <= MAX; r++) {
+    var x = a.cloneNode(true), y = b.cloneNode(true), j = 0;
+    x.cells[0].textContent = String(r);
+    [x, y].forEach(function (tr) {
+      tr.classList.add("sm-xrow");
+      tr.setAttribute("data-sm-row", String(r));
+      tr.style.display = "none";
+      [].forEach.call(tr.querySelectorAll("input"), function (inp) { inp.id = "smr" + r + "-" + (j++); inp.value = ""; });
+    });
+    body.appendChild(x); body.appendChild(y);
+  }
+  function pairs() {
+    var all = body.querySelectorAll("tr.op-row"), out = [];
+    for (var i = 0; i + 1 < all.length; i += 2)
+      out.push({ r: i / 2 + 1, x: all[i], y: all[i + 1], name: all[i].querySelector("input.inp-left") });
+    return out;
+  }
+  function has(p) {
+    var full = false;
+    [p.x, p.y].forEach(function (tr) {
+      [].forEach.call(tr.querySelectorAll("input"), function (inp) { if (String(inp.value || "").trim()) full = true; });
+      [].forEach.call(tr.querySelectorAll("[onclick]"), function (td) {
+        var s = td.getAttribute("data-state");
+        if (s != null && s !== "" && s !== "0") full = true;
+      });
+    });
+    return full;
+  }
+  function named(p) { return !!(p.name && String(p.name.value || "").trim()); }
+  function locked(inp) { return !inp || inp.readOnly || inp.hasAttribute("data-cb-lock"); }
+  function fit(inp) {                        // as the operator list does (a hidden box cannot be measured)
+    if (!inp) return;
+    inp.style.fontSize = "";
+    var fs = parseFloat(getComputedStyle(inp).fontSize) || 11;
+    while (inp.value && inp.scrollWidth > inp.clientWidth + 1 && fs > 8) { fs -= 0.5; inp.style.fontSize = fs + "px"; }
+  }
+  var timer = null;
+  function update() {
+    timer = null;
+    var ps = pairs(), last = N0;
+    ps.forEach(function (p) {
+      if (p.r > N0 && (has(p) || p.x.contains(document.activeElement) || p.y.contains(document.activeElement))) last = p.r;
+    });
+    var shown = last;
+    if (shown < ps.length && ps.slice(0, shown).every(named) && !locked(ps[shown - 1].name)) shown++;
+    ps.forEach(function (p) {                 // the blank row is screen-only: not in Save PDF / Print (cb-screen)
+      if (p.r <= N0) return;
+      var on = p.r <= last, blank = p.r === shown && shown > last;
+      var was = p.x.style.display !== "none" || p.x.classList.contains("sm-blank");
+      [p.x, p.y].forEach(function (tr) {
+        tr.style.display = on ? "" : "none";
+        tr.classList.toggle("sm-blank", blank);
+        tr.classList.toggle("cb-screen", blank);
+      });
+      if ((on || blank) && !was) fit(p.name);
+    });
+    document.documentElement.setAttribute("data-sm-rows", String(shown));
+  }
+  function soon() { if (!timer) timer = setTimeout(update, 0); }
+  document.addEventListener("input", soon, true);
+  document.addEventListener("change", soon, true);
+  window.addEventListener("message", function () { setTimeout(soon, 0); });
+  window.smRowsUpdate = update;
+  update();
+})();
+</script>
+
+<script>
+/* MES Control Board: line / month dropdowns (lines posted in by the Control Board). */
+(function () {
+  var CFG = {"title": "Skill Matrix", "four": false};
+  var MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+  function norm(t) { return String(t || "").replace(/\s+/g, " ").trim().toUpperCase(); }
+  function field(re) {
+    var tds = document.querySelectorAll("td");
+    for (var i = 0; i < tds.length; i++) {
+      if (!re.test(norm(tds[i].textContent))) continue;
+      var nx = tds[i].nextElementSibling;
+      return tds[i].querySelector("input") || (nx && nx.querySelector("input")) || null;
+    }
+    return null;
+  }
+  var f = {};
+  if (CFG.four) {
+    var hi = document.querySelectorAll("#tbody4M tr:nth-child(2) input.header-input");
+    f = { line: hi[0], month: hi[1], year: hi[2] };
+  } else {
+    f = { line: field(/^(DEPT ?\/ ?)?LINE( NAME)? ?:-?$/), month: field(/^MONTH ?:-?$/) };
+  }
+  if (!f.line && !f.month) return;
+  var css = document.createElement("style");
+  css.textContent = "select.cb-sel{background:transparent;cursor:pointer;outline:none;padding:0 15px 0 6px;box-sizing:border-box;" +
+    "max-width:100%;-webkit-appearance:none;-moz-appearance:none;appearance:none;background-image:url(data:image/svg+xml;base64,PHN2ZyB4bWxucz0naHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmcnIHdpZHRoPScxMCcgaGVpZ2h0PSc2JyB2aWV3Qm94PScwIDAgMTAgNic+PHBhdGggZD0nTTEgMWw0IDQgNC00JyBmaWxsPSdub25lJyBzdHJva2U9JyMxMTEnIHN0cm9rZS13aWR0aD0nMS42JyBzdHJva2UtbGluZWNhcD0ncm91bmQnIHN0cm9rZS1saW5lam9pbj0ncm91bmQnLz48L3N2Zz4=);background-repeat:no-repeat;background-position:right 3px center;background-size:10px 6px}select.cb-sel:focus{background-color:#fff9c4}select.cb-sel::-ms-expand{display:none}" +
+    "@media print{select.cb-sel{background-image:none}}";
+  document.head.appendChild(css);
+  // a dropdown in place of the text box: same font, as wide as the cell allows
+  function toSelect(input) {
+    if (!input) return null;
+    var cs = getComputedStyle(input), td = input.parentNode, sel = document.createElement("select");
+    var room = td.getBoundingClientRect().right - input.getBoundingClientRect().left - 6;
+    sel.className = "cb-sel";
+    sel.style.cssText = "font-family:" + cs.fontFamily + ";font-size:" + cs.fontSize + ";font-weight:" + cs.fontWeight +
+      ";color:" + cs.color + ";width:" + Math.max(input.offsetWidth, Math.floor(room)) + "px;height:" +
+      Math.max(22, input.offsetHeight) + "px;border:none;border-bottom:" + cs.borderBottomWidth + " " +
+      cs.borderBottomStyle + " " + cs.borderBottomColor + ";text-align:" + cs.textAlign + ";text-align-last:" + cs.textAlign;
+    td.replaceChild(sel, input);
+    return sel;
+  }
+  var lineSel = toSelect(f.line), monthSel = toSelect(f.month), yearSel = toSelect(f.year);
+  var now = new Date(), Y = now.getFullYear(), M = now.getMonth();
+  function two(n) { return (n < 10 ? "0" : "") + n; }
+  if (monthSel && yearSel) {
+    monthSel.innerHTML = MONTHS.map(function (m, i) { return '<option value="' + two(i + 1) + '">' + m + "</option>"; }).join("");
+    yearSel.innerHTML = [Y, Y - 1].map(function (y) { return '<option value="' + y + '">' + y + "</option>"; }).join("");
+    monthSel.value = two(M + 1); yearSel.value = String(Y);
+  } else if (monthSel) {
+    var h = "";
+    for (var yy = Y; yy >= Y - 1; yy--) for (var mm = 11; mm >= 0; mm--)
+      h += '<option value="' + yy + "-" + two(mm + 1) + '">' + MONTHS[mm] + " " + yy + "</option>";
+    monthSel.innerHTML = h; monthSel.value = Y + "-" + two(M + 1);
+  }
+  if (lineSel) lineSel.innerHTML = '<option value="">Select line</option>';
+  function month() {
+    if (monthSel && yearSel) return yearSel.value + "-" + monthSel.value;
+    return monthSel ? monthSel.value : "";
+  }
+  function setMonth(ym) {
+    if (!ym || !/^\d{4}-\d{2}$/.test(ym)) return;
+    if (monthSel && yearSel) {
+      if (![].some.call(yearSel.options, function (o) { return o.value === ym.slice(0, 4); }))
+        yearSel.insertAdjacentHTML("beforeend", '<option value="' + ym.slice(0, 4) + '">' + ym.slice(0, 4) + "</option>");
+      yearSel.value = ym.slice(0, 4); monthSel.value = ym.slice(5, 7);
+    } else if (monthSel) {
+      if (![].some.call(monthSel.options, function (o) { return o.value === ym; }))
+        monthSel.insertAdjacentHTML("beforeend", '<option value="' + ym + '">' + MONTHS[+ym.slice(5, 7) - 1] + " " + ym.slice(0, 4) + "</option>");
+      monthSel.value = ym;
+    }
+  }
+  function sel() { return { line_id: lineSel ? lineSel.value : "", month: month() }; }
+  function tell() { try { window.parent.postMessage({ type: "cb-select", line_id: sel().line_id, month: sel().month }, "*"); } catch (x) {} }
+  // 2026-11-26: a name longer than its box (e.g. TWO_UA_GEAR_LIFT) is drawn a little smaller
+  // (down to 65 %) so it is never cut off; the PDF copies the size.
+  var selFitBox = document.createElement("span");
+  selFitBox.style.cssText = "position:absolute;left:-9999px;top:0;visibility:hidden;white-space:pre";
+  function selFit(s) {
+    if (!s) return;
+    if (!s.getAttribute("data-fs")) s.setAttribute("data-fs", getComputedStyle(s).fontSize);
+    var base = parseFloat(s.getAttribute("data-fs")) || 14, o = s.options[s.selectedIndex];
+    s.style.fontSize = base + "px";
+    if (!o || !o.text || !s.parentNode) return;
+    var cs = getComputedStyle(s);
+    selFitBox.style.fontFamily = cs.fontFamily; selFitBox.style.fontWeight = cs.fontWeight; selFitBox.style.fontSize = base + "px";
+    selFitBox.style.letterSpacing = cs.letterSpacing; selFitBox.textContent = o.text;
+    s.parentNode.appendChild(selFitBox);
+    var w = selFitBox.offsetWidth, room = s.clientWidth - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0) - 2;
+    s.parentNode.removeChild(selFitBox);
+    if (w > room && room > 20) s.style.fontSize = Math.max(Math.round(base * 0.65), Math.floor(base * room / w)) + "px";
+  }
+  function fitAll() { [lineSel, monthSel, yearSel].forEach(selFit); }
+  [lineSel, monthSel, yearSel].forEach(function (s) { if (s) s.addEventListener("change", function () { selFit(s); tell(); }); });
+  var SM_SHARE = ["LOOP_PIPE"], SMX = null;
+  function smShare(lines, keep) {
+    var out = [], at = {};
+    lines.forEach(function (l) {
+      var z = String(l.zone_name || "").toUpperCase();
+      if (SMX && SMX.names && SMX.names.length > 1 && String(SMX.line_id) === String(l.line_id)) {
+        out.push({ zone_name: l.zone_name, line_name: SMX.names.join(" / "), line_id: l.line_id }); return;
+      }
+      if (SM_SHARE.indexOf(z) < 0) { out.push(l); return; }
+      if (at[z] == null) { at[z] = out.length; out.push({ zone_name: l.zone_name, names: [], ids: [] }); }
+      out[at[z]].names.push(String(l.line_name || "")); out[at[z]].ids.push(String(l.line_id));
+    });
+    return out.map(function (g) {
+      if (!g.ids) return g;
+      var nm = g.names.slice().sort(function (a, b) { return a.localeCompare(b, undefined, { numeric: true }); });
+      return { zone_name: g.zone_name, line_name: nm.join(" / "), line_id: g.ids.indexOf(String(keep)) >= 0 ? keep : g.ids[0] };
+    });
+  }
+  function buildLine(lines, pick) {
+    if (!lineSel) return;
+    var keep = pick != null ? String(pick) : lineSel.value, zone = null;
+    var html = '<option value="">Select line</option>';
+    smShare(lines, keep).forEach(function (l) {
+      var z = l.zone_name || "No zone";
+      if (z !== zone) { html += (zone === null ? "" : "</optgroup>") + '<optgroup label="' + z.replace(/"/g, "&quot;") + '">'; zone = z; }
+      html += '<option value="' + l.line_id + '">' + String(l.line_name || "").replace(/</g, "&lt;") + "</option>";
+    });
+    lineSel.innerHTML = html + (zone === null ? "" : "</optgroup>");
+    lineSel.value = keep;
+    if (lineSel.value !== keep) lineSel.value = "";
+  }
+  // status note in the toolbar (screen only, like the toolbar)
+  var bar = document.querySelector(".toolbar > div"), note = document.createElement("span");
+  note.style.cssText = "margin-left:14px;font-size:12px;font-weight:600;color:#475569";
+  if (bar) bar.appendChild(note);
+  window.cbNote = function (t) { note.textContent = t || ""; };
+  window.addEventListener("message", function (e) {
+    if (e.source !== window.parent || !e.data || e.data.type !== "cb-data") return;
+    SMX = e.data.smx || null;
+    buildLine(Array.isArray(e.data.lines) ? e.data.lines : [], e.data.line_id);
+    setMonth(e.data.month);
+    fitAll();
+    if (typeof window.cbOnData === "function") window.cbOnData(e.data, sel());
+  });
+  // Save PDF file name: "<sheet> - <line> - <Mon YYYY>"
+  window.cbPdfName = function () {
+    var ln = lineSel && lineSel.value ? lineSel.options[lineSel.selectedIndex].text : "";
+    var m = month(), mo = /^\d{4}-\d{2}$/.test(m) ? MONTHS[+m.slice(5, 7) - 1] + " " + m.slice(0, 4) : "";
+    return [CFG.title, window.cbTitleExtra || "", ln, mo].filter(Boolean).join(" - ");
+  };
+})();
+</script>
+
+<script>
+/* MES Control Board - Skill Matrix (2026-12-11). */
+(function () {
+  // vertical text (process names, PLAN / ACTUAL) is drawn as SVG text turned -90 deg: same look on screen, and
+  // Save PDF draws an <svg> exactly (it cannot draw writing-mode or turned HTML text).  A process name is typed in
+  // the sheet's own editable box, shown only while typing (click the cell).
+  var vs = document.createElement("style");
+  vs.textContent = "td.sm-vcell{position:relative}td.sm-vcell.v-proc-cell{cursor:text}" +
+    // transparent, not hidden: the auto-save reads the box's innerText, which is empty for hidden text
+    "td.sm-vcell:not(.sm-edit)>.v-proc,td.sm-vcell>.v-text{color:transparent}" +
+    "td.sm-vcell.sm-edit>svg.sm-vsvg{display:none}" +
+    // Save PDF places an <svg> centred by margin:auto off its box: centre the circles as inline content
+    ".skill-svg,.guide-svg{display:inline-block!important;margin:0!important;vertical-align:middle}" +
+    ".skill-cell,td[id^=guideIcon]{text-align:center;line-height:0}";
+  document.head.appendChild(vs);
+  var FS = 10.5, LH = 12, mc = document.createElement("canvas").getContext("2d");
+  mc.font = "bold 10.5px Calibri, Carlito, Arial, sans-serif";
+  function esc(t) { return String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"); }
+  function wrap(t, max) {
+    var out = [];
+    String(t || "").split(/\n/).forEach(function (para) {
+      var cur = "";
+      para.split(/\s+/).filter(Boolean).forEach(function (w) {
+        var x = cur ? cur + " " + w : w;
+        if (cur && mc.measureText(x).width > max) { out.push(cur); cur = w; } else cur = x;
+      });
+      if (cur) out.push(cur);
+    });
+    return out;
+  }
+  function vdraw(td, text) {
+    var old = td.querySelector("svg.sm-vsvg");
+    if (old) old.parentNode.removeChild(old);
+    var w = td.clientWidth, h = td.clientHeight, lines = wrap(text, h - 8);
+    var ts = lines.map(function (l, i) {
+      return '<tspan x="0" y="' + ((i - (lines.length - 1) / 2) * LH + FS * 0.35).toFixed(1) + '">' + esc(l) + "</tspan>";
+    }).join("");
+    td.insertAdjacentHTML("beforeend", '<svg class="sm-vsvg" xmlns="http://www.w3.org/2000/svg" width="' + w + '" height="' + h +
+      '" viewBox="0 0 ' + w + " " + h + '" style="position:absolute;left:0;top:0;pointer-events:none">' +
+      '<g transform="translate(' + (w / 2) + "," + (h / 2) + ') rotate(-90)"><text text-anchor="middle" ' +
+      'font-family="Calibri, Carlito, Arial, sans-serif" font-weight="700" font-size="' + FS + '" fill="#000">' + ts + "</text></g></svg>");
+  }
+  // 2026-12-12: redrawn when the cell changes size (process blocks after the last process are taken out)
+  function onSize(td, fn) { try { new ResizeObserver(fn).observe(td); } catch (x) { /* old browser: drawn once */ } }
+  [].forEach.call(document.querySelectorAll(".v-text"), function (d) {
+    var td = d.parentNode, t = d.textContent.trim();
+    td.classList.add("sm-vcell"); vdraw(td, t);
+    onSize(td, function () { vdraw(td, t); });
+  });
+  [].forEach.call(document.querySelectorAll(".v-proc"), function (d) {
+    var td = d.parentNode;
+    td.classList.add("sm-vcell");
+    var redraw = function () { if (!td.classList.contains("sm-edit")) vdraw(td, d.innerText.trim()); };
+    redraw();
+    new MutationObserver(redraw).observe(d, { childList: true, characterData: true, subtree: true });   // saved text put back
+    onSize(td, redraw);
+    // edit mode follows the box's own focus (a locked box never takes focus: stays as drawn)
+    td.addEventListener("click", function () { if (d.isContentEditable && document.activeElement !== d) d.focus(); });
+    d.addEventListener("focus", function () { if (d.isContentEditable) td.classList.add("sm-edit"); });
+    d.addEventListener("blur", function () { td.classList.remove("sm-edit"); redraw(); });
+  });
+
+  // skill circles: drawn from data-state (the saved level); no state = the sheet's own default
+  var cells = document.querySelectorAll(".skill-cell");
+  [].forEach.call(cells, function (td) { td.setAttribute("data-def", td.getAttribute("data-level") || "0"); });
+  function lvl(td) {
+    var s = td.getAttribute("data-state"), n = parseInt(s != null ? s : td.getAttribute("data-def"), 10);
+    return n >= 0 && n <= 4 ? n : 0;
+  }
+  new MutationObserver(function (ms) {
+    ms.forEach(function (m) {
+      var td = m.target, n = lvl(td);
+      if (!td.classList || !td.classList.contains("skill-cell")) return;
+      if (String(n) === td.getAttribute("data-level") && td.firstElementChild) return;
+      td.setAttribute("data-level", String(n));
+      td.innerHTML = getSkillSVG(n);
+    });
+  }).observe(document.body, { attributes: true, attributeFilter: ["data-state"], subtree: true });
+
+  // operator photo: kept (JPEG data) in the hidden box of its cell, which the auto-save saves
+  var MAXLEN = 15000;
+  function draw(td) {
+    var inp = td && td.querySelector("input.sm-photo");
+    if (!inp) return;
+    var v = String(inp.value || ""), img = td.querySelector("img.photo-preview");
+    if (img && img.getAttribute("src") === v) return;
+    [].slice.call(td.childNodes).forEach(function (n) { if (n !== inp) td.removeChild(n); });
+    if (/^data:image\/jpeg;base64,/.test(v)) {
+      img = document.createElement("img");
+      img.className = "photo-preview"; img.alt = "Photo"; img.src = v;
+      td.insertBefore(img, inp);
+    } else {
+      var sp = document.createElement("span");
+      sp.className = "photo-placeholder"; sp.textContent = "+ Photo";
+      td.insertBefore(sp, inp);
+    }
+  }
+  document.addEventListener("input", function (e) {
+    var t = e.target;
+    if (t && t.classList && t.classList.contains("sm-photo")) draw(t.closest("td"));
+  });
+  // 2026-12-14 (operator: "jab operator photo upload hoti hai toh crop ka option bhi de de"): the picked picture opens a
+  // crop box first, in the photo's own shape (112 x 128): drag to move; zoom with the slider, - / + or the mouse wheel,
+  // two fingers on a phone; "Use photo" saves what is inside the frame, "Cancel" saves nothing.
+  var ccs = document.createElement("style");
+  ccs.textContent = ".sm-crop{padding:4px 14px 6px;text-align:center}.sm-crop canvas{width:280px;height:320px;max-width:100%;" +
+    "border:1px solid #cbd5e1;border-radius:6px;touch-action:none;cursor:grab;background:#f8fafc}" +
+    ".sm-crop-z{display:flex;align-items:center;gap:8px;margin:8px auto 0;max-width:280px}.sm-crop-z input{flex:1}" +
+    ".sm-crop-z button{width:38px;height:34px;border:1px solid #cbd5e1;border-radius:8px;background:#fff;font-size:18px;" +
+    "font-weight:700;cursor:pointer;color:#0f172a}.sm-pick-ft button.sm-ok{background:#1d4ed8;border-color:#1d4ed8;color:#fff}";
+  document.head.appendChild(ccs);
+  function crop(im, done) {
+    var CW = 280, CH = 320, ov = document.createElement("div");
+    ov.className = "sm-pick no-print cb-tip";
+    var zz = parseFloat(document.documentElement.style.zoom) || 1;
+    if (zz !== 1) ov.style.zoom = String(1 / zz);
+    ov.innerHTML = '<div class="sm-pick-box" role="dialog" style="width:330px"><div class="sm-pick-hd">Crop photo' +
+      '<small>Drag the picture to move it; zoom with the slider</small></div><div class="sm-crop"><canvas width="' + CW +
+      '" height="' + CH + '"></canvas><div class="sm-crop-z"><button type="button" data-z="-1" aria-label="Zoom out">&minus;</button>' +
+      '<input type="range" min="100" max="500" step="1" value="100" aria-label="Zoom"><button type="button" data-z="1"' +
+      ' aria-label="Zoom in">+</button></div></div><div class="sm-pick-ft"><button type="button" class="sm-x">Cancel</button>' +
+      '<button type="button" class="sm-ok">Use photo</button></div></div>';
+    var cv = ov.querySelector("canvas"), g = cv.getContext("2d"), rg = ov.querySelector("input[type=range]");
+    var fit = Math.max(CW / im.width, CH / im.height), sc = fit;
+    var x = (CW - im.width * sc) / 2, y = (CH - im.height * sc) / 2;
+    function clamp() {
+      x = Math.min(0, Math.max(CW - im.width * sc, x));
+      y = Math.min(0, Math.max(CH - im.height * sc, y));
+    }
+    function paint() {
+      g.fillStyle = "#fff"; g.fillRect(0, 0, CW, CH);
+      g.drawImage(im, x, y, im.width * sc, im.height * sc);
+    }
+    function zoomTo(pct, cx, cy) {
+      pct = Math.max(100, Math.min(500, pct));
+      var ns = fit * pct / 100;
+      if (cx == null) { cx = CW / 2; cy = CH / 2; }
+      x = cx - (cx - x) * ns / sc; y = cy - (cy - y) * ns / sc; sc = ns;
+      rg.value = String(Math.round(pct));
+      clamp(); paint();
+    }
+    function px(e) {                          // a pointer position in canvas pixels (any page zoom)
+      var r = cv.getBoundingClientRect();
+      return [(e.clientX - r.left) * CW / r.width, (e.clientY - r.top) * CH / r.height];
+    }
+    var pts = {}, pinch = 0;
+    function dist() { var a = Object.keys(pts).map(function (k) { return pts[k]; }); return Math.hypot(a[0][0] - a[1][0], a[0][1] - a[1][1]); }
+    cv.addEventListener("pointerdown", function (e) {
+      e.preventDefault();
+      try { cv.setPointerCapture(e.pointerId); } catch (x0) { /* old browser */ }
+      pts[e.pointerId] = px(e);
+      if (Object.keys(pts).length === 2) pinch = dist();
+    });
+    cv.addEventListener("pointermove", function (e) {
+      if (!pts[e.pointerId]) return;
+      var p = px(e), o = pts[e.pointerId], n = Object.keys(pts).length;
+      pts[e.pointerId] = p;
+      if (n === 1) { x += p[0] - o[0]; y += p[1] - o[1]; clamp(); paint(); }
+      else if (n === 2 && pinch) {
+        var d = dist(), a = Object.keys(pts).map(function (k) { return pts[k]; });
+        zoomTo(sc / fit * 100 * d / pinch, (a[0][0] + a[1][0]) / 2, (a[0][1] + a[1][1]) / 2);
+        pinch = d;
+      }
+    });
+    function up(e) { delete pts[e.pointerId]; pinch = 0; }
+    cv.addEventListener("pointerup", up); cv.addEventListener("pointercancel", up);
+    cv.addEventListener("wheel", function (e) {
+      e.preventDefault();
+      var p = px(e);
+      zoomTo(sc / fit * 100 * (e.deltaY < 0 ? 1.1 : 1 / 1.1), p[0], p[1]);
+    }, { passive: false });
+    rg.addEventListener("input", function () { zoomTo(+rg.value); });
+    [].forEach.call(ov.querySelectorAll("button[data-z]"), function (b) {
+      b.addEventListener("click", function () { zoomTo(sc / fit * 100 + 25 * +b.getAttribute("data-z")); });
+    });
+    function close() { if (ov.parentNode) ov.parentNode.removeChild(ov); document.removeEventListener("keydown", key, true); }
+    function key(e) { if (e.key === "Escape") close(); }
+    document.addEventListener("keydown", key, true);
+    ov.querySelector(".sm-x").addEventListener("click", close);
+    ov.addEventListener("click", function (e) { if (e.target === ov) close(); });
+    ov.querySelector(".sm-ok").addEventListener("click", function () {
+      var W = 112, H = 128, c = document.createElement("canvas"), g2 = c.getContext("2d"), k = W / CW;
+      c.width = W; c.height = H;
+      g2.fillStyle = "#fff"; g2.fillRect(0, 0, W, H);
+      g2.drawImage(im, x * k, y * k, im.width * sc * k, im.height * sc * k);
+      close();
+      done(c);
+    });
+    paint();
+    document.body.appendChild(ov);
+  }
+  window.smPhoto = function (file, td) {
+    var inp = td.querySelector("input.sm-photo");
+    if (!inp || inp.readOnly) return;
+    var fr = new FileReader();
+    fr.onload = function () {
+      var im = new Image();
+      im.onload = function () { crop(im, function (c) {
+        var q = 0.8, url = c.toDataURL("image/jpeg", q);
+        while (url.length > MAXLEN && q > 0.35) { q -= 0.1; url = c.toDataURL("image/jpeg", q); }
+        if (url.length > MAXLEN) { alert("This photo could not be made small enough."); return; }
+        if (inp.readOnly) return;               // locked while the crop box was open
+        inp.value = url;
+        inp.dispatchEvent(new Event("input", { bubbles: true }));
+      }); };
+      im.onerror = function () { alert("This file is not a picture."); };
+      im.src = fr.result;
+    };
+    fr.readAsDataURL(file);
+  };
+
+  // YEAR = the financial year of the Control Board's date (read-only once the Control Board sends it)
+  var yr = document.getElementById("sm-year");
+  window.addEventListener("message", function (e) {
+    var d = e.data;
+    if (!d || e.source !== window.parent || d.type !== "cb-cells" || !yr) return;
+    var m = /^(\d{4})-\d{2}$/.exec(String(d.period || ""));
+    if (m) { yr.value = m[1] + "/" + (+m[1] + 1); yr.readOnly = true; }
+  });
+})();
+</script>
+
+<script>
+/* MES Control Board - Skill Matrix: process names and operators from MES (2026-12-12). */
+(function () {
+  var sm = null, cellsAt = null, done = {};
+  function procs() { return [].slice.call(document.querySelectorAll(".v-proc")); }
+  function names() { return [].slice.call(document.querySelectorAll("tr.op-row input.inp-left")); }
+  function fyOf(iso) {
+    var y = +String(iso || "").slice(0, 4), m = +String(iso || "").slice(5, 7);
+    if (!y || !m) return "";
+    var a = m >= 4 ? y : y - 1, b = (a + 1) % 100;
+    return a + "-" + (b < 10 ? "0" : "") + b;
+  }
+  function locked(el) { return el.hasAttribute("data-cb-lock") || el.getAttribute("contenteditable") === "false" || !!el.readOnly; }
+  // 2026-12-12: PROCESS NUMBER / NATURE OF PROCESS / MIN. DESIRED SKILL LEVEL of each block, from Standard Data -> Skill Matrix
+  function rowInputs(re) {
+    var tr = [].filter.call(document.querySelectorAll("table tr"), function (t) { return re.test(t.textContent); })[0];
+    return tr ? [].slice.call(tr.querySelectorAll("input.inp")).slice(0, 6) : [];
+  }
+  var numInp = rowInputs(/PROCESS NUMBER/), natInp = rowInputs(/NATURE OF PROCESS/);
+  var minTd = [].slice.call(document.querySelectorAll("thead .skill-cell")).slice(0, 6);
+  function setVal(inp, v) {
+    inp.value = v;
+    inp.dispatchEvent(new Event("input", { bubbles: true }));
+    inp.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+  function lvlOf(td) {
+    var s = td.getAttribute("data-state"), n = parseInt(s != null ? s : (td.getAttribute("data-def") || td.getAttribute("data-level")), 10);
+    return n >= 0 && n <= 4 ? n : 0;
+  }
+  function fillExtras(onlyEmpty) {                  // only where Standard Data has a value
+    var n = 0;
+    for (var b = 0; b < 6; b++) {
+      var no = sm.nums && sm.nums[b], na = sm.natures && sm.natures[b], mi = sm.mins && sm.mins[b];
+      var a = numInp[b], c = natInp[b], t = minTd[b];
+      if (no && a && !locked(a) && a.value !== no && !(onlyEmpty && a.value.trim())) { setVal(a, no); n++; }
+      if (na && c && !locked(c) && c.value !== na && !(onlyEmpty && c.value.trim())) { setVal(c, na); n++; }
+      if (mi && t && !t.hasAttribute("data-cb-lock") && !(onlyEmpty && t.hasAttribute("data-state"))) {
+        var k = (mi - lvlOf(t) + 5) % 5;            // the circle steps one level per tap: the auto-save saves it as a tap
+        if (k) { for (var i = 0; i < k; i++) t.click(); n++; }
+      }
+    }
+    return n;
+  }
+  function lineOfScope() { return cellsAt ? String(cellsAt.scope || "").split("|")[1] || "" : ""; }
+  function ready() { return !!(sm && sm.blocks && cellsAt && cellsAt.canSave && lineOfScope() === String(sm.line_id)); }
+  function fill() {
+    var n = 0;
+    procs().forEach(function (el, i) {
+      var b = sm.blocks[Math.floor(i / 2)] || ["", ""], v = b[i % 2] || "";
+      if (locked(el) || el.innerText.trim() === v) return;
+      el.innerText = v; n++;
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    return n;
+  }
+  function auto() {                         // once per line + year: names into a sheet with none yet; then empty boxes only
+    if (!ready()) return;
+    var key = cellsAt.scope;
+    if (done[key] || cellsAt.period !== fyOf(cellsAt.today)) return;
+    var ps = procs();
+    if (ps.some(locked)) return;
+    done[key] = 1;
+    if (!ps.some(function (el) { return el.innerText.trim(); })) fill();
+    fillExtras(true);
+  }
+  // toolbar button (shown in the Control Board header)
+  var tb = document.querySelector(".toolbar"), btn = null;
+  if (tb) {
+    btn = document.createElement("button");
+    btn.type = "button"; btn.className = "sm-fetch-btn";
+    btn.textContent = "Fetch process names";
+    btn.title = "Process names from Machine Master (stations as linked in Shift Allocation)";
+    btn.disabled = true;
+    var fb = tb.querySelector("button");
+    if (fb) fb.parentNode.insertBefore(btn, fb); else tb.appendChild(btn);
+    btn.addEventListener("click", function () {
+      if (!sm || !sm.blocks) { alert("The line's machines are not loaded yet."); return; }
+      if (!ready()) { alert("View only: the process names cannot be changed here."); return; }
+      var ps = procs();
+      if (ps.some(locked)) { alert("The process name boxes are locked."); return; }
+      var have = ps.some(function (el) { return el.innerText.trim(); });
+      var list = sm.blocks.map(function (b, i) {
+        var ex = [sm.nums && sm.nums[i] ? "No. " + sm.nums[i] : "", sm.natures && sm.natures[i] ? sm.natures[i] : "",
+                  sm.mins && sm.mins[i] ? "L" + sm.mins[i] : ""].filter(Boolean).join(", ");
+        return (i + 1) + ". " + ([b[0], b[1]].filter(Boolean).join("  +  ") || "-") + (ex ? "   (" + ex + ")" : "");
+      }).join("\n");
+      var msg = (have ? "Replace the process names with" : "Fill the process names with") + " the machines of " +
+                (sm.line_name || "this line") + " (Machine Master), and the process number / nature / min. skill from" +
+                " Standard Data:\n\n" + list +
+                (sm.skipped && sm.skipped.length ? "\n\nNot on the sheet (it has 6 blocks): " + sm.skipped.join(", ") : "");
+      if (!confirm(msg)) return;
+      fill();
+      fillExtras(false);
+    });
+  }
+  // operator list
+  var cs = document.createElement("style");
+  cs.textContent = ".sm-pick{position:fixed;left:0;top:0;right:0;bottom:0;z-index:99999;background:rgba(15,23,42,.45);" +
+    "display:flex;align-items:flex-start;justify-content:center;padding-top:5vh;font-family:Arial,Helvetica,sans-serif}" +
+    ".sm-pick-box{background:#fff;color:#0f172a;border-radius:10px;width:420px;max-width:92vw;max-height:84vh;display:flex;" +
+    "flex-direction:column;box-shadow:0 14px 44px rgba(0,0,0,.35);overflow:hidden}" +
+    ".sm-pick-hd{padding:12px 14px 8px;font-size:15px;font-weight:700}.sm-pick-hd small{display:block;font-size:12px;" +
+    "font-weight:400;color:#64748b;margin-top:2px}.sm-pick-q{margin:0 14px 6px;padding:9px 11px;font-size:15px;border:1px solid #cbd5e1;" +
+    "border-radius:8px;outline:none}.sm-pick-all{margin:0 14px 8px;font-size:13px;color:#334155;display:flex;align-items:center;gap:6px}" +
+    ".sm-pick-ls{overflow-y:auto;border-top:1px solid #e2e8f0;flex:1;min-height:120px}" +
+    ".sm-pick-it{display:flex;justify-content:space-between;gap:10px;width:100%;text-align:left;padding:10px 14px;border:0;" +
+    "border-bottom:1px solid #f1f5f9;background:#fff;font-size:14px;cursor:pointer;color:#0f172a}" +
+    ".sm-pick-it:hover,.sm-pick-it:focus{background:#eff6ff}.sm-pick-it span{color:#64748b;font-size:12px;white-space:nowrap}" +
+    ".sm-pick-it.sm-cur{background:#dbeafe;font-weight:700}.sm-pick-ft{display:flex;justify-content:space-between;gap:8px;" +
+    "padding:10px 14px;border-top:1px solid #e2e8f0}.sm-pick-ft button{padding:8px 14px;border-radius:8px;font-size:14px;cursor:pointer;" +
+    "border:1px solid #cbd5e1;background:#fff;color:#334155}.sm-pick-ft .sm-clr{color:#c30010;border-color:#fca5a5}" +
+    ".sm-pick-none{padding:14px;color:#64748b;font-size:13px}" +
+    // 2026-12-12 (operator): "+ Add operator" in an empty name box; never printed, not on a locked box
+    "tr.op-row input.inp-left::placeholder{color:#94a3b8;font-style:italic;opacity:1}" +
+    "tr.op-row input.inp-left[data-cb-lock]::placeholder,tr.op-row input.inp-left[readonly]::placeholder{color:transparent}" +
+    "@media print{tr.op-row input.inp-left::placeholder{color:transparent!important}}";
+  document.head.appendChild(cs);
+  var ov = null;
+  function closePick() { if (ov && ov.parentNode) ov.parentNode.removeChild(ov); ov = null; }
+  // 2026-12-12 (operator: "operator name ke sath uska code bhi bracket me") — "NAME (code)"; an OJT's placeholder
+  // badge (OJT-001, no employee code yet) is not shown as a code
+  function label(o) { return o.c && !/^OJT-\d+$/i.test(o.c) ? o.n + " (" + o.c + ")" : o.n; }
+  // a long "NAME (code)" gets a smaller font so it fits the box (Save PDF copies the box's own font size)
+  function fit(inp) {
+    inp.style.fontSize = "";
+    var fs = parseFloat(getComputedStyle(inp).fontSize) || 11;
+    while (inp.value && inp.scrollWidth > inp.clientWidth + 1 && fs > 8) { fs -= 0.5; inp.style.fontSize = fs + "px"; }
+  }
+  function setName(inp, v) {
+    inp.value = v;
+    fit(inp);
+    inp.dispatchEvent(new Event("input", { bubbles: true }));
+    inp.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+  function openPick(inp, row) {
+    closePick();
+    var ops = (sm && sm.ops) || [], zone = sm ? sm.zone : null, all = zone == null;
+    var z = parseFloat(document.documentElement.style.zoom) || 1;
+    ov = document.createElement("div");
+    ov.className = "sm-pick no-print cb-tip";
+    if (z !== 1) ov.style.zoom = String(1 / z);          // the sheet zooms itself to fit; the list stays full size
+    ov.innerHTML = '<div class="sm-pick-box" role="dialog"><div class="sm-pick-hd">Operator - row ' + row +
+      '<small></small></div><input class="sm-pick-q" type="search" placeholder="Search name or code" autocomplete="off">' +
+      '<label class="sm-pick-all"><input type="checkbox"> All zones</label><div class="sm-pick-ls"></div>' +
+      '<div class="sm-pick-ft"><button type="button" class="sm-clr">Clear name</button><button type="button" class="sm-x">Close</button></div></div>';
+    var box = ov.firstChild, q = box.querySelector(".sm-pick-q"), cb = box.querySelector(".sm-pick-all input"),
+        ls = box.querySelector(".sm-pick-ls");
+    box.querySelector("small").textContent = (sm && sm.line_name ? sm.line_name : "") + (sm && sm.zone_name ? " · " + sm.zone_name : "") +
+      " · from Employee Master";
+    if (zone == null) box.querySelector(".sm-pick-all").style.display = "none";
+    cb.checked = all;
+    var cur = String(inp.value || "").trim().toUpperCase();
+    function isCur(o) { return cur && (label(o).toUpperCase() === cur || String(o.n || "").toUpperCase() === cur); }
+    function render() {
+      var t = q.value.trim().toUpperCase(), shown = 0;
+      ls.innerHTML = "";
+      var rows = ops.filter(function (o) {
+        if (!cb.checked && zone != null && o.z !== zone) return false;
+        return !t || String(o.n || "").toUpperCase().indexOf(t) >= 0 || String(o.c || "").toUpperCase().indexOf(t) >= 0;
+      });
+      if (t && !ops.some(function (o) { return String(o.n || "").toUpperCase() === t; })) {
+        var u = document.createElement("button");
+        u.type = "button"; u.className = "sm-pick-it"; u.textContent = "Use “" + q.value.trim().toUpperCase() + "” (not in Employee Master)";
+        u.addEventListener("click", function () { setName(inp, q.value.trim().toUpperCase()); closePick(); });
+        ls.appendChild(u);
+      }
+      rows.slice(0, 300).forEach(function (o) {
+        var b = document.createElement("button");
+        b.type = "button"; b.className = "sm-pick-it" + (isCur(o) ? " sm-cur" : "");
+        var a = document.createElement("b"); a.style.fontWeight = "inherit"; a.textContent = o.n;
+        var c = document.createElement("span");
+        c.textContent = [o.c, o.s === 0 ? "OJT" : (o.s != null ? "L" + o.s : ""), cb.checked && o.zn ? o.zn : ""].filter(Boolean).join(" · ");
+        b.appendChild(a); b.appendChild(c);
+        b.addEventListener("click", function () { setName(inp, label(o)); closePick(); });
+        ls.appendChild(b); shown++;
+      });
+      if (!shown && !t) {
+        var nn = document.createElement("div"); nn.className = "sm-pick-none";
+        nn.textContent = ops.length ? "No operator of this zone in Employee Master. Tick All zones." : "The operator list is not loaded yet.";
+        ls.appendChild(nn);
+      }
+    }
+    q.addEventListener("input", render);
+    cb.addEventListener("change", render);
+    box.querySelector(".sm-x").addEventListener("click", closePick);
+    box.querySelector(".sm-clr").addEventListener("click", function () { setName(inp, ""); closePick(); });
+    ov.addEventListener("click", function (e) { if (e.target === ov) closePick(); });
+    ov.addEventListener("keydown", function (e) { if (e.key === "Escape") closePick(); });
+    document.body.appendChild(ov);
+    render();
+    try { q.focus({ preventScroll: true }); } catch (x) { q.focus(); }
+  }
+  document.addEventListener("input", function (e) {   // a saved name put back by the auto-save: fit it too
+    var t = e.target;
+    if (t && t.matches && t.matches("tr.op-row input.inp-left")) fit(t);
+  });
+  names().forEach(function (inp, i) {
+    inp.placeholder = "+ Add operator";
+    inp.setAttribute("inputmode", "none");           // no on-screen keyboard: the list opens instead
+    inp.setAttribute("autocomplete", "off");
+    inp.title = "Tap to pick the operator from Employee Master";
+    inp.style.cursor = "pointer";
+    inp.addEventListener("click", function (e) {
+      if (inp.readOnly || inp.hasAttribute("data-cb-lock")) return;     // locked: the auto-save shows why
+      e.preventDefault();
+      inp.blur();
+      openPick(inp, i + 1);
+    });
+  });
+  window.addEventListener("message", function (e) {
+    var d = e.data;
+    if (!d || e.source !== window.parent) return;
+    if (d.type === "cb-data" && "sm" in d) {
+      sm = d.sm || null;
+      if (btn) btn.disabled = !(sm && sm.blocks);
+      setTimeout(auto, 150);
+    } else if (d.type === "cb-cells") {
+      cellsAt = { scope: String(d.scope || ""), canSave: !!d.canSave, period: String(d.period || ""), today: String(d.today || "") };
+      setTimeout(auto, 150);                 // after the auto-save has put the saved entries in
+    }
+  });
+})();
+</script>
+
+<script>
+/* MES Control Board - Skill Matrix: Nature of process A / I, blocks up to the last process (2026-12-12). */
+(function () {
+  var NB = 6, table = null, cols = [], info = [], extra = 0, scope = "", canSave = false, timer = null;
+  var procs = [].slice.call(document.querySelectorAll(".v-proc"));
+  if (procs.length !== 2 * NB) return;
+  table = procs[0].closest("table");
+  cols = [].slice.call(table.querySelectorAll("colgroup col"));
+  // every cell with its first column and its own column span (rowspans followed), read once
+  (function () {
+    var taken = [];
+    [].forEach.call(table.rows, function (tr, r) {
+      taken[r] = taken[r] || [];
+      var c = 0;
+      [].forEach.call(tr.cells, function (td) {
+        while (taken[r][c]) c++;
+        var cs = td.colSpan || 1, rs = td.rowSpan || 1;
+        for (var i = 0; i < rs; i++) { taken[r + i] = taken[r + i] || []; for (var j = 0; j < cs; j++) taken[r + i][c + j] = 1; }
+        info.push({ td: td, start: c, span: cs });
+        c += cs;
+      });
+    });
+  })();
+  function blockOfCol(c) { return c >= 3 && c < 3 + 2 * NB ? Math.floor((c - 3) / 2) : -1; }
+  function shownBlocks() {
+    var last = -1;
+    for (var b = 0; b < NB; b++) if ((procs[2 * b].innerText + procs[2 * b + 1].innerText).trim()) last = b;
+    if (last < 0) return NB;                         // no process name yet: the whole sheet
+    return Math.min(NB, last + 1 + extra);
+  }
+  function layout() {
+    timer = null;
+    var n = shownBlocks();
+    info.forEach(function (x) {
+      var cut = 0;
+      for (var c = x.start; c < x.start + x.span; c++) { var b = blockOfCol(c); if (b >= n) cut++; }
+      var keep = x.span - cut;
+      if (keep <= 0) { x.td.style.display = "none"; return; }
+      x.td.style.display = "";
+      if (x.td.colSpan !== keep) x.td.colSpan = keep;
+    });
+    cols.forEach(function (col, c) { var b = blockOfCol(c); col.style.display = b >= n ? "none" : ""; });
+    document.documentElement.setAttribute("data-sm-blocks", String(n));
+    if (addBtn) addBtn.style.display = canSave && n < NB ? "" : "none";
+  }
+  function soon() { if (!timer) timer = setTimeout(layout, 60); }
+  document.addEventListener("input", function (e) {           // a name put in by MES / the auto-save
+    var t = e.target;
+    if (t && t.classList && t.classList.contains("v-proc") && document.activeElement !== t) soon();
+  }, true);
+  document.addEventListener("focusout", function (e) {        // typed: when the box is left
+    if (e.target && e.target.classList && e.target.classList.contains("v-proc")) soon();
+  }, true);
+  var tb = document.querySelector(".toolbar"), addBtn = null;
+  if (tb) {
+    addBtn = document.createElement("button");
+    addBtn.type = "button"; addBtn.className = "sm-add-btn"; addBtn.textContent = "+ Add process";
+    addBtn.title = "Show one more process block to type a process name in";
+    addBtn.style.display = "none";
+    var fb = tb.querySelector("button");
+    if (fb) fb.parentNode.insertBefore(addBtn, fb); else tb.appendChild(addBtn);
+    addBtn.addEventListener("click", function () { extra++; layout(); });
+  }
+
+  // NATURE OF PROCESS: A / I in a red circle
+  var natRow = null;
+  [].some.call(table.rows, function (tr) { if (/NATURE OF PROCESS/.test(tr.textContent)) { natRow = tr; return true; } return false; });
+  var nats = natRow ? [].slice.call(natRow.querySelectorAll("input.inp")).slice(0, NB) : [];
+  var ns = document.createElement("style");
+  ns.textContent = "td.sm-nat{position:relative;cursor:pointer}td.sm-nat input.inp{color:transparent!important;caret-color:transparent;cursor:pointer}" +
+    ".sm-nat-ch{display:flex;flex-direction:column;gap:10px;padding:6px 14px 4px}.sm-nat-ch button{display:flex;align-items:center;gap:12px;" +
+    "padding:10px 12px;border:1px solid #cbd5e1;border-radius:10px;background:#fff;font-size:15px;cursor:pointer;text-align:left;color:#0f172a}" +
+    ".sm-nat-ch button.sm-cur{background:#fee2e2;border-color:#fca5a5;font-weight:700}" +
+    ".sm-nat-ch b{display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;border:2px solid #d61f26;border-radius:50%;" +
+    "color:#d61f26;font-size:17px;flex-shrink:0}";
+  document.head.appendChild(ns);
+  function natDraw(inp) {
+    var td = inp.closest("td"), old = td.querySelector("svg.sm-natsvg");
+    if (old) old.parentNode.removeChild(old);
+    var v = String(inp.value || "").trim().toUpperCase();
+    if (!v) return;
+    var w = td.clientWidth, h = td.clientHeight, r = Math.max(6, Math.min(h / 2 - 2, 10.5)), one = v.length <= 2;
+    var esc = v.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+    td.insertAdjacentHTML("beforeend", '<svg class="sm-natsvg" xmlns="http://www.w3.org/2000/svg" width="' + w + '" height="' + h +
+      '" viewBox="0 0 ' + w + " " + h + '" style="position:absolute;left:0;top:0;pointer-events:none">' +
+      (one ? '<ellipse cx="' + (w / 2) + '" cy="' + (h / 2) + '" rx="' + (r * 1.35).toFixed(1) + '" ry="' + r.toFixed(1) +
+             '" fill="none" stroke="#d61f26" stroke-width="1.6"/>' : "") +
+      '<text x="' + (w / 2) + '" y="' + (h / 2) + '" dy="0.36em" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-weight="700" font-size="' +
+      (one ? 14 : 10) + '" fill="#d61f26">' + esc + "</text></svg>");
+  }
+  function closeCh(ov) { if (ov && ov.parentNode) ov.parentNode.removeChild(ov); }
+  function openCh(inp, b) {
+    var z = parseFloat(document.documentElement.style.zoom) || 1, cur = String(inp.value || "").trim().toUpperCase();
+    var ov = document.createElement("div");
+    ov.className = "sm-pick no-print cb-tip";
+    if (z !== 1) ov.style.zoom = String(1 / z);
+    ov.innerHTML = '<div class="sm-pick-box" role="dialog" style="width:340px"><div class="sm-pick-hd">Nature of process<small></small></div>' +
+      '<div class="sm-nat-ch"><button type="button" data-v="A"><b>A</b>MARU-A process</button>' +
+      '<button type="button" data-v="I"><b>I</b>Inspection process</button></div>' +
+      '<div class="sm-pick-ft"><button type="button" class="sm-clr">Clear</button><button type="button" class="sm-x">Close</button></div></div>';
+    var p1 = procs[2 * b].innerText.trim(), p2 = procs[2 * b + 1].innerText.trim();
+    ov.querySelector("small").textContent = "Block " + (b + 1) + (p1 || p2 ? " · " + [p1, p2].filter(Boolean).join(" + ") : "");
+    [].forEach.call(ov.querySelectorAll(".sm-nat-ch button"), function (bt) {
+      if (bt.getAttribute("data-v") === cur) bt.classList.add("sm-cur");
+      bt.addEventListener("click", function () { set(bt.getAttribute("data-v")); });
+    });
+    function set(v) {
+      inp.value = v;
+      inp.dispatchEvent(new Event("input", { bubbles: true }));
+      inp.dispatchEvent(new Event("change", { bubbles: true }));
+      closeCh(ov);
+    }
+    ov.querySelector(".sm-clr").addEventListener("click", function () { set(""); });
+    ov.querySelector(".sm-x").addEventListener("click", function () { closeCh(ov); });
+    ov.addEventListener("click", function (e) { if (e.target === ov) closeCh(ov); });
+    document.body.appendChild(ov);
+  }
+  nats.forEach(function (inp, b) {
+    var td = inp.closest("td");
+    td.classList.add("sm-nat");
+    inp.setAttribute("inputmode", "none"); inp.setAttribute("autocomplete", "off");
+    inp.title = "Tap: A = MARU-A process, I = inspection process";
+    natDraw(inp);
+    try { new ResizeObserver(function () { natDraw(inp); }).observe(td); } catch (x) { /* drawn on change only */ }
+    td.addEventListener("click", function (e) {
+      if (inp.readOnly || inp.hasAttribute("data-cb-lock")) return;     // locked: the auto-save says why
+      e.preventDefault(); inp.blur();
+      openCh(inp, b);
+    });
+    inp.addEventListener("keydown", function (e) { if (e.key.length === 1 || e.key === "Backspace" || e.key === "Delete") e.preventDefault(); });
+  });
+  document.addEventListener("input", function (e) {
+    var t = e.target, i = nats.indexOf(t);
+    if (i >= 0) natDraw(t);
+  });
+
+  window.addEventListener("message", function (e) {
+    var d = e.data;
+    if (!d || e.source !== window.parent || d.type !== "cb-cells") return;
+    var sc = String(d.scope || "");
+    if (sc !== scope) { scope = sc; extra = 0; }
+    canSave = !!d.canSave;
+    setTimeout(layout, 200);                // after the auto-save has put the saved entries in
+  });
+  layout();
+})();
+</script>
+
+<script>
+/* MES Control Board - Skill Matrix: PLAN / ACTUAL process numbers, UPDATION DATE, SIGN boxes (2026-12-12). */
+(function () {
+  var MON = ["APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC", "JAN", "FEB", "MAR"];
+  var QL = { "04": "APR - JUN", "07": "JUL - SEP", "10": "OCT - DEC", "01": "JAN - MAR" };
+  var table = document.querySelector(".page-container table");
+  if (!table) return;
+  var cells = { period: "", today: "", canSave: false, scope: "" }, sg = null, sm = null;
+  var mc = document.createElement("canvas").getContext("2d");
+  function rowWith(re) { return [].filter.call(table.rows, function (t) { return re.test(t.textContent); })[0] || null; }
+  function zoomFix(ov) { var z = parseFloat(document.documentElement.style.zoom) || 1; if (z !== 1) ov.style.zoom = String(1 / z); }
+  function esc(t) { return String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"); }
+  function locked(inp) { return !inp || inp.readOnly || inp.hasAttribute("data-cb-lock"); }
+  function fire(inp, v) {
+    inp.value = v;
+    inp.dispatchEvent(new Event("input", { bubbles: true }));
+    inp.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+  function fyMonths() {
+    var m = /^(\d{4})-\d{2}$/.exec(cells.period);
+    if (!m) return null;
+    var y = +m[1];
+    return MON.map(function (_, i) { var mm = (i + 3) % 12 + 1; return (i < 9 ? y : y + 1) + "-" + (mm < 10 ? "0" : "") + mm; });
+  }
+  function tmon() { return String(cells.today || "").slice(0, 7); }
+  var st = document.createElement("style");
+  st.textContent = "td.sm-pn,td.sm-ud,td.sm-sg{position:relative}" +
+    "td.sm-pn input.inp,td.sm-ud input.inp{color:transparent!important;caret-color:transparent;cursor:pointer}" +
+    "td.sm-pn,td.sm-ud,td.sm-sg,.sm-sbox{cursor:pointer}td.sm-sg>input.inp{visibility:hidden}" +
+    ".sm-ph{position:absolute;left:0;top:0;right:0;bottom:0;display:flex;align-items:center;justify-content:center;" +
+    "color:#94a3b8;font-size:11px;font-weight:400;pointer-events:none;white-space:nowrap;overflow:hidden}" +
+    // 2026-12-16: browser — ✓ Approve (the sheet's approver only) instead of the sign pad
+    ".sm-ph.sm-ap>b{display:inline-flex;align-items:center;padding:1px 9px;border:1px solid #15803d;border-radius:4px;background:#16a34a;" +
+    "color:#fff;font:bold 10.5px/1.35 Arial,Helvetica,sans-serif}td.sm-sg .sm-ph.sm-ap>b{padding:0 3px;font-size:10px}" +
+    ".sm-sbox{position:relative;display:inline-block;width:190px;height:42px;border-bottom:1px solid #000;vertical-align:bottom}" +
+    "img.sm-signimg{position:absolute;pointer-events:none}" +
+    ".sm-rev{text-align:right;padding:0 30px 4px;font-size:10.5px;font-weight:700;color:#111}" +
+    "td[id^=guideIcon]+td{color:#5b3fa0!important}.sm-legred{color:#d10000!important}" +   // 2026-12-21 (operator)
+    ".sm-pn-ls{display:flex;flex-wrap:wrap;gap:8px;padding:6px 14px 10px}.sm-pn-ls button{min-width:62px;padding:10px 12px;" +
+    "border:1px solid #cbd5e1;border-radius:10px;background:#fff;font-size:16px;font-weight:700;cursor:pointer;color:#0f172a}" +
+    ".sm-pn-ls button.sm-on{background:#1d4ed8;border-color:#1d4ed8;color:#fff}" +
+    ".sm-pn-sel{padding:0 14px 8px;font-size:13px;color:#334155}" +
+    ".sm-cal{padding:4px 14px 8px}.sm-cal table{border-collapse:collapse;width:100%}.sm-cal th{font-size:11px;color:#64748b;" +
+    "padding:4px 0;font-weight:600}.sm-cal td{padding:2px;text-align:center}.sm-cal button{width:100%;padding:9px 0;border:1px solid #e2e8f0;" +
+    "border-radius:8px;background:#fff;font-size:15px;cursor:pointer;color:#0f172a}.sm-cal button:disabled{color:#cbd5e1;cursor:default;" +
+    "background:#f8fafc}.sm-cal button.sm-on{background:#1d4ed8;border-color:#1d4ed8;color:#fff;font-weight:700}" +
+    ".sm-cal button.sm-td{border-color:#1d4ed8}" +
+    ".sm-cal-nav{display:flex;align-items:center;justify-content:space-between;padding:2px 2px 8px}" +
+    ".sm-cal-nav b{font-size:15px;color:#0f172a;letter-spacing:.3px}" +
+    ".sm-cal .sm-cal-nav button{width:48px;padding:5px 0;font-size:22px;line-height:1;font-weight:700}";
+  document.head.appendChild(st);
+  function overlay(title, sub, body, width) {
+    var ov = document.createElement("div");
+    ov.className = "sm-pick no-print cb-tip";
+    zoomFix(ov);
+    ov.innerHTML = '<div class="sm-pick-box" role="dialog" style="width:' + (width || 380) + 'px"><div class="sm-pick-hd"></div>' +
+      '<div class="sm-body"></div><div class="sm-pick-ft"></div></div>';
+    ov.querySelector(".sm-pick-hd").innerHTML = esc(title) + "<small>" + esc(sub || "") + "</small>";
+    ov.querySelector(".sm-body").appendChild(body);
+    ov.addEventListener("click", function (e) { if (e.target === ov) close(); });
+    ov.addEventListener("keydown", function (e) { if (e.key === "Escape") close(); });
+    function close() { if (ov.parentNode) ov.parentNode.removeChild(ov); }
+    function btn(text, cls, fn) {
+      var b = document.createElement("button");
+      b.type = "button"; b.textContent = text; if (cls) b.className = cls;
+      b.addEventListener("click", fn);
+      ov.querySelector(".sm-pick-ft").appendChild(b);
+      return b;
+    }
+    document.body.appendChild(ov);
+    return { close: close, btn: btn };
+  }
+  // SVG text over a box whose own text is transparent (Save PDF draws the SVG)
+  function svgText(td, cls, lines, fs, color) {
+    var old = td.querySelector("svg." + cls);
+    if (old) old.parentNode.removeChild(old);
+    if (!lines || !lines.length) return;
+    var w = td.clientWidth, h = td.clientHeight;
+    if (!w || !h) return;
+    var lh = fs * 1.12, y0 = h / 2 - (lines.length - 1) * lh / 2;
+    var ts = lines.map(function (l, i) {
+      return '<tspan x="' + (w / 2) + '" y="' + (y0 + i * lh).toFixed(1) + '" dy="0.36em">' + esc(l) + "</tspan>";
+    }).join("");
+    td.insertAdjacentHTML("beforeend", '<svg class="' + cls + '" xmlns="http://www.w3.org/2000/svg" width="' + w + '" height="' + h +
+      '" viewBox="0 0 ' + w + " " + h + '" style="position:absolute;left:0;top:0;pointer-events:none">' +
+      '<text text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-weight="700" font-size="' + fs + '" fill="' +
+      (color || "#000") + '">' + ts + "</text></svg>");
+  }
+  function pack(toks, max) {          // "40,50,60" -> lines that fit the width; a comma stays at the end of a broken line
+    var out = [], cur = "";
+    toks.forEach(function (t, i) {
+      var x = cur ? cur + "," + t : t, last = i === toks.length - 1;
+      if (cur && mc.measureText(last ? x : x + ",").width > max) { out.push(cur + ","); cur = t; } else cur = x;
+    });
+    if (cur) out.push(cur);
+    return out;
+  }
+
+  // ── PLAN / ACTUAL: process numbers ──
+  var numRow = rowWith(/PROCESS NUMBER/);
+  var numInp = numRow ? [].slice.call(numRow.querySelectorAll("input.inp")).slice(0, 6) : [];
+  function split(v) { return String(v || "").toUpperCase().split(/[\/,;+&]+|\s+/).map(function (t) { return t.trim(); }).filter(Boolean); }
+  function pnList() {
+    var nb = +(document.documentElement.getAttribute("data-sm-blocks") || 6), out = [], seen = {};
+    function add(t) { if (!seen[t]) { seen[t] = 1; out.push(t); } }
+    numInp.slice(0, nb).forEach(function (i) { split(i.value).forEach(add); });
+    if (!out.length && sm && sm.nums) sm.nums.forEach(function (v) { split(v).forEach(add); });
+    return out;
+  }
+  var pn = [];
+  [].forEach.call(table.querySelectorAll("tr.op-row td.pa-label"), function (lab) {
+    var kind = lab.textContent.trim().toUpperCase(), tr = lab.parentNode;
+    var first = kind === "PLAN" ? tr : tr.previousElementSibling;
+    var nameInp = first ? first.querySelector("input.inp-left") : null;
+    var sno = first && first.cells[0] ? first.cells[0].textContent.trim() : "";
+    var m = 0;
+    for (var td = lab.nextElementSibling; td; td = td.nextElementSibling) {
+      var inp = td.querySelector("input.inp");
+      if (!inp) continue;
+      pn.push({ td: td, inp: inp, kind: kind, m: m++, name: nameInp, sno: sno });
+    }
+  });
+  function pnDraw(c) {
+    var toks = String(c.inp.value || "").split(/\s*,\s*/).filter(Boolean), w = c.td.clientWidth - 3, h = c.td.clientHeight - 1;
+    if (!toks.length || w <= 0) { svgText(c.td, "sm-pnsvg", null); return; }
+    var fs = 10.5, lines;
+    for (;;) {
+      mc.font = "bold " + fs + "px Arial, Helvetica, sans-serif";
+      lines = pack(toks, w);
+      var ok = lines.length * fs * 1.12 <= h && lines.every(function (l) { return mc.measureText(l).width <= w; });
+      if (ok || fs <= 6) break;
+      fs -= 0.5;
+    }
+    svgText(c.td, "sm-pnsvg", lines, fs);
+  }
+  function openPn(c) {
+    var list = pnList(), cur = String(c.inp.value || "").split(/\s*,\s*/).filter(Boolean), on = {};
+    cur.forEach(function (t) { on[t] = 1; if (list.indexOf(t) < 0) list.push(t); });
+    var ms = fyMonths(), body = document.createElement("div");
+    body.innerHTML = '<div class="sm-pn-ls"></div><div class="sm-pn-sel"></div>';
+    var ls = body.firstChild, sel = body.lastChild;
+    function show() {
+      var picked = list.filter(function (t) { return on[t]; });
+      sel.textContent = picked.length ? "Selected: " + picked.join(", ") : "Tick one or more process numbers.";
+    }
+    if (!list.length) {
+      ls.innerHTML = '<div class="sm-pick-none">No process number on this sheet yet: fill the PROCESS NUMBER row ' +
+        "(Standard Data &rarr; Skill Matrix) first.</div>";
+    }
+    list.forEach(function (t) {
+      var b = document.createElement("button");
+      b.type = "button"; b.textContent = t; if (on[t]) b.className = "sm-on";
+      b.addEventListener("click", function () { on[t] = !on[t]; b.className = on[t] ? "sm-on" : ""; show(); });
+      ls.appendChild(b);
+    });
+    show();
+    var who = c.name && c.name.value ? c.name.value : "row " + c.sno;
+    var o = overlay(c.kind + " · " + MON[c.m] + (ms ? " " + ms[c.m].slice(0, 4) : ""), who + " · process number(s)", body, 400);
+    o.btn("Clear", "sm-clr", function () { fire(c.inp, ""); o.close(); });
+    o.btn("Done", "", function () { fire(c.inp, list.filter(function (t) { return on[t]; }).join(",")); o.close(); });
+  }
+
+  // ── UPDATION DATE: a date of that month ──
+  var udRow = rowWith(/UPDATION DATE/);
+  var ud = udRow ? [].slice.call(udRow.querySelectorAll("input.inp")).slice(0, 12).map(function (inp, i) {
+    return { td: inp.closest("td"), inp: inp, m: i };
+  }) : [];
+  // 2026-12-21 (operator: "first wale box me date nahi aati usme bhi date select karne ka option"): the blank box left of
+  // APR gets a date too.  Its own id (#sm-ud0): the auto-save's numbered boxes do not move.
+  if (ud.length) {
+    var u0 = ud[0].td.previousElementSibling;
+    while (u0 && u0.tagName !== "TD") u0 = u0.previousElementSibling;     // the <script> that wrote the months sits between
+    if (u0 && !u0.querySelector("input, select, textarea") && !/UPDATION/.test(u0.textContent)) {
+      var i0 = document.createElement("input");
+      i0.type = "text"; i0.className = "inp"; i0.id = "sm-ud0";
+      u0.appendChild(i0);
+      ud.unshift({ td: u0, inp: i0, m: 0, first: true });
+    }
+  }
+  function udDraw(c) {
+    var v = String(c.inp.value || "").trim(), w = c.td.clientWidth - 3;
+    if (!v || w <= 0) { svgText(c.td, "sm-udsvg", null); return; }
+    var fs = 9.5;
+    mc.font = "bold " + fs + "px Arial, Helvetica, sans-serif";
+    while (mc.measureText(v).width > w && fs > 8) { fs -= 0.5; mc.font = "bold " + fs + "px Arial, Helvetica, sans-serif"; }
+    var lines = mc.measureText(v).width <= w ? [v] : (/^\d{2}-\d{2}-\d{4}$/.test(v) ? [v.slice(0, 6), v.slice(6)] : [v]);
+    if (lines.length > 1) fs = 9;
+    svgText(c.td, "sm-udsvg", lines, fs);
+  }
+  // 2026-12-14 (operator): "updation date ke liye month se koi link nahi … baki month bhi aane chahiye kyonki yeh user par
+  // depend hai wo kabhi bhi update kar sakta hai".  The calendar opens on the box's own date (else the column's month, else
+  // this month); ‹ › go to any month from the year's April up to this month.  Never a day after today.
+  var MN = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
+  function addMon(ym, k) {
+    var t = +ym.slice(0, 4) * 12 + (+ym.slice(5, 7) - 1) + k, m = t % 12 + 1;
+    return Math.floor(t / 12) + "-" + (m < 10 ? "0" : "") + m;
+  }
+  function openCal(c) {
+    var ms = fyMonths();
+    if (!ms) return;
+    var today = String(cells.today || ""), first = ms[0], last = today ? today.slice(0, 7) : ms[11];
+    if (last < first) last = first;
+    var p = /^(\d{2})-(\d{2})-(\d{4})$/.exec(String(c.inp.value || "").trim());
+    var pv = p ? p[3] + "-" + p[2] : "", pd = p ? +p[1] : 0;
+    var view = pv && pv >= first && pv <= last ? pv : (ms[c.m] <= last ? ms[c.m] : last);
+    var body = document.createElement("div");
+    body.className = "sm-cal";
+    body.innerHTML = '<div class="sm-cal-nav"><button type="button" data-nav="-1" aria-label="Previous month">&lsaquo;</button>' +
+      '<b></b><button type="button" data-nav="1" aria-label="Next month">&rsaquo;</button></div><div class="sm-cal-grid"></div>';
+    var nav = body.firstChild, grid = body.lastChild, o = null;
+    function draw() {
+      var y = +view.slice(0, 4), mo = +view.slice(5, 7);
+      var n = new Date(y, mo, 0).getDate(), off = (new Date(y, mo - 1, 1).getDay() + 6) % 7;
+      var h = "<table><tr>" + ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"].map(function (d) { return "<th>" + d + "</th>"; }).join("") + "</tr><tr>";
+      for (var i = 0; i < off; i++) h += "<td></td>";
+      for (var d = 1; d <= n; d++) {
+        var iso = view + "-" + (d < 10 ? "0" : "") + d, fut = today && iso > today;
+        h += '<td><button type="button" data-d="' + d + '"' + (fut ? " disabled" : "") + ' class="' +
+             (view === pv && d === pd ? "sm-on" : "") + (iso === today ? " sm-td" : "") + '">' + d + "</button></td>";
+        if ((off + d) % 7 === 0 && d < n) h += "</tr><tr>";
+      }
+      grid.innerHTML = h + "</tr></table>";
+      nav.querySelector("b").textContent = MN[mo - 1] + " " + y;
+      nav.querySelector('[data-nav="-1"]').disabled = view <= first;
+      nav.querySelector('[data-nav="1"]').disabled = view >= last;
+      [].forEach.call(grid.querySelectorAll("button[data-d]"), function (b) {
+        b.addEventListener("click", function () {
+          var dd = +b.getAttribute("data-d");
+          fire(c.inp, (dd < 10 ? "0" : "") + dd + "-" + (mo < 10 ? "0" : "") + mo + "-" + y);
+          if (o) o.close();
+        });
+      });
+    }
+    [].forEach.call(nav.querySelectorAll("button[data-nav]"), function (b) {
+      b.addEventListener("click", function () {
+        var v = addMon(view, +b.getAttribute("data-nav"));
+        if (v >= first && v <= last) { view = v; draw(); }
+      });
+    });
+    draw();
+    o = overlay("Updation date" + (c.first ? "" : " · " + MON[c.m] + " " + ms[c.m].slice(0, 4)), "Pick the day the sheet was updated (‹ › for another month)", body, 360);
+    o.btn("Clear", "sm-clr", function () { fire(c.inp, ""); o.close(); });
+    o.btn("Close", "sm-x", function () { o.close(); });
+  }
+
+  // a chooser box: no typing, a tap opens the chooser (a locked box: the auto-save says why)
+  function chooser(list, cls, draw, open) {
+    list.forEach(function (c) {
+      c.td.classList.add(cls);
+      c.inp.setAttribute("inputmode", "none"); c.inp.setAttribute("autocomplete", "off");
+      c.td.addEventListener("click", function (e) {
+        if (locked(c.inp)) return;
+        e.preventDefault(); c.inp.blur();
+        open(c);
+      });
+      c.inp.addEventListener("keydown", function (e) { if (e.key.length === 1 || e.key === "Backspace" || e.key === "Delete") e.preventDefault(); });
+      draw(c);
+    });
+  }
+  chooser(pn, "sm-pn", pnDraw, openPn);
+  chooser(ud, "sm-ud", udDraw, openCal);
+  var byInp = new Map();
+  pn.forEach(function (c) { byInp.set(c.inp, [c, pnDraw]); });
+  ud.forEach(function (c) { byInp.set(c.inp, [c, udDraw]); });
+  document.addEventListener("input", function (e) { var x = byInp.get(e.target); if (x) x[1](x[0]); });
+  var byTd = new Map();
+  pn.forEach(function (c) { byTd.set(c.td, [c, pnDraw]); });
+  ud.forEach(function (c) { byTd.set(c.td, [c, udDraw]); });
+  try {
+    var ro = new ResizeObserver(function (es) { es.forEach(function (en) { var x = byTd.get(en.target); if (x) x[1](x[0]); }); });
+    byTd.forEach(function (_, td) { ro.observe(td); });
+  } catch (x) { /* old browser: drawn on change only */ }
+
+  // ── signs: SIGN. per month, PREPARED / CHECKED / APPROVED BY per revision ──
+  var sgRow = rowWith(/SIGN\./);
+  var sgs = sgRow ? [].slice.call(sgRow.querySelectorAll("input.inp")).slice(0, 12).map(function (inp, i) {
+    var td = inp.closest("td");
+    td.classList.add("sm-sg");
+    return { td: td, m: i };
+  }) : [];
+  // 2026-12-14 (operator: "isme ek column blank hai usme bhi sign ka option de de" — the blank box left of APR, under
+  // PLAN / ACTUAL): a plain sign box, signed once (kept as slot "year" on the sheet's April; no year wording — operator)
+  var ySg = null;
+  if (sgs.length) {
+    var yTd = sgs[0].td.previousElementSibling;
+    while (yTd && yTd.tagName !== "TD") yTd = yTd.previousElementSibling;     // the <script> that wrote the months sits between
+    if (yTd && !yTd.querySelector("input, select, textarea")) { yTd.classList.add("sm-sg"); ySg = { td: yTd }; }
+  }
+  var SLOTS = ["prep", "chk", "appr"], NAMES = ["PREPARED BY", "CHECKED BY", "APPROVED BY"];
+  var foot = document.querySelector(".sign-footer");
+  var pca = foot ? [].slice.call(foot.querySelectorAll(".sign-item")).slice(0, 3).map(function (it, i) {
+    var inp = it.querySelector("input.sign-line");
+    if (inp) inp.style.display = "none";          // kept (the auto-save numbers it), never shown
+    var box = document.createElement("div");
+    box.className = "sm-sbox";
+    it.appendChild(box);
+    return { td: box, slot: SLOTS[i], name: NAMES[i] };
+  }) : [];
+  var rev = null;
+  // 2026-12-21 (operator: "revision wali line ko hata de"): no REVISION line (the signs still follow the 3-month revision)
+  // 2026-12-14 (operator): the FORMAT NO. line at the very bottom, under PREPARED / CHECKED / APPROVED and the revision
+  // (cb-pdf.js puts it under the main table otherwise, as on the other sheets where the signs are inside the table)
+  document.documentElement.setAttribute("data-cb-format-last", "");
+  function canSign() { return !!(sg && sg.can_sign && cells.canSave); }
+  function fitImg(img, box) {
+    var bw = box.clientWidth - 2, bh = box.clientHeight - 2, iw = img.naturalWidth, ih = img.naturalHeight;
+    if (!bw || !bh || !iw || !ih) return;
+    var k = Math.min(bw / iw, bh / ih), w = iw * k, h = ih * k;
+    img.style.width = w.toFixed(1) + "px"; img.style.height = h.toFixed(1) + "px";
+    img.style.left = (1 + (bw - w) / 2).toFixed(1) + "px"; img.style.top = (1 + (bh - h) / 2).toFixed(1) + "px";
+  }
+  function paint(box, sign, ph, title, del) {
+    [].slice.call(box.querySelectorAll("img.sm-signimg, .sm-ph, .cb-sdel")).forEach(function (n) { n.parentNode.removeChild(n); });
+    box.title = title || "";
+    if (sign && sign.image) {
+      var img = document.createElement("img");
+      img.className = "sm-signimg"; img.alt = "Sign";
+      img.onload = function () { fitImg(img, box); };
+      img.src = sign.image;
+      box.appendChild(img);
+      if (img.complete) fitImg(img, box);
+      // 2026-12-18: the admin's × (SIGN_DEL)
+      if (del && sg && sg.unsign && window.cbSignDel) window.cbSignDel(box, { sm: 1, slot: del.slot, month: del.month, label: del.label });
+    } else if (ph) {
+      var s = document.createElement("span");
+      s.className = "sm-ph no-print";
+      if (sg && sg.approve) { s.className += " sm-ap"; var bb = document.createElement("b"); bb.textContent = ph; s.appendChild(bb); }
+      else s.textContent = ph;
+      box.appendChild(s);
+    }
+  }
+  function when(at) {
+    var m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(String(at || ""));
+    return m ? m[3] + "-" + m[2] + "-" + m[1] + " " + m[4] + ":" + m[5] : "";
+  }
+  function drawSigns() {
+    var ms = fyMonths(), tm = tmon(), can = canSign(), ap = !!(sg && sg.approve);   // 2026-12-16: ap = browser
+    sgs.forEach(function (c) {
+      var mo = ms ? ms[c.m] : "", s = sg && sg.months ? sg.months[mo] : null;
+      paint(c.td, s, can && mo && tm && mo <= tm ? (ap ? "✓" : "✍") : "", s ? "Signed " + when(s.at) : (ap && can ? "Tap to approve" : ""),
+            mo ? { slot: "sign", month: mo, label: "Skill Matrix · SIGN. " + MON[c.m] + " " + mo.slice(0, 4) } : null);
+    });
+    if (ySg) {
+      var ys = sg ? sg.year : null;
+      paint(ySg.td, ys, can && ms && tm && ms[0] <= tm ? (ap ? "✓" : "✍") : "",
+            ys ? "Signed " + when(ys.at) : (ap && can ? "Tap to approve" : ""),
+            ms ? { slot: "year", month: ms[0], label: "Skill Matrix · SIGN." } : null);
+    }
+    var q = sg ? sg.q_now : null, qs = q && sg.quarters ? (sg.quarters[q] || {}) : {};
+    pca.forEach(function (c) {
+      var s = qs[c.slot];
+      paint(c.td, s, can && q && tm && q <= tm ? (ap ? "✓ Approve" : "✍ tap to sign") : "", s ? "Signed " + when(s.at) : "",
+            q ? { slot: c.slot, month: q, label: "Skill Matrix · " + c.name + " · " + QL[q.slice(5, 7)] + " " + q.slice(0, 4) } : null);
+    });
+    if (rev) rev.textContent = q ? "REVISION: " + QL[q.slice(5, 7)] + " " + q.slice(0, 4) : "";
+  }
+  function ask(slot, month, label) {
+    try { window.parent.postMessage({ type: "cb-sign-open", sm: 1, slot: slot, month: month, label: label }, "*"); } catch (x) { /* no parent */ }
+  }
+  sgs.forEach(function (c) {
+    c.td.addEventListener("click", function () {
+      var ms = fyMonths(), mo = ms ? ms[c.m] : "";
+      if (!mo || !canSign() || (sg.months && sg.months[mo])) return;
+      if (mo > tmon()) { alert(MON[c.m] + " " + mo.slice(0, 4) + " has not started yet."); return; }
+      ask("sign", mo, "Skill Matrix · SIGN. " + MON[c.m] + " " + mo.slice(0, 4));
+    });
+  });
+  if (ySg) ySg.td.addEventListener("click", function () {
+    var ms = fyMonths(), fy0 = ms ? ms[0] : "";
+    if (!fy0 || !canSign() || sg.year) return;
+    if (fy0 > tmon()) { alert("This sheet has not started yet."); return; }
+    ask("year", fy0, "Skill Matrix · SIGN.");
+  });
+  pca.forEach(function (c) {
+    c.td.addEventListener("click", function () {
+      var q = sg ? sg.q_now : null;
+      if (!q || !canSign() || ((sg.quarters || {})[q] || {})[c.slot]) return;
+      if (q > tmon()) { alert("This revision has not started yet."); return; }
+      ask(c.slot, q, "Skill Matrix · " + c.name + " · " + QL[q.slice(5, 7)] + " " + q.slice(0, 4));
+    });
+  });
+  try {
+    var ro2 = new ResizeObserver(function (es) {
+      es.forEach(function (en) { var img = en.target.querySelector("img.sm-signimg"); if (img) fitImg(img, en.target); });
+    });
+    sgs.forEach(function (c) { ro2.observe(c.td); });
+    pca.forEach(function (c) { ro2.observe(c.td); });
+    if (ySg) ro2.observe(ySg.td);
+  } catch (x) { /* drawn once */ }
+
+  // 2026-12-14 (operator: "sheet par ek save button bhi laga de kyonki auto me data save nahi ho raha hai"): Save (also in
+  // the Control Board header) sends every box not saved yet; the header note says "Saving…" / "Saved" / "All saved".
+  var tbs = document.querySelector(".toolbar");
+  if (tbs) {
+    var svb = document.createElement("button");
+    svb.type = "button"; svb.className = "sm-save-btn"; svb.textContent = "Save";
+    svb.title = "Save every change on this sheet now";
+    var pb = tbs.querySelector("button.cb-pdf-btn, button[onclick]");
+    if (pb) pb.parentNode.insertBefore(svb, pb); else tbs.appendChild(svb);
+    svb.addEventListener("click", function () {
+      var a = document.activeElement;
+      if (a && a !== document.body && a.blur) a.blur();        // a box still being typed in: its text goes too
+      setTimeout(function () { if (window.cbSaveAll) window.cbSaveAll(); }, 0);
+    });
+  }
+
+  window.addEventListener("message", function (e) {
+    var d = e.data;
+    if (!d || e.source !== window.parent) return;
+    if (d.type === "cb-cells") {
+      cells = { period: String(d.period || ""), today: String(d.today || ""), canSave: !!d.canSave, scope: String(d.scope || "") };
+      setTimeout(function () { pn.forEach(pnDraw); ud.forEach(udDraw); drawSigns(); }, 250);
+    } else if (d.type === "cb-sm-signs") {
+      sg = d;
+      drawSigns();
+    } else if (d.type === "cb-data" && "sm" in d) {
+      sm = d.sm || null;
+    }
+  });
+  drawSigns();
+})();
+</script>
+
+<style>
+.sm-crew{position:absolute;top:8px;right:10px;z-index:40;background:#eaf1f8;color:#12395f;border:1px solid #9fb8d3;
+  border-radius:8px;padding:6px 14px;font:700 15px/1.2 Arial,Helvetica,sans-serif;cursor:pointer;white-space:nowrap;
+  box-shadow:0 1px 3px rgba(15,23,42,.18)}
+.sm-crew:hover{background:#dbe7f3}
+.sm-crew:active{transform:translateY(1px)}
+@media print{.sm-crew{display:none!important}}
+</style>
+<script>
+(function () {
+  var host = document.querySelector(".page-container");
+  if (!host) return;
+  if (getComputedStyle(host).position === "static") host.style.position = "relative";
+  var b = document.createElement("button"), want = 0;
+  b.type = "button"; b.className = "sm-crew no-print"; b.setAttribute("data-sm-crew", ""); b.style.display = "none";
+  host.appendChild(b);
+  b.addEventListener("click", function () {
+    if (!want) return;
+    try { window.parent.postMessage({ type: "cb-sm-sheet", sheet: want }, "*"); } catch (x) {}
+  });
+  window.addEventListener("message", function (e) {
+    var d = e.data;
+    if (!d || e.source !== window.parent || d.type !== "cb-data") return;
+    var x = d.smx || null, no = x && x.sheet === 2 ? 2 : 1;
+    window.cbTitleExtra = x && x.two ? "Sheet " + no : "";
+    if (!x || !x.two || !x.switch) { b.style.display = "none"; want = 0; return; }
+    want = no === 2 ? 1 : 2;
+    var sh = String((x.sheets && x.sheets[String(want)] && x.sheets[String(want)].shift) || "");
+    b.textContent = (sh ? "Shift " + sh : "Sheet " + want) + " \u203a";
+    b.title = sh ? "Open the Skill Matrix of the crew on " + sh + " shift this week" : "Open the other crew's Skill Matrix";
+    b.setAttribute("data-sm-crew", String(want));
+    b.style.display = "";
+  });
+})();
+</script>
+
+<script>
+/* MES Control Board: auto-save what the user types or clicks (2026-11-12).
+   Every input / text box / editable text / click mark of the sheet is keyed (its
+   id, else its position) and, a moment after the user changes it, posted to the
+   Control Board ("cb-cells-save"), which saves it for the sheet's line and
+   period.  Saved entries come back as "cb-cells" and are put in again after
+   every MES fill.  Values MES fills itself (read-only boxes) are never sent, and
+   only the box the user changed is saved (no formula or MES values).
+   2026-11-13 (operator): only TODAY can be entered.  The Control Board sends the
+   line's production day ("today"), the day each saved value was entered ("set")
+   and the period; the sheet says which day a box belongs to (window.cbDateOf:
+   "YYYY-MM-DD", "W:<from>:<to>" for a weekly box, "" for the whole period,
+   "X" never).  Everything else is locked (read-only, clicks blocked); today's
+   boxes get an orange frame on screen (not in the PDF). */
+(function () {
+  if (window.__cbCells) return;
+  window.__cbCells = true;
+  var SKIP = ".toolbar, .no-print, .cb-hov, .cb-tip, .cb-xrow, .cb-mesadm";   // 2026-12-21: + Defect sheet extra rows, Track Record admin boxes
+  var applying = false, canSave = false, scope = "", dirty = {}, timer = null, seq = 0, pend = {}, retry = {};
+  var base = {}, init = null, applied = {};
+  var mine = {};                            // 2026-12-07: {key: {v, t}} our own last saved value, kept 90 s
+  var curInfo = null;                       // 2026-12-07: the info MES sent with the cells (5S, Q Chart)
+  var today = "", setOn = {}, open = true, P = {}, noteAt = 0, admin = false;
+  var reopen = [];                          // 2026-11-28: rejected weeks [[from, to]], open again
+  // 2026-12-01 (operator): Safety Chart - today's box opens 5 min before the night shift (or its OT)
+  // ends.  opensAt = local time (ms) it opens, from the Control Board; 0 = no hold.
+  var opensAt = 0, opensWhy = "", openTimer = null;
+  function skip(el) { return !!(el.closest && el.closest(SKIP)); }
+  function isForm(el) { return /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName); }
+  function isEdit(el) {
+    if (el.hasAttribute && el.hasAttribute("data-cb-ce")) return true;      // ours, locked for now
+    var a = el.getAttribute && el.getAttribute("contenteditable");
+    if (a === "" || a === "true") { el.setAttribute("data-cb-ce", "1"); return true; }
+    return false;
+  }
+  var lcss = document.createElement("style");
+  lcss.textContent = "[data-cb-lock]{cursor:not-allowed!important}" +
+    "[data-cb-lock]:focus{background:transparent!important;outline:none!important}" +
+    ".cb-today.cb-screen{outline:2px solid #f59e0b!important;outline-offset:-2px}";
+  document.head.appendChild(lcss);
+  function two(n) { return (n < 10 ? "0" : "") + n; }
+  window.cbYmd = function (y, m, d) { return y + "-" + two(m) + "-" + two(d); };
+  function dmy(iso) { return iso ? iso.slice(8, 10) + "-" + iso.slice(5, 7) + "-" + iso.slice(0, 4) : ""; }
+  function pinfo(period, kind) {
+    var p = String(period || "");
+    if (kind === "year" && /^\d{4}$/.test(p)) return { kind: kind, y: +p };
+    if (kind === "fy" && /^\d{4}-\d{2}$/.test(p)) return { kind: kind, y0: +p.slice(0, 4) };
+    if (/^\d{4}-\d{2}$/.test(p)) return { kind: "month", y: +p.slice(0, 4), m: +p.slice(5, 7) };
+    return {};
+  }
+  function dateOf(el) {
+    try { return typeof window.cbDateOf === "function" ? String(window.cbDateOf(el, P) || "") : ""; }
+    catch (err) { return "X"; }
+  }
+  function why(k, el) {                     // "" = may be changed, else the reason
+    if (!today) return "";                  // older API without the day rule: as before
+    if (!canSave) return scope ? "Saved copy: read-only" : "Pick a line in the Control Board filter to enter data";
+    var dk = dateOf(el), w = /^W:(.{10}):(.{10})$/.exec(dk);
+    if (dk === "X") return "This box cannot be filled";
+    // 2026-11-14 (operator): a future day is never filled, admin included
+    if ((/^\d{4}-\d{2}-\d{2}$/.test(dk) && dk > today) || (w && w[1] > today)) return "Future dates cannot be filled";
+    if (admin) return "";                   // admin: any earlier day too
+    // 2026-11-28 (operator): a weekly sheet rejected by the section in-charge goes back to the line
+    // leader — that week's day boxes open again until it is sent for approval again
+    if (/^\d{4}-\d{2}-\d{2}$/.test(dk) && reopen.some(function (r) { return r && r[0] <= dk && dk <= r[1]; })) return "";
+    if (!open) return "Only today's entries (" + dmy(today) + ") can be made: this sheet is for another period";
+    if (/^\d{4}-\d{2}-\d{2}$/.test(dk) && dk !== today) return "Only today's column (" + dmy(today) + ") can be changed";
+    if (opensAt && dk === today && Date.now() < opensAt) return opensWhy || "Not open yet";
+    if (w && !(w[1] <= today && today <= w[2])) return "Only the current week's box can be signed";
+    if (setOn[k] && setOn[k] < today) return "Entered on " + dmy(setOn[k]) + ": it cannot be changed";
+    return "";
+  }
+  function setLock(el, reason) {
+    var lock = !!reason;
+    if (isForm(el)) {
+      if (lock) {
+        if (!el.readOnly || el.hasAttribute("data-cb-lock")) { el.readOnly = true; el.setAttribute("data-cb-lock", reason); }
+      } else if (el.hasAttribute("data-cb-lock")) { el.removeAttribute("data-cb-lock"); el.readOnly = false; }
+      if (el.tagName === "SELECT" || /^(checkbox|radio)$/i.test(el.type || "")) el.disabled = el.hasAttribute("data-cb-lock");
+    } else if (el.hasAttribute("data-cb-ce")) {
+      el.setAttribute("contenteditable", lock ? "false" : "true");
+      if (lock) el.setAttribute("data-cb-lock", reason); else el.removeAttribute("data-cb-lock");
+    } else if (lock) el.setAttribute("data-cb-lock", reason);
+    else el.removeAttribute("data-cb-lock");
+  }
+  function lockAll() {
+    var m = keyed();
+    for (var k in m) {
+      var el = m[k], r = why(k, el), mine = !r && !!today && dateOf(el) === today && !(isForm(el) && el.readOnly);
+      setLock(el, r);
+      el.classList.toggle("cb-today", mine);
+      if (mine) el.classList.add("cb-screen");
+    }
+  }
+  function lockNote(el, text) {
+    var t = Date.now();
+    if (t - noteAt < 1500) return;
+    noteAt = t;
+    status(text || el.getAttribute("data-cb-lock") || "Locked", "error");
+  }
+  // a locked click mark does nothing; a locked box says why
+  document.addEventListener("click", function (e) {
+    var t = e.target, el = t && t.closest ? t.closest("[data-cb-lock]") : null;
+    if (!el && t && isForm(t) && t.readOnly && today && !skip(t) && !t.classList.contains("cb-rj-link")) {
+      lockNote(t, "Filled automatically: it cannot be changed");      // MES value / formula
+      return;
+    }
+    if (!el || skip(el)) return;
+    if (!isForm(el) && !el.hasAttribute("data-cb-ce")) { e.stopPropagation(); e.preventDefault(); }
+    lockNote(el);
+  }, true);
+  function keyed() {
+    var m = {}, n = 0;
+    [].forEach.call(document.querySelectorAll("input, textarea, select"), function (el) {
+      if (skip(el) || el.classList.contains("cb-sel")) return;
+      if (/^(button|submit|reset|file|hidden|image)$/i.test(el.type || "")) return;
+      if (el.id) m["#" + el.id] = el; else m["f" + (n++)] = el;
+    });
+    var e = 0;
+    [].forEach.call(document.querySelectorAll("[contenteditable]"), function (el) { if (!skip(el) && isEdit(el)) m["e" + (e++)] = el; });
+    var k = 0;
+    [].forEach.call(document.querySelectorAll("[onclick]"), function (el) {
+      if (skip(el) || /^(BUTTON|A|INPUT|SELECT|TEXTAREA)$/.test(el.tagName) || (el.closest && el.closest("button"))) return;
+      m["k" + (k++)] = el;
+    });
+    return m;
+  }
+  function read(el) {
+    if (isForm(el)) return /^(checkbox|radio)$/i.test(el.type || "") ? (el.checked ? "1" : "") : String(el.value == null ? "" : el.value);
+    if (isEdit(el)) return el.innerText;
+    // our screen-only marks (today's frame) are not part of the saved value
+    var c = String(el.className || "").replace(/(^|\s)cb-(today|screen)(?=\s|$)/g, " ").replace(/\s+/g, " ").trim();
+    return JSON.stringify({ c: c, s: el.getAttribute("data-state"), t: el.children.length ? null : el.textContent });
+  }
+  function write(el, v) {
+    if (isForm(el)) {
+      if (/^(checkbox|radio)$/i.test(el.type || "")) el.checked = v === "1"; else el.value = v;
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+      el.dispatchEvent(new Event("change", { bubbles: true }));
+    } else if (isEdit(el)) {
+      el.innerText = v;
+    } else {
+      try {
+        var o = JSON.parse(v);
+        el.className = o.c || "";
+        if (o.s == null) el.removeAttribute("data-state"); else el.setAttribute("data-state", o.s);
+        if (o.t != null && !el.children.length) el.textContent = o.t;
+      } catch (err) { /* not a mark */ }
+    }
+  }
+  function snap(m) { var b = {}; for (var k in m) b[k] = read(m[k]); return b; }
+  function status(text, state) {
+    try { parent.postMessage({ type: "cb-cells-status", text: text, state: state || "" }, "*"); } catch (e) { /* no parent */ }
+  }
+  function apply(cells, sc) {
+    var m = keyed();
+    if (!init) init = snap(m);
+    // 2026-12-07 (5S, operator: "kuchh right tick apne aap remove ho jate hai"): a change the user made that
+    // is not saved yet (waiting for its 600 ms save, or on its way) keeps its value AND its "before", and a
+    // copy older than the user's own last save is not put back over it.  Before, every incoming copy (the
+    // echo after each save, the minute refresh) reset "before" to what was on screen, so a tick made within
+    // ~1 s after another save looked saved and was never sent: 8-10 of 20 ticks lost at a reading pace.
+    var same = sc === scope, now = Date.now(), held = {};
+    if (same) {
+      for (var kd in dirty) held[kd] = 1;
+      for (var sq in pend) if (pend[sq]) for (var kq in pend[sq]) held[kq] = 1;
+    }
+    var shown = {};
+    applying = true;
+    try {
+      if (sc !== scope) {                  // another line / period: its typed entries go
+        for (var k0 in applied) if (!(k0 in cells) && m[k0] && init[k0] != null) {
+          if (!(isForm(m[k0]) && m[k0].readOnly && !m[k0].hasAttribute("data-cb-lock"))) write(m[k0], init[k0]);
+        }
+        dirty = {};
+      }
+      for (var k in cells) {
+        var el = m[k];
+        shown[k] = cells[k];
+        // MES has a value there (read-only, not by our lock): MES wins
+        if (!el || (isForm(el) && el.readOnly && !el.hasAttribute("data-cb-lock"))) continue;
+        if (held[k]) { shown[k] = read(el); continue; }                    // the user's change, still being saved
+        var my = same ? mine[k] : null;
+        if (my && now - my.t < 90000 && cells[k] !== my.v) { shown[k] = my.v; continue; }   // older than our save
+        if (read(el) !== cells[k]) write(el, cells[k]);
+      }
+      // 2026-12-07: a sheet may give a click mark with NOTHING saved a default (window.cbDefaults: Q Chart green
+      // on working days).  Applied here, before the "before" snapshot, so a default never counts as a change
+      // (a toolbar click would otherwise try to save every default) — only the user's own change is saved.
+      if (typeof window.cbDefaults === "function") {
+        for (var kd2 in m) {
+          if (kd2.charAt(0) !== "k" || (kd2 in cells) || held[kd2]) continue;
+          try { window.cbDefaults(m[kd2], curInfo, P); } catch (err) { /* a default never breaks the sheet */ }
+        }
+      }
+    } finally { applying = false; }
+    if (!same) mine = {};
+    scope = sc; applied = shown;
+    var before = base;
+    base = snap(keyed());
+    if (same) for (var kh in dirty) { if (kh in before) base[kh] = before[kh]; else delete base[kh]; }
+  }
+  function mark(el) {
+    if (applying || !el) return;
+    var m = keyed();
+    for (var k in m) if (m[k] === el) { dirty[k] = el; break; }
+    clearTimeout(timer); timer = setTimeout(flush, 600);
+  }
+  function markAllMarks() {                // a button changed many marks at once (all safe / reset)
+    if (applying) return;
+    var m = keyed();
+    for (var k in m) if (k.charAt(0) === "k" && read(m[k]) !== base[k]) dirty[k] = m[k];
+    clearTimeout(timer); timer = setTimeout(flush, 600);
+  }
+  // 2026-12-14 (operator, Skill Matrix: "sheet par ek save button bhi laga de"): a sheet's Save button sends every box
+  // that differs from what was last saved / loaded (a change the auto-save did not see is saved too).  Returns how many.
+  window.cbSaveAll = function () {
+    if (applying) return 0;
+    var m = keyed(), n = 0;
+    for (var k in m) {
+      var el = m[k];
+      if (!el.isConnected || (isForm(el) && el.readOnly)) continue;
+      if (read(el) !== base[k]) { dirty[k] = el; n++; }
+    }
+    clearTimeout(timer);
+    if (!n) {
+      if (canSave) status("All saved", "done");
+      else status(scope ? "Not saved: read-only" : "Not saved: pick a line in the Control Board filter", "error");
+      return 0;
+    }
+    flush();
+    return n;
+  };
+  function flush() {
+    var ch = {}, any = false;
+    for (var k in dirty) {
+      var el = dirty[k];
+      if (!el.isConnected || (isForm(el) && el.readOnly)) continue;
+      var v = read(el);
+      if (v !== base[k]) { ch[k] = v; any = true; }
+    }
+    dirty = {};
+    if (!any) return;
+    if (!canSave) { status(scope ? "Not saved: read-only" : "Not saved: pick a line in the Control Board filter", "error"); return; }
+    var s = ++seq, m2 = keyed(), dts = {};
+    for (var k3 in ch) dts[k3] = m2[k3] ? dateOf(m2[k3]) : "";
+    pend[s] = ch;
+    status("Saving…", "busy");
+    parent.postMessage({ type: "cb-cells-save", seq: s, changes: ch, dates: dts, scope: scope }, "*");
+  }
+  document.addEventListener("input", function (e) {
+    var t = e.target;
+    if (!t || skip(t)) return;
+    if (isForm(t)) mark(t);
+    else { var ce = t.closest && t.closest("[contenteditable]"); if (ce && isEdit(ce)) mark(ce); }
+  }, true);
+  document.addEventListener("change", function (e) { var t = e.target; if (t && isForm(t) && !skip(t) && !t.classList.contains("cb-sel")) mark(t); }, true);
+  document.addEventListener("click", function (e) {      // bubble phase: after the sheet's own onclick
+    var t = e.target, el = t && t.closest ? t.closest("[onclick]") : null;
+    // 2026-12-14 (operator, Skill Matrix: "auto me data save nahi ho raha hai"): the sheet's own onclick may redraw the
+    // box it is on (Skill Matrix circle: innerHTML) - the tapped node is then out of the page with no box above it, and
+    // the tap was never saved (only taps on the cell's edge were).  The box is found on the path the click took.
+    if (!el && t && t.isConnected === false && e.composedPath) {
+      var pth = e.composedPath();
+      for (var pi = 0; pi < pth.length; pi++) {
+        var pe = pth[pi];
+        if (pe && pe.nodeType === 1 && pe.hasAttribute("onclick")) { if (pe.isConnected) el = pe; break; }
+      }
+    }
+    if (!el) return;
+    // a button (toolbar too: "Mark all safe", reset) may change many marks at once
+    if (/^(BUTTON|A)$/.test(el.tagName) || el.closest("button")) { setTimeout(markAllMarks, 0); return; }
+    if (skip(el)) return;
+    mark(el);
+  });
+  // the sheet's own Clear button (removed 2026-11-13; the server refuses a clear now)
+  if (false && typeof window.clearSheet === "function") {
+    var clear0 = window.clearSheet;
+    window.clearSheet = function () {
+      var conf0 = window.confirm, said = false;
+      window.confirm = function (msg) { said = conf0.call(window, msg); return said; };
+      try { clear0.apply(this, arguments); } finally { window.confirm = conf0; }
+      if (said && canSave) {
+        var s = ++seq;
+        pend[s] = null;
+        status("Clearing…", "busy");
+        parent.postMessage({ type: "cb-cells-save", seq: s, changes: {}, clear: true, scope: scope }, "*");
+      }
+    };
+  }
+  window.addEventListener("message", function (e) {
+    var d = e.data;
+    if (!d || e.source !== window.parent) return;
+    if (d.type === "cb-cells") {
+      canSave = !!d.canSave;
+      today = /^\d{4}-\d{2}-\d{2}$/.test(d.today || "") ? d.today : "";
+      setOn = d.set || {};
+      open = d.open !== false;
+      admin = !!d.admin;
+      reopen = Array.isArray(d.reopen) ? d.reopen : [];
+      opensAt = +d.opensAt || 0;
+      opensWhy = String(d.opensWhy || "");
+      clearTimeout(openTimer);
+      if (opensAt > Date.now()) openTimer = setTimeout(lockAll, Math.min(opensAt - Date.now() + 500, 86400000));
+      P = pinfo(d.period, d.pkind);
+      curInfo = d.info || null;
+      apply(d.cells || {}, String(d.scope || ""));
+      lockAll();
+    } else if (d.type === "cb-cells-ack") {
+      var ch = pend[d.seq];
+      delete pend[d.seq];
+      if (d.ok) {
+        if (ch) for (var k in ch) { base[k] = ch[k]; if (today && String(ch[k]).trim()) setOn[k] = setOn[k] || today; mine[k] = { v: ch[k], t: Date.now() }; }
+        status("Saved", "done");
+      } else if (d.locked) {                  // the day rule said no: put the saved value back
+        status("Not saved: " + (d.error || "locked"), "error");
+        if (ch) {
+          var m1 = keyed();
+          applying = true;
+          try { for (var k1 in ch) if (m1[k1] && base[k1] != null) write(m1[k1], base[k1]); }
+          finally { applying = false; }
+          lockAll();
+        }
+      } else {
+        status("Not saved: " + (d.error || "error"), "error");
+        if (ch) {                             // try again once after 5 s
+          var m = keyed();
+          for (var k2 in ch) if (m[k2] && !retry[k2]) { retry[k2] = 1; dirty[k2] = m[k2]; }
+          clearTimeout(timer); timer = setTimeout(function () { flush(); retry = {}; }, 5000);
+        }
+      }
+    }
+  });
+})();
+</script>
+
+<style>
+.cb-sdel{display:none}
+.cb-sdel.cb-screen{display:flex;position:absolute;top:1px;right:1px;z-index:6;width:14px;height:14px;box-sizing:border-box;
+  align-items:center;justify-content:center;padding:0;border:1px solid #c30010;border-radius:50%;background:#fff;color:#c30010;
+  font:bold 11px/1 Arial,Helvetica,sans-serif;cursor:pointer;user-select:none}
+.cb-sdel.cb-screen:hover{background:#c30010;color:#fff}
+@media print{.cb-sdel{display:none!important}}
+</style>
+<script>
+window.cbSignDel = function (host, msg) {
+  if (!host) return;
+  [].slice.call(host.children).forEach(function (x) { if (x.classList && x.classList.contains("cb-sdel")) host.removeChild(x); });
+  if (!msg || !msg.slot) return;
+  var b = document.createElement("span");
+  b.className = "cb-sdel cb-screen"; b.setAttribute("role", "button"); b.setAttribute("data-delete", "icon");
+  b.textContent = "\u00d7"; b.title = "Delete this sign (admin)";
+  b.addEventListener("click", function (e) {
+    e.preventDefault(); e.stopPropagation();
+    var m = { type: "cb-sign-delete", slot: msg.slot, label: msg.label || "" };
+    if (msg.sm) { m.sm = 1; m.month = msg.month; }
+    try { window.parent.postMessage(m, "*"); } catch (x) { /* no MES page around the sheet */ }
+  });
+  try { if (window.getComputedStyle(host).position === "static") host.style.position = "relative"; } catch (x) {}
+  host.appendChild(b);
+};
+</script>
+</body>
+
+</html>

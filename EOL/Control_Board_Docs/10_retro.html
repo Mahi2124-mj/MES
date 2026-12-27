@@ -1,0 +1,358 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <title>Verification Report - Exact Alignment</title>
+    <style>
+        * {
+            box-sizing: border-box;
+            font-family: Arial, Helvetica, sans-serif;
+        }
+
+        body {
+            background: #e0e0e0;
+            margin: 0;
+            padding: 20px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+
+        .toolbar {
+            width: 100%;
+            max-width: 1100px;
+            display: flex;
+            justify-content: space-between;
+            background: #fff;
+            padding: 12px 20px;
+            border: 1px solid #ccc;
+            margin-bottom: 15px;
+            box-shadow: 0 2px 5px rgba(0, 0, 0, 0.1);
+        }
+
+        .toolbar button {
+            padding: 6px 16px;
+            font-weight: bold;
+            cursor: pointer;
+            border: 1px solid #333;
+            margin-left: 8px;
+        }
+
+        .page-container {
+            width: 1050px;
+            background: #fff;
+            padding: 15px;
+            border: 2px solid #000;
+            box-shadow: 0 4px 10px rgba(0, 0, 0, 0.15);
+        }
+
+        /* Table Styling matching the Pink Paper */
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            border: 2px solid #333;
+            background-color: #ff9ecd;
+            /* Exact pink shade */
+            table-layout: fixed;
+        }
+
+        th,
+        td {
+            border: 1px solid #444;
+            padding: 4px;
+            font-size: 13px;
+            color: #111;
+            height: 32px;
+        }
+
+        /* Text Alignments */
+        .center {
+            text-align: center;
+            vertical-align: middle;
+        }
+
+        .left {
+            text-align: left;
+            vertical-align: middle;
+            padding-left: 8px;
+        }
+
+        .bold {
+            font-weight: bold;
+        }
+
+        /* Specific Cell Styles */
+        .title-cell {
+            font-size: 16px;
+            padding: 12px;
+            font-weight: bold;
+            text-align: center;
+        }
+
+        .label-cell {
+            color: #222;
+            font-size: 13px;
+            padding-left: 6px;
+        }
+
+        /* Inputs */
+        .inp-trans {
+            width: 100%;
+            height: 100%;
+            border: none;
+            outline: none;
+            background: transparent;
+            font-size: 13px;
+            font-family: inherit;
+            color: #000;
+            text-align: center;
+        }
+
+        .inp-trans-left {
+            text-align: left;
+            padding-left: 4px;
+        }
+
+        .inp-trans:focus {
+            background-color: rgba(255, 255, 255, 0.5);
+        }
+
+        /* Tick Checkbox Circles */
+        .circle {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: 18px;
+            height: 18px;
+            border: 1px solid #333;
+            border-radius: 50%;
+            vertical-align: middle;
+            margin-left: 8px;
+            cursor: pointer;
+            background: transparent;
+            font-weight: bold;
+            font-size: 14px;
+            user-select: none;
+        }
+
+        /* Flex Layouts for combined cells */
+        .flex-cell {
+            display: flex;
+            align-items: center;
+            width: 100%;
+            height: 100%;
+        }
+
+        .flex-cell span {
+            white-space: nowrap;
+            margin-right: 5px;
+            font-size: 13px;
+        }
+
+        @media print {
+            body {
+                padding: 0;
+                background: #fff;
+            }
+
+            .toolbar {
+                display: none;
+            }
+
+            .page-container {
+                border: none;
+                box-shadow: none;
+                padding: 0;
+                width: 100%;
+                max-width: 100%;
+            }
+
+            table {
+                -webkit-print-color-adjust: exact;
+                print-color-adjust: exact;
+            }
+        }
+    </style>
+</head>
+
+<body>
+
+    <div class="toolbar">
+        <div>
+            <strong>RETROACTIVE CHECK REPORT</strong>
+        </div>
+        <div>
+            <button onclick="location.reload()">Clear Data</button>
+            <button onclick="window.print()" style="background:#0056b3; color:#fff;">Print / Save PDF</button>
+        </div>
+    </div>
+
+    <div class="page-container">
+        <table>
+            <colgroup>
+                <col style="width: 5%;"> <!-- S.N. -->
+                <col style="width: 17%;"> <!-- SPEC -->
+                <col style="width: 6%;"> <!-- BEFORE 1 -->
+                <col style="width: 6%;"> <!-- BEFORE 2 -->
+                <col style="width: 6%;"> <!-- BEFORE 3 -->
+                <col style="width: 6%;"> <!-- AFTER 1 -->
+                <col style="width: 6%;"> <!-- AFTER 2 -->
+                <col style="width: 6%;"> <!-- AFTER 3 -->
+                <col style="width: 6%;"> <!-- END 1 (Starts OBSERVATION CLOSING) -->
+                <col style="width: 6%;"> <!-- END 2 -->
+                <col style="width: 6%;"> <!-- END 3 -->
+                <col style="width: 24%;"> <!-- REMARKS -->
+            </colgroup>
+
+            <tbody>
+                <!-- Title Row -->
+                <tr>
+                    <td colspan="12" class="title-cell">VERIFICATION REPORT AFTER UNEXPECTED 4 M CHANGE (RETROACTIVE
+                        CHECK)</td>
+                </tr>
+
+                <!-- Product Row -->
+                <tr>
+                    <td colspan="2" class="label-cell">PRODUCT :-</td>
+                    <td colspan="6"><input type="text" class="inp-trans inp-trans-left"></td>
+                    <td colspan="3"> <!-- This aligns with OBSERVATION (CLOSING) (END 1, END 2, END 3 columns) -->
+                        <div class="flex-cell"><span>LINE-</span> <input type="text" class="inp-trans inp-trans-left">
+                        </div>
+                    </td>
+                    <td colspan="1"> <!-- This aligns with REMARKS column -->
+                        <div class="flex-cell"><span>DATE :</span> <input type="text" class="inp-trans inp-trans-left">
+                        </div>
+                    </td>
+                </tr>
+
+                <!-- Process Row -->
+                <tr>
+                    <td colspan="2" class="label-cell">PROCESS :-</td>
+                    <td colspan="9"><input type="text" class="inp-trans inp-trans-left"></td>
+                    <td colspan="1"> <!-- Aligns with REMARKS column -->
+                        <div class="flex-cell"><span>SHIFT :</span> <input type="text" class="inp-trans inp-trans-left">
+                        </div>
+                    </td>
+                </tr>
+
+                <!-- Unexpected Change Row -->
+                <tr style="height: 38px;">
+                    <td colspan="2" class="label-cell">UNEXPECTED CHANGE (MARK) :-</td>
+                    <td colspan="3" class="center label-cell" style="color: #444;">
+                        TOOL BREAKAGE / M/C B/D <span class="circle" onclick="toggleTick(this)"></span>
+                    </td>
+                    <td colspan="4" class="center label-cell" style="color: #444;">
+                        POWER FAILURE/AIR PRESSURE LOW <span class="circle" onclick="toggleTick(this)"></span>
+                    </td>
+                    <td colspan="3" class="center label-cell" style="color: #444;">
+                        OPERATOR ON UNPLANNED LEAVE <span class="circle" onclick="toggleTick(this)"></span>
+                    </td>
+                </tr>
+
+                <!-- Change Point Row -->
+                <tr>
+                    <td colspan="2" class="label-cell">CHANGE POINT (DETAIL) :-</td>
+                    <td colspan="10"><input type="text" class="inp-trans inp-trans-left"></td>
+                </tr>
+
+                <!-- Main Table Headers -->
+                <tr>
+                    <td rowspan="2" class="center bold">S.N.</td>
+                    <td rowspan="2" class="center bold" style="line-height:1.4;">SPEC. (PROCESS &<br>PRODUCT)</td>
+                    <td colspan="6" class="center bold">OBSERVATION (CHANGE)</td>
+                    <td colspan="3" class="center bold" style="line-height:1.4;">OBSERVATION<br>(CLOSING)</td>
+                    <td rowspan="2" class="center bold">REMARKS</td>
+                </tr>
+                <tr>
+                    <td colspan="3" class="center" style="font-size:12px;">BEFORE UNEXPECTED CHANGE</td>
+                    <td colspan="3" class="center" style="font-size:12px;">AFTER UNEXPECTED CHANGE</td>
+                    <td colspan="3" class="center" style="font-size:12px;">END OF UNEXPECTED CHANGE</td>
+                </tr>
+
+                <!-- Blank Row Added Before S.N. 1 -->
+                <tr style="height: 32px;">
+                    <td><input type="text" class="inp-trans"></td>
+                    <td><input type="text" class="inp-trans"></td>
+                    <td><input type="text" class="inp-trans"></td>
+                    <td><input type="text" class="inp-trans"></td>
+                    <td><input type="text" class="inp-trans"></td>
+                    <td><input type="text" class="inp-trans"></td>
+                    <td><input type="text" class="inp-trans"></td>
+                    <td><input type="text" class="inp-trans"></td>
+                    <td><input type="text" class="inp-trans"></td>
+                    <td><input type="text" class="inp-trans"></td>
+                    <td><input type="text" class="inp-trans"></td>
+                    <td><input type="text" class="inp-trans"></td>
+                </tr>
+
+                <!-- 1 to 10 Data Rows -->
+                <script>
+                    for (let i = 1; i <= 10; i++) {
+                        document.write(`
+            <tr>
+              <td class="center" style="font-weight:bold; color:#333;">${i}</td>
+              <td><input type="text" class="inp-trans inp-trans-left"></td>
+              <td><input type="text" class="inp-trans"></td>
+              <td><input type="text" class="inp-trans"></td>
+              <td><input type="text" class="inp-trans"></td>
+              <td><input type="text" class="inp-trans"></td>
+              <td><input type="text" class="inp-trans"></td>
+              <td><input type="text" class="inp-trans"></td>
+              <td><input type="text" class="inp-trans"></td>
+              <td><input type="text" class="inp-trans"></td>
+              <td><input type="text" class="inp-trans"></td>
+              <td><input type="text" class="inp-trans inp-trans-left"></td>
+            </tr>
+          `);
+                    }
+                </script>
+
+                <!-- Footer Rows -->
+                <tr>
+                    <td colspan="2" class="left label-cell bold" style="line-height:1.2;">RESULT CONFIRMATION<br>STATUS
+                    </td>
+                    <td colspan="3"><input type="text" class="inp-trans"></td>
+                    <td colspan="3"><input type="text" class="inp-trans"></td>
+                    <td colspan="3"><input type="text" class="inp-trans"></td>
+                    <td colspan="1"><input type="text" class="inp-trans inp-trans-left"></td>
+                </tr>
+                <tr>
+                    <td colspan="2" class="left label-cell bold">Inspected by :-</td>
+                    <td colspan="3"><input type="text" class="inp-trans"></td>
+                    <td colspan="3"><input type="text" class="inp-trans"></td>
+                    <td colspan="3"><input type="text" class="inp-trans"></td>
+                    <td colspan="1"><input type="text" class="inp-trans inp-trans-left"></td>
+                </tr>
+                <tr>
+                    <td colspan="2" class="left label-cell bold">Approved by :-</td>
+                    <td colspan="3"><input type="text" class="inp-trans"></td>
+                    <td colspan="3"><input type="text" class="inp-trans"></td>
+                    <td colspan="3"><input type="text" class="inp-trans"></td>
+                    <td colspan="1"><input type="text" class="inp-trans inp-trans-left"></td>
+                </tr>
+                <tr>
+                    <td colspan="2" class="left label-cell bold">Sign (QA) :-</td>
+                    <td colspan="3"><input type="text" class="inp-trans"></td>
+                    <td colspan="3"><input type="text" class="inp-trans"></td>
+                    <td colspan="3"><input type="text" class="inp-trans"></td>
+                    <td colspan="1"><input type="text" class="inp-trans inp-trans-left"></td>
+                </tr>
+
+            </tbody>
+        </table>
+    </div>
+
+    <script>
+        function toggleTick(el) {
+            if (el.innerHTML === '✓') {
+                el.innerHTML = '';
+            } else {
+                el.innerHTML = '✓';
+            }
+        }
+    </script>
+
+</body>
+
+</html>

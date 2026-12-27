@@ -60,8 +60,8 @@ def workers_agree(base, token, **_):
     out = []
     h = {"Authorization": f"Bearer {token}"}
     probes = ["/api/network/status", "/api/lines/", "/api/zones/",
-              "/api/clip-archive/days", "/api/quality/kpi", "/api/capa/",
-              "/api/breakdowns/active", "/api/maintenance-kpi/"]
+              "/api/clip-archive/days", "/api/quality/kpi",
+              "/api/breakdowns/active"]   # /api/capa/ + /api/maintenance-kpi/ removed 16-Nov-2026
     for path in probes:
         sizes, codes = [], []
         for _ in range(6):

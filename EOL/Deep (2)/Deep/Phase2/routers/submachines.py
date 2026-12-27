@@ -598,6 +598,8 @@ def cycle_video(
                               "shift's cycle_seq can repeat today's, so the OVER TARGET "
                               "popup names the shift it came from.  Omitted = latest."),
     shift:     Optional[str] = Query(None, description="shift of the cycle (with date)"),
+    ts:        Optional[str] = Query(None, description="cycle end (ISO) of the exact row — needed "
+                                     "when the cycle_seq repeats in the shift (2026-12-23)"),
     request:   Request = None,
 ):
     """
@@ -666,15 +668,29 @@ def cycle_video(
         # this lookup only kept the later ts_end — so clicking one dot could
         # serve the other one's clip.  `ng` lets the caller name the row it
         # clicked; omitted, the old behaviour is preserved exactly.
+        # 2026-12-23 — ?ts= names the exact row (a cycle_seq can repeat inside one shift)
+        _ts_q = None
+        if isinstance(ts, str) and ts.strip():
+            try:
+                _ts_q = datetime.fromisoformat(ts.strip().replace("Z", "+00:00"))
+                if _ts_q.tzinfo is None:
+                    _ts_q = _ts_q.astimezone()
+            except ValueError:
+                _ts_q = None
         cur.execute("""
-            SELECT ts_start, ts_end, COALESCE(is_ng, FALSE) AS is_ng, record_date
+            SELECT ts_start, ts_end, COALESCE(is_ng, FALSE) AS is_ng, record_date, shift_name
             FROM mes_submachine_ct_log
             WHERE sub_plc_id = %s AND cycle_seq = %s
               AND (%s::int IS NULL OR COALESCE(is_ng, FALSE) = (%s::int = 1))
               AND (%s::date IS NULL OR record_date = %s::date)
               AND (%s::text IS NULL OR shift_name = %s::text)
-            ORDER BY ts_end DESC LIMIT 1
-        """, (sub_id, cycle_seq, ng, ng, _rec, _rec, _shift, _shift))
+              AND (%s::timestamptz IS NULL OR ts_end BETWEEN %s::timestamptz - interval '1 second'
+                                                        AND %s::timestamptz + interval '1 second')
+            ORDER BY CASE WHEN %s::timestamptz IS NULL THEN 0
+                          ELSE abs(extract(epoch FROM (ts_end - %s::timestamptz))) END,
+                     ts_end DESC
+            LIMIT 1
+        """, (sub_id, cycle_seq, ng, ng, _rec, _rec, _shift, _shift, _ts_q, _ts_q, _ts_q, _ts_q, _ts_q))
         row = cur.fetchone()
         if not row:
             raise HTTPException(404, "Cycle not found")
@@ -704,7 +720,8 @@ def cycle_video(
         try:
             from routers.clip_archive import find as _arch_find, serve as _arch_serve
             _hit = _arch_find("sub", sub_id, row["record_date"], cycle_seq,
-                              bool(row["is_ng"]))
+                              bool(row["is_ng"]), shift=row.get("shift_name") or "",
+                              ts=row.get("ts_end"), cur=cur)   # 2026-12-24: one connection per click
         except Exception:
             _hit = None
         if _hit:

@@ -481,7 +481,7 @@
         }
     </script>
 
-<script src="cb-pdf.js?v=70e072f2"></script>
+<script src="cb-pdf.js?v=1a9152d0"></script>
 
 <script>
 /* MES Control Board: fit-to-width zoom requested by the page around this frame. */
@@ -515,12 +515,25 @@
   var tgIn = ins.filter(function (i) { return /^82 sec\.$/.test(i.value); });
   var lineTd = cellAfter("LINE NAME:-"), monthTd = cellAfter("MONTH:-");
   var lineSel = null, monthSel = null, data = [];
+  var remarks = ["", ""];                            // 2026-12-01: Standard Data remark per target (see placeTarget)
   var css = document.createElement("style");
   css.textContent = "select.cb-sel{width:100%;height:100%;min-height:24px;border:none;background:transparent;" +
-    "font:inherit;font-size:13px;font-weight:bold;padding:2px 6px;cursor:pointer;outline:none}" +
-    "select.cb-sel:focus{background:#fff9c4}@media print{select.cb-sel{-webkit-appearance:none;appearance:none}}";
+    "font:inherit;font-size:13px;font-weight:bold;padding:2px 17px 2px 6px;cursor:pointer;outline:none;-webkit-appearance:none;-moz-appearance:none;appearance:none;background-image:url(data:image/svg+xml;base64,PHN2ZyB4bWxucz0naHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmcnIHdpZHRoPScxMCcgaGVpZ2h0PSc2JyB2aWV3Qm94PScwIDAgMTAgNic+PHBhdGggZD0nTTEgMWw0IDQgNC00JyBmaWxsPSdub25lJyBzdHJva2U9JyMxMTEnIHN0cm9rZS13aWR0aD0nMS42JyBzdHJva2UtbGluZWNhcD0ncm91bmQnIHN0cm9rZS1saW5lam9pbj0ncm91bmQnLz48L3N2Zz4=);background-repeat:no-repeat;background-position:right 3px center;background-size:10px 6px}" +
+    "select.cb-sel:focus{background-color:#fff9c4}select.cb-sel::-ms-expand{display:none}" +
+    "@media print{select.cb-sel{-webkit-appearance:none;appearance:none;background-image:none}}";
   document.head.appendChild(css);
   function fmt(v) { return (v === null || v === undefined || v === "") ? "" : (Number(v) + " sec."); }
+  // 2026-11-25 (operator): Loop Pipe lines have two cycle times / two targets -> "a / b sec."
+  function fmt2(a, b) {
+    function e(v) { return v === null || v === undefined || v === ""; }
+    if (e(b)) return fmt(a);
+    return (e(a) ? "-" : Number(a)) + " / " + Number(b) + " sec.";
+  }
+  // the targets in a shift's Target box (one, or two for Loop Pipe; typed values count too)
+  function targetsOf(idx) {
+    var s = tgIn[idx] ? String(tgIn[idx].value || "") : "";
+    return (s.match(/\d+(?:\.\d+)?/g) || []).map(parseFloat).filter(function (t) { return t > 0; }).slice(0, 2);
+  }
   function tell() {
     try { window.parent.postMessage({ type: "cb-select", line_id: lineSel ? lineSel.value : "",
                                       month: monthSel ? monthSel.value : "" }, "*"); } catch (x) {}
@@ -584,6 +597,7 @@
           el.readOnly = has || el.hasAttribute("data-cb-lock");
           el.classList.toggle("cb-mes", has);
         });
+        trAdmDay(sh, day, v);
         var s1 = cell(sh, "S1", day);
         if (s1) { s1.value = ""; s1.title = ""; s1.style.fontSize = ""; s1.removeAttribute("data-cb-sign");
                   s1.readOnly = s1.hasAttribute("data-cb-lock"); }
@@ -608,29 +622,42 @@
     var id = lineSel ? lineSel.value : "", row = null;
     for (var i = 0; i < data.length; i++) if (String(data[i].line_id) === id) row = data[i];
     // 2026-11-13: Standard Data values are frozen (typed only when Standard Data has none)
-    function std(el, v) {
-      var has = v !== null && v !== undefined && v !== "";
-      el.value = row ? fmt(v) : ""; el.placeholder = row ? "not set" : "";
+    function std(el, v, v2) {
+      var has = [v, v2].some(function (x) { return x !== null && x !== undefined && x !== ""; });
+      el.value = row ? fmt2(v, v2) : ""; el.placeholder = row ? "not set" : "";
+      el.style.fontSize = el.value.length > 13 ? "16px" : "20px";     // "10.5 / 12.25 sec." fits the box
       if (has) el.removeAttribute("data-cb-lock");
       el.readOnly = has || el.hasAttribute("data-cb-lock");
     }
-    ctIn.forEach(function (el) { std(el, row ? row.cycle_time : null); });
-    tgIn.forEach(function (el) { std(el, row ? row.target : null); });
+    ctIn.forEach(function (el) { std(el, row ? row.cycle_time : null, row ? row.cycle_time2 : null); });
+    tgIn.forEach(function (el) { std(el, row ? row.target : null, row ? row.target2 : null); });
+    remarks = [String((row && row.remark) || "").trim(), String((row && row.remark2) || "").trim()];
     placeTargets();
   }
   // Solid red target line, its value box and the black arrow follow the Target
   // box (2026-11-06; the operator drew them fixed at the 80 level labelled "82").
   // Same scale as the blue graph: the sheet's valToY() gives y inside the graph.
-  // The dashed line and its "90" box stay as drawn.
+  // 2026-11-25 (operator): the dashed red line (drawn at the 90 level) and its "90" box are
+  // removed: only the solid target line stays.
   var tcss = document.createElement("style");
-  tcss.textContent = ".cb-tline{position:absolute;left:0;height:0;border-top:2.5px solid #ff0000;z-index:3;pointer-events:none}";
+  tcss.textContent = ".cb-tline{position:absolute;left:0;height:0;border-top:2.5px solid #ff0000;z-index:3;pointer-events:none}" +
+    // 2026-12-01 (operator: "target ke side me remark ... track record sheet me target ki red line ke right side
+    // end par chhote se box me"): the Standard Data remark of a target, beside its red line.  Later the same
+    // evening (operator's drawing): "black vertical border ke baad, graph area ke andar nahi; light yellow,
+    // border black, text black" - in the white margin right of the graph's border (about 30 px: the sheet
+    // keeps its size, operator's choice), centred on the line; a longer remark wraps into more lines.
+    ".cb-trem{position:absolute;z-index:4;pointer-events:none;box-sizing:border-box;width:max-content;max-width:25px;" +
+    "padding:1px;border:1px solid #000;background:#fff9c4;color:#000;font-size:8.5px;font-weight:bold;letter-spacing:-.2px;" +
+    "line-height:1.1;text-align:center;white-space:normal;overflow-wrap:anywhere;" +
+    "-webkit-print-color-adjust:exact;print-color-adjust:exact}";
   document.head.appendChild(tcss);
   [].slice.call(sheet.querySelectorAll("td")).forEach(function (td) {
     var st = td.getAttribute("style") || "";
-    if (st.indexOf("solid #ff0000") >= 0) td.setAttribute("style", st.replace(/border-bottom:[^;]*solid #ff0000[^;]*;?/, ""));
+    if (st.indexOf("#ff0000") >= 0) td.setAttribute("style", st.replace(/border-bottom:[^;]*(solid|dashed) #ff0000[^;]*;?/, ""));
   });
   [].slice.call(sheet.querySelectorAll(".target-callout")).forEach(function (el) {
-    if (el.textContent.trim() === "82") el.style.display = "none";
+    var v = el.textContent.trim();
+    if (v === "82" || v === "90") el.style.display = "none";
   });
   // Arrow (2026-11-06, operator): starts in the Target box just right of the
   // target value and points at the target line.  Graph px in the title cell:
@@ -646,39 +673,184 @@
   }
   function drawArrow(svg, yTip, xTail) {
     if (!svg) return;
-    var left = Math.min(xTail, TIP_X) - 10, top = Math.min(TAIL_Y, yTip) - 10;
-    var sx = xTail - left, sy = TAIL_Y - top, px = TIP_X - left, py = yTip - top;
+    var tailY = TAIL_Y * tallK;                     // the Target box's middle (taller rows: lower)
+    var left = Math.min(xTail, TIP_X) - 10, top = Math.min(tailY, yTip) - 10;
+    var sx = xTail - left, sy = tailY - top, px = TIP_X - left, py = yTip - top;
     var dx = px - sx, dy = py - sy, L = Math.sqrt(dx * dx + dy * dy) || 1, ux = dx / L, uy = dy / L;
     var bx = px - 12 * ux, by = py - 12 * uy, nx = -uy, ny = ux;
     function f(v) { return v.toFixed(1); }
     svg.setAttribute("width", String(Math.abs(TIP_X - xTail) + 20));
-    svg.setAttribute("height", String(Math.abs(TAIL_Y - yTip) + 20));
+    svg.setAttribute("height", String(Math.abs(tailY - yTip) + 20));
     svg.style.right = "auto"; svg.style.bottom = "auto"; svg.style.left = left + "px"; svg.style.top = top + "px";
     svg.innerHTML = '<line x1="' + f(sx) + '" y1="' + f(sy) + '" x2="' + f(bx + 2 * ux) + '" y2="' + f(by + 2 * uy) +
       '" stroke="#000" stroke-width="2.5" /><polygon points="' + f(px) + "," + f(py) + " " + f(bx + 5.5 * nx) + "," +
       f(by + 5.5 * ny) + " " + f(bx - 5.5 * nx) + "," + f(by - 5.5 * ny) + '" fill="#000" />';
   }
+  // 2026-11-26 (operator): "jin bhi lines par target kam hai un lines ke graph axis values adjust
+  // kar de taki graph almost mid me rahe; Loop me 2 target hai toh double red line" - the operator's
+  // scale (170 ... 50) stays for a target of 70-130 sec.; any other target gets an even scale with the
+  // target(s) in the middle (Loop Pipe 25 / 24 sec. -> 34 ... 16, the two red lines 16 px apart).
+  // Per shift, from that shift's Target box; a value beyond the scale stays on its edge, as before.
+  var BASE_SCALE = [170, 150, 130, 110, 100, 90, 80, 70, 60, 50];
+  var tallK = 1;                                     // graph row height / 16 px (see "cb-fill" below)
+  var STEPS = [0.5, 1, 2, 3, 4, 5, 10, 15, 20, 25, 50, 100, 200, 500];
+  var scaleOf = { A: BASE_SCALE, B: BASE_SCALE }, scaleShown = { A: BASE_SCALE.join(), B: BASE_SCALE.join() };
+  function scaleFor(ts) {
+    if (!ts.length) return BASE_SCALE;
+    var m = ts.reduce(function (a, b) { return a + b; }, 0) / ts.length;
+    if (m >= 70 && m <= 130) return BASE_SCALE;
+    var s = STEPS[STEPS.length - 1];
+    for (var i = 0; i < STEPS.length; i++) if (STEPS[i] >= m * 0.08) { s = STEPS[i]; break; }
+    var top = Math.round((m + 4.5 * s) / s) * s;
+    if (top - 9 * s < s) top = 10 * s;
+    var out = [];
+    for (var k = 0; k < 10; k++) out.push(Math.round((top - k * s) * 10) / 10);
+    return out;
+  }
+  // y inside the graph (320 px, label k at 16 + 32 k) - the sheet's valToY() on this shift's scale
+  function yOf(sh, v) { return yOf16(sh, v) * tallK; }
+  function yOf16(sh, v) {
+    var sc = scaleOf[sh] || BASE_SCALE, n = sc.length;
+    if (v >= sc[0]) return 16;
+    if (v <= sc[n - 1]) return 16 + (n - 1) * 32;
+    for (var i = 0; i < n - 1; i++)
+      if (v <= sc[i] && v >= sc[i + 1]) return 16 + i * 32 + (sc[i] - v) / (sc[i] - sc[i + 1]) * 32;
+    return 160;
+  }
+  // the 10 scale label cells of a shift (rowspan 2, every second row from the graph's first row)
+  function scaleCells(sh) {
+    var cv = document.getElementById("canvas-" + sh), out = [];
+    var tr = cv ? cv.parentNode.parentNode : null;
+    for (var i = 0; i < 10 && tr; i++) {
+      out.push([].slice.call(tr.children).filter(function (c) {
+        return c.rowSpan === 2 && c.firstChild && c.firstChild.nodeType === 3 && /^\s*\d+(\.\d+)?\s*$/.test(c.firstChild.nodeValue);
+      })[0] || null);
+      tr = tr.nextElementSibling ? tr.nextElementSibling.nextElementSibling : null;
+    }
+    return out;
+  }
+  var scaleTds = { A: scaleCells("A"), B: scaleCells("B") };
+  function applyScale(sh, idx) {
+    var sc = scaleFor(targetsOf(idx));
+    scaleOf[sh] = sc;
+    if (sc.join() === scaleShown[sh]) return;
+    scaleShown[sh] = sc.join();
+    scaleTds[sh].forEach(function (td, i) { if (td) td.firstChild.nodeValue = String(sc[i]); });
+    if (window.drawShiftGraph) window.drawShiftGraph(sh);
+  }
+  // the sheet's graph, drawn on its shift's scale.  2026-11-27 (operator: "graph me colour daal de,
+  // target and within target rahe toh green, target se upar rahe toh red"): a day at or under the
+  // shift's Target is a green dot, above it a red one; the line is green below the target line and
+  // red above it (split where it crosses).  Two targets (Loop Pipe): the higher one counts.
+  // No target in the box: the old blue.
+  var G_OK = "#16a34a", G_BAD = "#dc2626", G_NONE = "#0056b3";
+  window.drawShiftGraph = function (shift) {
+    var canvas = document.getElementById("canvas-" + shift);
+    if (!canvas) return;
+    var ctx = canvas.getContext("2d"), pts = [], i;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    var ts = targetsOf(shift === "B" ? 1 : 0), lim = ts.length ? Math.max.apply(null, ts) : null;
+    var yT = lim === null ? null : yOf(shift, lim);
+    for (var d = 1; d <= 31; d++) {
+      var el = document.getElementById(shift + "-G-" + d), g = el ? parseFloat(el.value) : NaN;
+      if (!isNaN(g) && g > 0) pts.push({ x: (d - 1) * 44 + 22, y: yOf(shift, g), v: g });
+    }
+    function path() { ctx.beginPath(); ctx.moveTo(pts[0].x, pts[0].y); for (i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y); }
+    if (pts.length > 1) {
+      ctx.lineWidth = 2;
+      if (yT === null) { path(); ctx.strokeStyle = G_NONE; ctx.stroke(); }
+      else {
+        ctx.save(); ctx.beginPath(); ctx.rect(0, 0, canvas.width, yT); ctx.clip();
+        path(); ctx.strokeStyle = G_BAD; ctx.stroke(); ctx.restore();
+        ctx.save(); ctx.beginPath(); ctx.rect(0, yT, canvas.width, canvas.height - yT); ctx.clip();
+        path(); ctx.strokeStyle = G_OK; ctx.stroke(); ctx.restore();
+      }
+    }
+    for (i = 0; i < pts.length; i++) {
+      ctx.beginPath(); ctx.arc(pts[i].x, pts[i].y, 4, 0, Math.PI * 2);
+      ctx.fillStyle = lim === null ? G_NONE : (pts[i].v > lim ? G_BAD : G_OK); ctx.fill();
+    }
+    rsnLayout(shift, ctx);                           // 2026-12-09: the loss-reason notes (see below)
+  };
+  window.valToY = function (v) { return yOf("A", v); };
   function placeTarget(sh, idx) {
     var cv = document.getElementById("canvas-" + sh);
-    if (!cv || typeof window.valToY !== "function") return;
+    if (!cv) return;
+    applyScale(sh, idx);
     var host = cv.parentNode, scaleTd = host.previousElementSibling, titleTd = host.parentNode.firstElementChild;
     var svg = titleTd ? titleTd.querySelector("svg") : null;
-    var line = host.querySelector(".cb-tline"), call = scaleTd ? scaleTd.querySelector(".cb-tcall") : null;
-    if (!line) { line = document.createElement("div"); line.className = "cb-tline"; host.appendChild(line); }
-    if (!call && scaleTd) { call = document.createElement("div"); call.className = "target-callout cb-tcall"; scaleTd.appendChild(call); }
-    var t = parseFloat(tgIn[idx] ? tgIn[idx].value : ""), ok = !isNaN(t) && t > 0;
-    line.style.display = ok ? "" : "none";
-    if (call) call.style.display = ok ? "" : "none";
-    var xt = tailX(tgIn[idx]);
-    if (!ok) { drawArrow(svg, ARROW_TIP_FIXED, xt); return; }
-    var y = window.valToY(t);
-    line.style.top = (y - 1.25) + "px"; line.style.width = cv.width + "px";
-    if (call) { call.textContent = String(Math.round(t * 100) / 100); call.style.top = (y + 2) + "px"; call.style.bottom = "auto"; }
-    drawArrow(svg, y, xt);
+    // 2026-11-25: one solid line + value box per target (Loop Pipe: two).  With two, the
+    // upper line's box sits above its line and the lower one's below, so they never overlap.
+    var ts = targetsOf(idx), ys = ts.map(function (t) { return yOf(sh, t); });
+    [0, 1].forEach(function (k) {
+      var line = host.querySelector(k ? ".cb-tline2" : ".cb-tline:not(.cb-tline2)");
+      var call = scaleTd ? scaleTd.querySelector(k ? ".cb-tcall2" : ".cb-tcall") : null;
+      if (!line) { line = document.createElement("div"); line.className = k ? "cb-tline cb-tline2" : "cb-tline"; host.appendChild(line); }
+      if (!call && scaleTd) { call = document.createElement("div"); call.className = "target-callout " + (k ? "cb-tcall2" : "cb-tcall"); scaleTd.appendChild(call); }
+      var ok = k < ts.length;
+      line.style.display = ok ? "" : "none";
+      if (call) call.style.display = ok ? "" : "none";
+      if (!ok) return;
+      var y = ys[k], above = ts.length > 1 && y < ys[1 - k];
+      line.style.top = (y - 1.25) + "px"; line.style.width = cv.width + "px";
+      if (call) { call.textContent = String(Math.round(ts[k] * 100) / 100); call.style.top = (above ? y - 16 : y + 2) + "px"; call.style.bottom = "auto"; }
+    });
+    // the remark boxes: just right of the graph's black border, each centred on its red line; two boxes
+    // that would touch are moved apart evenly (the upper one up, the lower one down)
+    var boxes = [], tabR = sheet.getBoundingClientRect().right, cvR = cv.getBoundingClientRect();
+    var zk = cvR.width / cv.width || 1, wrapEl = document.querySelector(".sheet-wrapper");
+    var past = Math.max(0, (tabR - cvR.right) / zk);                 // the black border beyond the canvas
+    var room = wrapEl ? (wrapEl.getBoundingClientRect().right - tabR) / zk : 30;   // white margin up to the sheet edge
+    [0, 1].forEach(function (k) {
+      var rem = host.querySelector(k ? ".cb-trem2" : ".cb-trem:not(.cb-trem2)");
+      var txt = k < ts.length ? remarks[k] : "";
+      if (!txt) { if (rem) rem.style.display = "none"; return; }
+      if (!rem) { rem = document.createElement("div"); rem.className = k ? "cb-trem cb-trem2" : "cb-trem"; host.appendChild(rem); }
+      rem.textContent = txt; rem.title = txt; rem.style.display = "";
+      rem.style.left = Math.round(cv.width + past + 1) + "px";
+      rem.style.maxWidth = Math.max(16, Math.floor(room - 3)) + "px";
+      boxes.push({ el: rem, h: rem.offsetHeight, top: ys[k] - rem.offsetHeight / 2 });
+    });
+    if (boxes.length === 2) {
+      boxes.sort(function (a, b) { return a.top - b.top; });
+      var over = boxes[0].top + boxes[0].h + 3 - boxes[1].top;
+      if (over > 0) { boxes[0].top -= over / 2; boxes[1].top += over / 2; }
+    }
+    boxes.forEach(function (b) { b.el.style.top = Math.round(b.top) + "px"; });
+    drawArrow(svg, ts.length ? ys[0] : ARROW_TIP_FIXED * tallK, tailX(tgIn[idx]));
+    window.drawShiftGraph(sh);
   }
   function placeTargets() { placeTarget("A", 0); placeTarget("B", 1); }
   tgIn.forEach(function (el) { el.addEventListener("input", placeTargets); el.addEventListener("change", placeTargets); });
   placeTargets();
+
+  // 2026-11-29 (operator): "Down is better" - fewer man seconds per piece is better, so a day on or
+  // under the red target line is good.  Green down arrow + text in the free space of each shift's
+  // title cell, under "Man Hour Per Piece / Sec."; on screen, in Save PDF and in print.
+  var dcss = document.createElement("style");
+  dcss.textContent =
+    // block-level flex (not inline-flex): Save PDF's html2canvas painted an inline-flex box's
+    // background over its arrow and text
+    ".cb-down{position:absolute;left:0;right:0;bottom:16px;pointer-events:none;z-index:2}" +
+    ".cb-down-in{display:flex;width:max-content;margin:0 auto;align-items:center;gap:8px;padding:5px 12px 5px 9px;" +
+    "border:1.5px solid #16a34a;border-radius:8px;background:#f0fdf4;white-space:nowrap;" +
+    "-webkit-print-color-adjust:exact;print-color-adjust:exact}" +
+    ".cb-down svg{display:block;flex:none}" +
+    ".cb-down-t{display:block;font-size:16px;font-weight:bold;line-height:1.1;color:#15803d}" +
+    ".cb-down-s{display:block;font-size:10.5px;font-weight:bold;line-height:1.2;margin-top:2px;color:#334155}";
+  document.head.appendChild(dcss);
+  ["A", "B"].forEach(function (sh) {
+    var cv = document.getElementById("canvas-" + sh);
+    var titleTd = cv ? cv.parentNode.parentNode.firstElementChild : null;
+    if (!titleTd || titleTd.querySelector(".cb-down")) return;
+    var box = document.createElement("div");
+    box.className = "cb-down";
+    box.title = "Lower man seconds per piece is better: on or below the red target line is good.";
+    box.innerHTML = '<div class="cb-down-in">' +
+      '<svg width="22" height="30" viewBox="0 0 22 30" aria-hidden="true"><path d="M7 1h8v15h6L11 29 1 16h6z" fill="#16a34a"/></svg>' +
+      '<div><span class="cb-down-t">Down is better</span><span class="cb-down-s">At or below target = Good</span></div></div>';
+    titleTd.appendChild(box);
+  });
 
   // 2026-11-06 (operator) — graph right edge: the day-31 cells carry both the
   // solid border (br-m) and the dotted one (br-h), and br-h wins (later rule),
@@ -733,19 +905,21 @@
     "@media print{.no-print{display:none!important}}";
   document.head.appendChild(hcss);
   function val(sh, code, day) { var el = cell(sh, code, day), v = el ? parseFloat(el.value) : NaN; return isNaN(v) ? null : v; }
+  var hovSize = [];
   ["A", "B"].forEach(function (sh, idx) {
     var cv = document.getElementById("canvas-" + sh);
     if (!cv) return;
-    var host = cv.parentNode, W = cv.width, H = cv.height, hideT = null;
+    var host = cv.parentNode, W = cv.width, H = cv.height, hideT = null;   // H: graph height, kept current
     function mk(cls) { var e = document.createElement("div"); e.className = cls + " no-print"; host.appendChild(e); return e; }
     var vl = mk("cb-vl"), hov = mk("cb-hov"), dot = mk("cb-dot"), tip = mk("cb-tip");
-    vl.style.height = H + "px"; hov.style.width = W + "px"; hov.style.height = H + "px";
+    function size() { H = cv.height; vl.style.height = H + "px"; hov.style.width = W + "px"; hov.style.height = H + "px"; }
+    size(); hovSize.push(size);
     function line(cls, text) { var d = document.createElement("div"); d.className = cls; d.textContent = text; tip.appendChild(d); }
     function hide() { vl.style.display = dot.style.display = tip.style.display = "none"; }
     function show(e) {
       clearTimeout(hideT);
       var r = hov.getBoundingClientRect();
-      if (!r.width || typeof window.valToY !== "function") return;
+      if (!r.width) return;
       var day = Math.min(31, Math.max(1, Math.floor((e.clientX - r.left) / r.width * W / 44) + 1));
       var x = (day - 1) * 44 + 22, g = val(sh, "G", day), y = H / 2;
       vl.style.left = x + "px"; vl.style.display = "block";
@@ -754,13 +928,18 @@
         dot.style.display = "none";
         line("h", "Day " + day); line("m", "No data");
       } else {
-        y = window.valToY(g);
+        y = yOf(sh, g);
         dot.style.left = x + "px"; dot.style.top = y + "px"; dot.style.display = "block";
-        var t = parseFloat(tgIn[idx] ? tgIn[idx].value : ""), c = val(sh, "C", day), f = val(sh, "F", day);
+        var ts = targetsOf(idx), c = val(sh, "C", day), f = val(sh, "F", day);
         line("h", "Day " + day + ": " + g + " sec.");
-        if (!isNaN(t) && t > 0) line(g <= t ? "ok" : "bad", (g <= t ? "Within" : "Above") + " target (" + t + " sec.)");
+        ts.forEach(function (t, k) {
+          line(g <= t ? "ok" : "bad", (g <= t ? "Within" : "Above") + " target" + (ts.length > 1 ? " " + (k + 1) : "") + " (" + t + " sec.)");
+        });
         if (c !== null) line("m", "Man hour: " + c + " min");
         if (f !== null) line("m", "Parts: " + f);
+        var rs = RSN && RSN[sh] ? RSN[sh][day] : "", lm = shiftLim(sh);
+        if (rs) line("m", "Reason: " + (rs.length > 70 ? rs.slice(0, 67) + "\u2026" : rs));
+        else if (lm !== null && g > lm && !rsnWhy(day)) line("bad", "Tap the dot to write the loss reason");
       }
       tip.style.display = "block";
       var tw = tip.offsetWidth, th = tip.offsetHeight;
@@ -774,12 +953,335 @@
       clearTimeout(hideT);
       if (e.pointerType === "mouse") hide(); else hideT = setTimeout(hide, 2500);
     });
+    // 2026-12-09: a red dot (above the target) or a day with a reason -> the loss-reason box
+    hov.addEventListener("click", function (e) {
+      var r = hov.getBoundingClientRect();
+      if (!r.width) return;
+      var day = Math.min(31, Math.max(1, Math.floor((e.clientX - r.left) / r.width * W / 44) + 1));
+      var g = val(sh, "G", day), lm = shiftLim(sh);
+      if ((g !== null && g > 0 && lm !== null && g > lm) || (RSN && RSN[sh] && RSN[sh][day])) { hide(); rsnOpen(sh, day); }
+    });
   });
+  // 2026-12-09 (operator: "track record sheet me jis date pe target se above aata hai toh us dot par jab mai
+  // click karoon to ek comment box open ho jaye jisme mai loss reason likhoon ... wo comment us dot ke upar
+  // visible rahe"; edit window "That day + next day", look "Note above the dot"): a tap on a red dot (a day
+  // above its shift's target) opens a box for the loss reason, with that day's MES losses (rows M1-M6) as
+  // one-tap reasons.  The reason is saved with the sheet (cell "#<A|B>-RSN-<day>" through the Control
+  // Board's auto-save) and shown as a small yellow note above the dot - on screen, in Save PDF and in
+  // print.  It can be written on the dot's production day and the next one (admin: any day up to today);
+  // a saved copy is read-only.
+  // Later the same day (operator: "comment box ko vertical kar de, only same day ki line me hi rehna
+  // chahiye, left right dusre me naa ghuse"): the note is a narrow upright box INSIDE the dot's own day
+  // column (at most 38 of its 44 px), the text running bottom to top as on the paper sheet; drawn on the
+  // graph canvas itself, so Save PDF and print show it exactly as the screen.
+  // 2026-12-18 (operator: "comment box par close time limit nahi chahiye, wo always open rahe, user kabhi bhi
+  // comment add kar sakta hai poore month me"): the box of any day of the running month is open at any time
+  // (was: its day and the next one); the day before today too, so the last day of a month can be written on
+  // the 1st.  Earlier months stay closed (admin and a rejected week as before).
+  var RSN = { A: {}, B: {} }, rsnCan = false, rsnToday = "", rsnAdmin = false, rsnScope = "", rsnPeriod = "",
+      rsnReopen = [], rsnSeq = 900000, rsnPend = {}, rsnOv = null;
+  var LOSS = [["M3", "M/C stop"], ["M2", "Change over"], ["M1", "M/C inspection"], ["M4", "Quality issue"],
+              ["M5", "No parts"], ["M6", "Others"]];
+  var RSN_MAX = 120;
+  var rcss = document.createElement("style");
+  rcss.textContent =
+    ".cb-rsn-ov{position:fixed;top:0;left:0;right:0;bottom:0;z-index:50;background:rgba(15,23,42,.35);" +
+    "display:flex;align-items:center;justify-content:center}" +
+    ".cb-rsn{width:440px;max-width:92vw;box-sizing:border-box;background:#fff;border-radius:12px;" +
+    "box-shadow:0 12px 40px rgba(0,0,0,.35);font:14px/1.4 Arial,sans-serif;color:#0f172a;padding:16px 18px;text-align:left}" +
+    ".cb-rsn h3{margin:0 0 2px;font-size:17px}.cb-rsn .sub{font-weight:bold;font-size:13px;margin-bottom:8px;color:#b91c1c}" +
+    ".cb-rsn .sub.ok{color:#15803d}.cb-rsn .lbl{font-size:12px;font-weight:bold;color:#475569;margin:8px 0 5px}" +
+    ".cb-rsn .chips{display:flex;flex-wrap:wrap;gap:6px}" +
+    ".cb-rsn .chip{border:1.5px solid #cbd5e1;background:#f8fafc;border-radius:16px;padding:5px 11px;" +
+    "font:bold 13px Arial,sans-serif;cursor:pointer;color:#0f172a}.cb-rsn .chip:hover{border-color:#0056b3;background:#eff6ff}" +
+    ".cb-rsn textarea{display:block;width:100%;box-sizing:border-box;min-height:72px;border:1.5px solid #94a3b8;" +
+    "border-radius:8px;padding:8px;font:15px/1.35 Arial,sans-serif;resize:vertical}" +
+    ".cb-rsn .ro{background:#fff9c4;border:1.5px solid #1e293b;border-radius:8px;padding:8px 10px;font-weight:bold}" +
+    ".cb-rsn .why{font-size:12px;color:#64748b;margin-top:6px}.cb-rsn .err{font-size:13px;color:#b91c1c;font-weight:bold;margin-top:4px}" +
+    ".cb-rsn .cnt{font-size:11px;color:#64748b;text-align:right;margin-top:2px}" +
+    ".cb-rsn .btns{display:flex;justify-content:flex-end;gap:8px;margin-top:10px}" +
+    ".cb-rsn button.b{border:none;border-radius:8px;padding:8px 18px;font:bold 14px Arial,sans-serif;cursor:pointer}" +
+    ".cb-rsn button.save{background:#0056b3;color:#fff}.cb-rsn button.save:disabled{opacity:.45;cursor:default}" +
+    ".cb-rsn button.cancel{background:#e2e8f0;color:#0f172a}" +
+    "@media print{.cb-rsn-ov{display:none!important}}";
+  document.head.appendChild(rcss);
+  function pad2(n) { return (n < 10 ? "0" : "") + n; }
+  function dayIso(day) { return rsnPeriod ? rsnPeriod + "-" + pad2(day) : ""; }
+  function prevIso(iso) {
+    var t = new Date(Date.UTC(+iso.slice(0, 4), +iso.slice(5, 7) - 1, +iso.slice(8, 10)));
+    t.setUTCDate(t.getUTCDate() - 1);
+    return t.getUTCFullYear() + "-" + pad2(t.getUTCMonth() + 1) + "-" + pad2(t.getUTCDate());
+  }
+  function shiftLim(sh) { var ts = targetsOf(sh === "B" ? 1 : 0); return ts.length ? Math.max.apply(null, ts) : null; }
+  function rsnWhy(day) {                           // "" = may be written, else why not
+    if (!rsnCan) return rsnScope.indexOf("view|") === 0 ? "View only here: write the reason on the Control Board page"
+                      : rsnScope ? "Saved copy: read-only" : "Pick a line in the Control Board filter to write a reason";
+    var d = dayIso(day);
+    if (!d || !/^\d{4}-\d{2}-\d{2}$/.test(rsnToday) || rsnToday < "2000") return "Read-only";
+    if (d > rsnToday) return "Future dates cannot be filled";
+    if (rsnAdmin) return "";
+    if (rsnReopen.some(function (r) { return r && r[0] <= d && d <= r[1]; })) return "";
+    if (d.slice(0, 7) === rsnToday.slice(0, 7) || d === prevIso(rsnToday)) return "";
+    return "This month is closed: a loss reason can be written during its own month only";
+  }
+  function rsnLayout(sh, ctx) {
+    if (!RSN || !RSN[sh] || !ctx) return;          // called by drawShiftGraph before this part has run
+    var H = ctx.canvas.height;
+    for (var day = 1; day <= 31; day++) {
+      var t = RSN[sh][day], g = val(sh, "G", day);
+      if (!t || g === null || g <= 0) continue;
+      rsnNote(ctx, t, (day - 1) * 44 + 22, yOf(sh, g), H);
+    }
+  }
+  // one note: an upright box centred in the dot's day column (never wider than 38 px, so it never
+  // reaches the next day), the text bottom to top in up to 2 lines; above the dot, or below it when
+  // the text does not fit above; too long for either side = the roomier side, cut with "..."
+  function rsnNote(ctx, text, x, y, H) {
+    var GAP = 9, PAD = 5, MAXW = 38;
+    var roomUp = y - GAP - 3, roomDn = H - 3 - (y + GAP);
+    function font(fs) { ctx.font = "bold " + fs + "px Arial, sans-serif"; }
+    function wrap(fs, room) {
+      font(fs);
+      var words = String(text).split(" "), lines = [], cur = "";
+      for (var i = 0; i < words.length; i++) {
+        var tryS = cur ? cur + " " + words[i] : words[i];
+        if (!cur || ctx.measureText(tryS).width <= room - 2 * PAD) cur = tryS; else { lines.push(cur); cur = words[i]; }
+      }
+      if (cur) lines.push(cur);
+      return lines;
+    }
+    function fits(fs, lines, room) {
+      font(fs);
+      return lines.length <= 2 && lines.every(function (l) { return ctx.measureText(l).width <= room - 2 * PAD; });
+    }
+    function fit(room) {
+      if (room < 30) return null;
+      for (var fs = 11; fs >= 9; fs--) { var L = wrap(fs, room); if (fits(fs, L, room)) return [fs, L]; }
+      return null;
+    }
+    var up = true, f = fit(roomUp);
+    if (!f) { var f2 = fit(roomDn); if (f2) { f = f2; up = false; } }
+    if (!f) {                                       // too long: the roomier side, cut to fit
+      up = roomUp >= roomDn;
+      var room = Math.max(20, up ? roomUp : roomDn), L = wrap(9, room).slice(0, 2), last = L.length - 1;
+      font(9);
+      L.forEach(function (l, i) {
+        var cut = l;
+        while (cut.length > 1 && ctx.measureText(cut + (i === last ? "\u2026" : "")).width > room - 2 * PAD) cut = cut.slice(0, -1);
+        L[i] = cut + (i === last && (cut !== l || wrap(9, room).length > 2) ? "\u2026" : "");
+      });
+      f = [9, L];
+    }
+    var fs = f[0], lines = f[1], len = 0;
+    font(fs);
+    lines.forEach(function (l) { len = Math.max(len, ctx.measureText(l).width); });
+    var bh = Math.ceil(len + 2 * PAD), bw = Math.min(MAXW, Math.ceil(lines.length * (fs + 2) + 8));
+    var top = Math.max(2, Math.min(H - 2 - bh, up ? y - GAP - bh : y + GAP)), left = x - bw / 2, r = 5;
+    ctx.save();
+    ctx.strokeStyle = "#1e293b";
+    ctx.lineWidth = 1.5;                            // the line from the dot to the box, and a ring on the dot
+    ctx.beginPath();
+    if (up) { ctx.moveTo(x, y - 7); ctx.lineTo(x, top + bh); } else { ctx.moveTo(x, y + 7); ctx.lineTo(x, top); }
+    ctx.stroke();
+    ctx.beginPath(); ctx.arc(x, y, 6.5, 0, Math.PI * 2); ctx.lineWidth = 1.8; ctx.stroke();
+    ctx.beginPath();                                // the box (rounded)
+    ctx.moveTo(left + r, top); ctx.arcTo(left + bw, top, left + bw, top + bh, r); ctx.arcTo(left + bw, top + bh, left, top + bh, r);
+    ctx.arcTo(left, top + bh, left, top, r); ctx.arcTo(left, top, left + bw, top, r); ctx.closePath();
+    ctx.fillStyle = "#fff9c4"; ctx.fill(); ctx.lineWidth = 1.5; ctx.stroke();
+    ctx.translate(x, top + bh / 2); ctx.rotate(-Math.PI / 2);   // bottom to top
+    font(fs); ctx.fillStyle = "#111"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    lines.forEach(function (l, i) { ctx.fillText(l, 0, (i - (lines.length - 1) / 2) * (fs + 2)); });
+    ctx.restore();
+  }
+  function rsnClose() { if (rsnOv && rsnOv.parentNode) rsnOv.parentNode.removeChild(rsnOv); rsnOv = null; }
+  function rsnSave(sh, day, v, done) {
+    var key = "#" + sh + "-RSN-" + day, ch = {}, dts = {}, s = ++rsnSeq;
+    ch[key] = v; dts[key] = dayIso(day);
+    rsnPend[s] = { sh: sh, day: day, v: v, done: done };
+    try { window.parent.postMessage({ type: "cb-cells-save", seq: s, changes: ch, dates: dts, scope: rsnScope }, "*"); }
+    catch (x) { delete rsnPend[s]; done(false, "no connection"); return; }
+    setTimeout(function () { if (rsnPend[s]) { delete rsnPend[s]; done(false, "no answer, try again"); } }, 15000);
+  }
+  function rsnOpen(sh, day) {
+    rsnClose();
+    var g = val(sh, "G", day), lim = shiftLim(sh), cur = RSN[sh][day] || "", why = rsnWhy(day);
+    var ov = document.createElement("div"); ov.className = "cb-rsn-ov no-print";
+    var z = parseFloat(document.documentElement.style.zoom) || 1;
+    if (z !== 1) ov.style.zoom = String(1 / z);      // the sheet zooms itself to fit: the box stays full size
+    var box = document.createElement("div"); box.className = "cb-rsn"; ov.appendChild(box);
+    function el(tag, cls, text, to) {
+      var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text;
+      (to || box).appendChild(e); return e;
+    }
+    el("h3", "", "Loss reason \u00b7 Day " + day + " \u00b7 " + sh + " shift");
+    var above = g !== null && lim !== null && g > lim;
+    el("div", "sub" + (above ? "" : " ok"), (g !== null ? g + " sec. per piece" : "No value") +
+       (lim !== null ? (above ? " \u00b7 above target " : " \u00b7 within target ") + lim + " sec." : ""));
+    if (why) {
+      el("div", "ro", cur || "No reason written");
+      el("div", "why", why);
+      var b0 = el("div", "btns");
+      var c0 = el("button", "b cancel", "Close", b0); c0.type = "button"; c0.onclick = rsnClose;
+    } else {
+      var ta = null;
+      var losses = LOSS.map(function (l) { return [l[1], val(sh, l[0], day)]; })
+                       .filter(function (l) { return l[1] !== null && l[1] > 0; })
+                       .sort(function (a, b) { return b[1] - a[1]; });
+      if (losses.length) {
+        el("div", "lbl", "MES losses this day (tap to add)");
+        var chips = el("div", "chips");
+        losses.forEach(function (l) {
+          var add = l[0] + " " + l[1] + " min";
+          var b = el("button", "chip", add, chips); b.type = "button";
+          b.onclick = function () {
+            var v = ta.value.trim();
+            if (v.indexOf(add) < 0) ta.value = (v ? v + ", " + add : add).slice(0, RSN_MAX);
+            upd(); ta.focus();
+          };
+        });
+      }
+      el("div", "lbl", "Reason");
+      ta = el("textarea"); ta.maxLength = RSN_MAX; ta.value = cur; ta.placeholder = "e.g. M/C breakdown 35 min";
+      var cnt = el("div", "cnt"), err = el("div", "err"), bb = el("div", "btns");
+      var cancel = el("button", "b cancel", "Cancel", bb); cancel.type = "button"; cancel.onclick = rsnClose;
+      var save = el("button", "b save", "Save", bb); save.type = "button";
+      var upd = function () {
+        var v = ta.value.replace(/\s+/g, " ").trim();
+        cnt.textContent = ta.value.length + " / " + RSN_MAX;
+        save.disabled = v === cur;
+        save.textContent = !v && cur ? "Save (remove)" : "Save";
+      };
+      ta.addEventListener("input", upd); upd();
+      save.onclick = function () {
+        var v = ta.value.replace(/\s+/g, " ").trim();
+        save.disabled = true; err.textContent = ""; save.textContent = "Saving\u2026";
+        rsnSave(sh, day, v, function (ok, msg) {
+          if (ok) rsnClose();
+          else { err.textContent = "Not saved: " + (msg || "error"); save.disabled = false; save.textContent = "Save"; }
+        });
+      };
+      setTimeout(function () { try { ta.focus(); } catch (x) { /* old browser */ } }, 60);
+    }
+    ov.addEventListener("click", function (e) { if (e.target === ov) rsnClose(); });
+    document.body.appendChild(ov); rsnOv = ov;
+    // the frame is as tall as the sheet and the page scrolls around it: open the box beside the tapped
+    // dot (kept inside the frame), not mid-sheet - as the Operator sheet's symbol picker does
+    try {
+      var cvs = document.getElementById("canvas-" + sh), r = cvs.getBoundingClientRect();
+      var dr = document.documentElement.getBoundingClientRect();
+      var yy = r.top + (g !== null ? yOf(sh, g) : cvs.height / 2) / (cvs.height || 1) * r.height;
+      var frac = dr.height > 0 ? (yy - dr.top) / dr.height : 0.5, Hh = ov.clientHeight, bh = box.offsetHeight;
+      if (Hh > bh + 16 && frac >= 0 && frac <= 1) {
+        ov.style.alignItems = "flex-start";
+        box.style.marginTop = Math.round(Math.min(Hh - bh - 8, Math.max(8, frac * Hh - bh / 2))) + "px";
+      }
+    } catch (x) { /* centred */ }
+  }
+  document.addEventListener("keydown", function (e) { if (e.key === "Escape") rsnClose(); });
+  window.addEventListener("message", function (e) {
+    var d = e.data;
+    if (e.source !== window.parent || !d) return;
+    if (d.type === "cb-cells") {
+      rsnCan = !!d.canSave; rsnToday = String(d.today || ""); rsnAdmin = !!d.admin; rsnScope = String(d.scope || "");
+      rsnPeriod = /^\d{4}-\d{2}$/.test(String(d.period || "")) ? String(d.period) : "";
+      rsnReopen = Array.isArray(d.reopen) ? d.reopen : [];
+      var c = d.cells || {}, next = { A: {}, B: {} };
+      for (var k in c) {
+        var m = /^#([AB])-RSN-(\d{1,2})$/.exec(k), v = String(c[k] == null ? "" : c[k]).trim();
+        if (m && v) next[m[1]][+m[2]] = v;
+      }
+      RSN = next;
+      window.drawShiftGraph("A"); window.drawShiftGraph("B");
+    } else if (d.type === "cb-cells-ack" && rsnPend[d.seq]) {
+      var p = rsnPend[d.seq];
+      delete rsnPend[d.seq];
+      if (d.ok) { if (p.v) RSN[p.sh][p.day] = p.v; else delete RSN[p.sh][p.day]; window.drawShiftGraph(p.sh); }
+      p.done(!!d.ok, d.error);
+    }
+  });
+
+  // 2026-11-30 (operator, portrait panel 30.20: "sheet ki height thodi si badha de ... height width ratio
+  // sahi nahi lag rha"): on a portrait panel the Control Board pop-up tells the sheet how tall it may be at
+  // its fit-width zoom ({type:"cb-fill", h}; #cbfill=h in the frame address).  The graph, date, data and
+  // comment rows of both shifts then grow by one factor (text keeps its size, nothing is stretched), up to
+  // the shape of an A3 portrait page and never past the room given.  Printing uses the normal heights.
+  // Only the panel pop-up sends it: the website, Control Board View and Historical are unchanged.
+  var TALL_W = 1688, TALL_MAX = 1.414;              // sheet width at zoom 1; A3 portrait height / width
+  var tallRoom = 0, tallRows = null, tallExtra = 0, tallCurK = 1, tallPrintK = 1, tallT = null;
+  function tallList() {
+    if (tallRows) return tallRows;
+    tallRows = [];
+    ["A", "B"].forEach(function (sh) {
+      var cv = document.getElementById("canvas-" + sh), tr = cv ? cv.parentNode.parentNode : null;
+      // 20 graph rows, the date row, 15 data rows, the comment row
+      for (var i = 0; i < 37 && tr; i++, tr = tr.nextElementSibling) {
+        if (i > 0 && tr.querySelector("canvas")) break;
+        var h0 = parseFloat(tr.style.height) || 0;
+        if (h0 > 0) tallRows.push({ tr: tr, h0: h0, graph: i < 20 });
+      }
+    });
+    return tallRows;
+  }
+  function tallSet(k) {
+    var ex = 0, gh = 16;
+    tallList().forEach(function (r) {
+      var h = Math.round(r.h0 * k * 4) / 4;          // quarter px: 20 graph rows = a whole-px canvas
+      if (r.graph) gh = h;
+      r.tr.style.height = h + "px";
+      ex += h - r.h0;
+    });
+    tallExtra = ex; tallCurK = k;
+    if (gh / 16 === tallK) return;
+    tallK = gh / 16;
+    ["A", "B"].forEach(function (sh) { var cv = document.getElementById("canvas-" + sh); if (cv) cv.height = Math.round(320 * tallK); });
+    hovSize.forEach(function (f) { f(); });
+    placeTargets();                                  // scale, target lines, arrows and graph at the new height
+  }
+  function tallApply() {
+    tallT = null;
+    if (window.matchMedia && window.matchMedia("print").matches) return;
+    var z = parseFloat(document.documentElement.style.zoom) || 1;
+    var base = document.body.getBoundingClientRect().bottom / z - tallExtra;   // as the page measures it (cb-size)
+    var S = 0;
+    tallList().forEach(function (r) { S += r.h0; });
+    var want = tallRoom > 0 ? Math.min(tallRoom - 8, TALL_W * TALL_MAX) : base;
+    var k = S > 0 ? Math.max(1, Math.min(1.6, 1 + (want - base) / S)) : 1;
+    if (Math.abs(k - tallCurK) > 0.002) tallSet(k);
+  }
+  function tallSoon(ms) { clearTimeout(tallT); tallT = setTimeout(tallApply, ms); }
+  window.addEventListener("message", function (e) {
+    if (e.source !== window.parent || !e.data) return;
+    if (e.data.type === "cb-fill") { tallRoom = Math.max(0, Number(e.data.h) || 0); tallSoon(0); }
+    else if (e.data.type === "cb-format" && tallRoom > 0) tallSoon(200);      // the format line under the sheet
+  });
+  window.addEventListener("load", function () { if (tallRoom > 0) tallSoon(0); });
+  window.addEventListener("beforeprint", function () { tallPrintK = tallCurK; if (tallCurK !== 1) tallSet(1); });
+  window.addEventListener("afterprint", function () { if (tallPrintK !== 1) tallSet(tallPrintK); });
+  var mFill = /[#&]cbfill=(\d+)/.exec(location.hash || "");
+  if (mFill) { tallRoom = Number(mFill[1]); tallApply(); }
+  // 2026-11-26: a name longer than its box (e.g. TWO_UA_GEAR_LIFT) is drawn a little smaller
+  // (down to 65 %) so it is never cut off; the PDF copies the size.
+  var selFitBox = document.createElement("span");
+  selFitBox.style.cssText = "position:absolute;left:-9999px;top:0;visibility:hidden;white-space:pre";
+  function selFit(s) {
+    if (!s) return;
+    if (!s.getAttribute("data-fs")) s.setAttribute("data-fs", getComputedStyle(s).fontSize);
+    var base = parseFloat(s.getAttribute("data-fs")) || 14, o = s.options[s.selectedIndex];
+    s.style.fontSize = base + "px";
+    if (!o || !o.text || !s.parentNode) return;
+    var cs = getComputedStyle(s);
+    selFitBox.style.fontFamily = cs.fontFamily; selFitBox.style.fontWeight = cs.fontWeight; selFitBox.style.fontSize = base + "px";
+    selFitBox.style.letterSpacing = cs.letterSpacing; selFitBox.textContent = o.text;
+    s.parentNode.appendChild(selFitBox);
+    var w = selFitBox.offsetWidth, room = s.clientWidth - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0) - 2;
+    s.parentNode.removeChild(selFitBox);
+    if (w > room && room > 20) s.style.fontSize = Math.max(Math.round(base * 0.65), Math.floor(base * room / w)) + "px";
+  }
   function buildLine(lines, pick) {
     if (!lineTd) return;
     if (!lineSel) {
       lineSel = document.createElement("select"); lineSel.className = "cb-sel";
-      lineSel.addEventListener("change", function () { fill(); tell(); });
+      lineSel.addEventListener("change", function () { selFit(lineSel); fill(); tell(); });
       lineTd.innerHTML = ""; lineTd.appendChild(lineSel);
     }
     var keep = pick != null ? String(pick) : lineSel.value;
@@ -797,7 +1299,7 @@
     if (!monthTd) return;
     if (!monthSel) {
       monthSel = document.createElement("select"); monthSel.className = "cb-sel";
-      monthSel.addEventListener("change", tell);
+      monthSel.addEventListener("change", function () { selFit(monthSel); tell(); });
       monthTd.innerHTML = ""; monthTd.appendChild(monthSel);
       var now = new Date(), y = now.getFullYear(), html = "";
       for (var yy = y; yy >= y - 1; yy--) for (var m = 11; m >= 0; m--)
@@ -807,11 +1309,139 @@
     }
     if (ym && /^\d{4}-\d{2}$/.test(ym)) monthSel.value = ym;
   }
+  // 2026-12-21 (operator: "admin ko every data edit aur delete karne ka right de de bhale hi wo automatic fill hota
+  // ho ... delete password compulsory"; Track Record: delete = one day of a shift; "kahin bhi approval ke liye nahi
+  // jana chahiye ... koi stamp bhi nahi"): on the Control Board page (the page sends trAdminEdit) the admin login may
+  // change a box MES filled and delete a shift's day.  Saved on the server (/api/standard-data/track-record/admin-day,
+  // the delete asks the delete password in the page); the sheet's own auto-save leaves those boxes alone (.cb-mesadm).
+  var trAdmEdit = false, trSeq = 0, trPend = {}, trBtn = null, trBtnAt = null, trHideT = null;
+  function trCan() { return trAdmEdit && rsnAdmin; }
+  function trAdmDay(sh, day, v) {
+    var on = trCan() && !!v && (!!v.adm || CODES.some(function (c) { return v[c] !== null && v[c] !== undefined && String(v[c]) !== ""; }));
+    CODES.forEach(function (code) {
+      var el = cell(sh, code, day);
+      if (!el) return;
+      el.classList.toggle("cb-mesadm", on);
+      if (on) el.readOnly = el.hasAttribute("data-cb-lock");
+      else if (el.classList.contains("cb-mes")) el.readOnly = true;
+    });
+  }
+  function trAdmAll() {
+    var sd = lastSd;
+    ["A", "B"].forEach(function (sh) {
+      var days = (sd && sd.shifts && sd.shifts[sh]) || {};
+      for (var day = 1; day <= 31; day++) trAdmDay(sh, day, days[String(day)] || null);
+    });
+    if (!trCan()) trHide(true);
+  }
+  var trCss = document.createElement("style");
+  trCss.textContent = ".cb-mesadm:not([readonly]){cursor:text}.cb-mesadm:not([readonly]):focus{background:#fff9c4!important}" +
+    "td.cb-trtd{position:relative!important;overflow:visible!important}" +
+    ".cb-trdel{position:absolute;z-index:60;left:50%;bottom:100%;transform:translateX(-50%);margin-bottom:2px;white-space:nowrap;" +
+    "background:#c30010;color:#fff;border:none;border-radius:6px;font:bold 11px Arial,sans-serif;padding:4px 9px;cursor:pointer;" +
+    "box-shadow:0 2px 8px rgba(0,0,0,.3)}@media print{.cb-trdel{display:none!important}}";
+  document.head.appendChild(trCss);
+  function trVals(sh, day) {
+    var o = {};
+    CODES.forEach(function (c) { var el = cell(sh, c, day); o[c] = el ? String(el.value == null ? "" : el.value).trim() : ""; });
+    return o;
+  }
+  function trSet(sh, day, vals) {
+    CODES.forEach(function (c) { var el = cell(sh, c, day); if (el) el.value = vals && vals[c] != null ? String(vals[c]) : ""; });
+    signDay(sh, day);
+    if (window.drawShiftGraph) drawShiftGraph(sh);
+  }
+  function trRow(sh, day) {
+    if (!lastSd) lastSd = { shifts: { A: {}, B: {} } };
+    if (!lastSd.shifts) lastSd.shifts = { A: {}, B: {} };
+    if (!lastSd.shifts[sh]) lastSd.shifts[sh] = {};
+    return lastSd.shifts[sh][String(day)] || (lastSd.shifts[sh][String(day)] = {});
+  }
+  function trPost(op, sh, day, vals) {
+    var s = ++trSeq, iso = dayIso(day);
+    if (!iso || !lineSel || !lineSel.value) return false;
+    trPend[s] = { op: op, sh: sh, day: day, vals: vals };
+    try {
+      window.parent.postMessage({ type: "cb-tr-admin", seq: s, op: op, line_id: lineSel.value, date: iso, shift: sh,
+                                  day: day, values: vals || null }, "*");
+    } catch (x) { delete trPend[s]; return false; }
+    setTimeout(function () {
+      var p = trPend[s];
+      if (!p) return;
+      delete trPend[s];
+      if (p.op === "save") trSet(p.sh, p.day, trRow(p.sh, p.day));
+    }, 60000);                                       // the delete password prompt may take a while
+    return true;
+  }
+  sheet.addEventListener("change", function (e) {
+    var t = e.target, m = /^([AB])-([A-Z0-9]+)-(\d+)$/.exec((t && t.id) || "");
+    if (!m || !t.classList.contains("cb-mesadm") || !trCan() || CODES.indexOf(m[2]) < 0) return;
+    trPost("save", m[1], +m[3], trVals(m[1], +m[3]));
+  });
+  function trHide(now) {
+    clearTimeout(trHideT);
+    var go = function () {
+      if (trBtn && trBtn.parentNode) { trBtn.parentNode.classList.remove("cb-trtd"); trBtn.parentNode.removeChild(trBtn); }
+      trBtnAt = null;
+    };
+    if (now) go(); else trHideT = setTimeout(go, 300);
+  }
+  function trShow(el, sh, day) {
+    clearTimeout(trHideT);
+    var key = sh + "-" + day, td = el.parentNode;
+    if (trBtnAt === key && trBtn && trBtn.parentNode === td) return;
+    trHide(true);
+    if (!colHas(sh, day)) return;                    // nothing to delete
+    if (!trBtn) {
+      trBtn = document.createElement("button");
+      trBtn.type = "button"; trBtn.className = "cb-trdel no-print"; trBtn.setAttribute("data-delete", "icon");
+      trBtn.addEventListener("pointerdown", function (ev) { ev.preventDefault(); });   // keep the box focused
+      trBtn.addEventListener("click", function (ev) {
+        ev.preventDefault(); ev.stopPropagation();
+        var a = trBtnAt ? trBtnAt.split("-") : null;
+        if (!a) return;
+        var sh2 = a[0], d2 = +a[1];
+        trHide(true);
+        if (!confirm("Delete day " + d2 + " of shift " + sh2 + " on this Track Record sheet?\n" +
+                     "All its values (A to G, M1 to M6) and its graph point go; MES does not fill it again."))
+          return;
+        trPost("delete", sh2, d2, null);
+      });
+    }
+    trBtn.textContent = "Delete day " + day + " (" + sh + ")";
+    td.classList.add("cb-trtd");
+    td.appendChild(trBtn);
+    trBtnAt = key;
+  }
+  sheet.addEventListener("focusin", function (e) {
+    var t = e.target, m = /^([AB])-([A-Z0-9]+)-(\d+)$/.exec((t && t.id) || "");
+    if (m && trCan() && t.classList.contains("cb-mesadm") && CODES.indexOf(m[2]) >= 0) trShow(t, m[1], +m[3]);
+  });
+  sheet.addEventListener("focusout", function (e) { if (trBtnAt) trHide(false); });
+  window.addEventListener("message", function (e) {
+    var d = e.data;
+    if (e.source !== window.parent || !d) return;
+    if (d.type === "cb-cells") { setTimeout(trAdmAll, 0); return; }   // rsnAdmin is set by the handler above
+    if (d.type !== "cb-tr-admin-ack" || !trPend[d.seq]) return;
+    var p = trPend[d.seq];
+    delete trPend[d.seq];
+    var row = trRow(p.sh, p.day);
+    if (d.ok) {
+      CODES.forEach(function (c) { row[c] = p.op === "delete" ? null : (p.vals[c] === "" ? null : p.vals[c]); });
+      row.adm = 1;
+      if (p.op === "delete") { trSet(p.sh, p.day, null); delete RSN[p.sh][p.day]; if (window.drawShiftGraph) drawShiftGraph(p.sh); }
+      trAdmDay(p.sh, p.day, row);
+    } else if (p.op === "save") {
+      trSet(p.sh, p.day, row);                       // not saved: back to what the server has
+    }
+  });
   window.addEventListener("message", function (e) {
     if (e.source !== window.parent || !e.data || e.data.type !== "cb-data") return;
+    trAdmEdit = !!e.data.trAdminEdit;
     data = Array.isArray(e.data.lines) ? e.data.lines : [];
     buildLine(data, e.data.line_id);
     buildMonth(e.data.month);
+    selFit(lineSel); selFit(monthSel);
     fill();
     var sd = e.data.sheet, cur = lineSel ? lineSel.value : "", mon = monthSel ? monthSel.value : "";
     if (!cur) { fillDays(null); note.textContent = "Select a line to load MES data."; return; }
@@ -856,10 +1486,16 @@
 (function () {
   if (window.__cbCells) return;
   window.__cbCells = true;
-  var SKIP = ".toolbar, .no-print, .cb-hov, .cb-tip";
+  var SKIP = ".toolbar, .no-print, .cb-hov, .cb-tip, .cb-xrow, .cb-mesadm";   // 2026-12-21: + Defect sheet extra rows, Track Record admin boxes
   var applying = false, canSave = false, scope = "", dirty = {}, timer = null, seq = 0, pend = {}, retry = {};
   var base = {}, init = null, applied = {};
+  var mine = {};                            // 2026-12-07: {key: {v, t}} our own last saved value, kept 90 s
+  var curInfo = null;                       // 2026-12-07: the info MES sent with the cells (5S, Q Chart)
   var today = "", setOn = {}, open = true, P = {}, noteAt = 0, admin = false;
+  var reopen = [];                          // 2026-11-28: rejected weeks [[from, to]], open again
+  // 2026-12-01 (operator): Safety Chart - today's box opens 5 min before the night shift (or its OT)
+  // ends.  opensAt = local time (ms) it opens, from the Control Board; 0 = no hold.
+  var opensAt = 0, opensWhy = "", openTimer = null;
   function skip(el) { return !!(el.closest && el.closest(SKIP)); }
   function isForm(el) { return /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName); }
   function isEdit(el) {
@@ -890,11 +1526,17 @@
   function why(k, el) {                     // "" = may be changed, else the reason
     if (!today) return "";                  // older API without the day rule: as before
     if (!canSave) return scope ? "Saved copy: read-only" : "Pick a line in the Control Board filter to enter data";
-    if (admin) return dateOf(el) === "X" ? "This box cannot be filled" : "";      // admin: any day
-    if (!open) return "Only today's entries (" + dmy(today) + ") can be made: this sheet is for another period";
     var dk = dateOf(el), w = /^W:(.{10}):(.{10})$/.exec(dk);
     if (dk === "X") return "This box cannot be filled";
+    // 2026-11-14 (operator): a future day is never filled, admin included
+    if ((/^\d{4}-\d{2}-\d{2}$/.test(dk) && dk > today) || (w && w[1] > today)) return "Future dates cannot be filled";
+    if (admin) return "";                   // admin: any earlier day too
+    // 2026-11-28 (operator): a weekly sheet rejected by the section in-charge goes back to the line
+    // leader — that week's day boxes open again until it is sent for approval again
+    if (/^\d{4}-\d{2}-\d{2}$/.test(dk) && reopen.some(function (r) { return r && r[0] <= dk && dk <= r[1]; })) return "";
+    if (!open) return "Only today's entries (" + dmy(today) + ") can be made: this sheet is for another period";
     if (/^\d{4}-\d{2}-\d{2}$/.test(dk) && dk !== today) return "Only today's column (" + dmy(today) + ") can be changed";
+    if (opensAt && dk === today && Date.now() < opensAt) return opensWhy || "Not open yet";
     if (w && !(w[1] <= today && today <= w[2])) return "Only the current week's box can be signed";
     if (setOn[k] && setOn[k] < today) return "Entered on " + dmy(setOn[k]) + ": it cannot be changed";
     return "";
@@ -984,6 +1626,17 @@
   function apply(cells, sc) {
     var m = keyed();
     if (!init) init = snap(m);
+    // 2026-12-07 (5S, operator: "kuchh right tick apne aap remove ho jate hai"): a change the user made that
+    // is not saved yet (waiting for its 600 ms save, or on its way) keeps its value AND its "before", and a
+    // copy older than the user's own last save is not put back over it.  Before, every incoming copy (the
+    // echo after each save, the minute refresh) reset "before" to what was on screen, so a tick made within
+    // ~1 s after another save looked saved and was never sent: 8-10 of 20 ticks lost at a reading pace.
+    var same = sc === scope, now = Date.now(), held = {};
+    if (same) {
+      for (var kd in dirty) held[kd] = 1;
+      for (var sq in pend) if (pend[sq]) for (var kq in pend[sq]) held[kq] = 1;
+    }
+    var shown = {};
     applying = true;
     try {
       if (sc !== scope) {                  // another line / period: its typed entries go
@@ -994,13 +1647,29 @@
       }
       for (var k in cells) {
         var el = m[k];
+        shown[k] = cells[k];
         // MES has a value there (read-only, not by our lock): MES wins
         if (!el || (isForm(el) && el.readOnly && !el.hasAttribute("data-cb-lock"))) continue;
+        if (held[k]) { shown[k] = read(el); continue; }                    // the user's change, still being saved
+        var my = same ? mine[k] : null;
+        if (my && now - my.t < 90000 && cells[k] !== my.v) { shown[k] = my.v; continue; }   // older than our save
         if (read(el) !== cells[k]) write(el, cells[k]);
       }
+      // 2026-12-07: a sheet may give a click mark with NOTHING saved a default (window.cbDefaults: Q Chart green
+      // on working days).  Applied here, before the "before" snapshot, so a default never counts as a change
+      // (a toolbar click would otherwise try to save every default) — only the user's own change is saved.
+      if (typeof window.cbDefaults === "function") {
+        for (var kd2 in m) {
+          if (kd2.charAt(0) !== "k" || (kd2 in cells) || held[kd2]) continue;
+          try { window.cbDefaults(m[kd2], curInfo, P); } catch (err) { /* a default never breaks the sheet */ }
+        }
+      }
     } finally { applying = false; }
-    scope = sc; applied = cells;
+    if (!same) mine = {};
+    scope = sc; applied = shown;
+    var before = base;
     base = snap(keyed());
+    if (same) for (var kh in dirty) { if (kh in before) base[kh] = before[kh]; else delete base[kh]; }
   }
   function mark(el) {
     if (applying || !el) return;
@@ -1014,6 +1683,25 @@
     for (var k in m) if (k.charAt(0) === "k" && read(m[k]) !== base[k]) dirty[k] = m[k];
     clearTimeout(timer); timer = setTimeout(flush, 600);
   }
+  // 2026-12-14 (operator, Skill Matrix: "sheet par ek save button bhi laga de"): a sheet's Save button sends every box
+  // that differs from what was last saved / loaded (a change the auto-save did not see is saved too).  Returns how many.
+  window.cbSaveAll = function () {
+    if (applying) return 0;
+    var m = keyed(), n = 0;
+    for (var k in m) {
+      var el = m[k];
+      if (!el.isConnected || (isForm(el) && el.readOnly)) continue;
+      if (read(el) !== base[k]) { dirty[k] = el; n++; }
+    }
+    clearTimeout(timer);
+    if (!n) {
+      if (canSave) status("All saved", "done");
+      else status(scope ? "Not saved: read-only" : "Not saved: pick a line in the Control Board filter", "error");
+      return 0;
+    }
+    flush();
+    return n;
+  };
   function flush() {
     var ch = {}, any = false;
     for (var k in dirty) {
@@ -1040,6 +1728,16 @@
   document.addEventListener("change", function (e) { var t = e.target; if (t && isForm(t) && !skip(t) && !t.classList.contains("cb-sel")) mark(t); }, true);
   document.addEventListener("click", function (e) {      // bubble phase: after the sheet's own onclick
     var t = e.target, el = t && t.closest ? t.closest("[onclick]") : null;
+    // 2026-12-14 (operator, Skill Matrix: "auto me data save nahi ho raha hai"): the sheet's own onclick may redraw the
+    // box it is on (Skill Matrix circle: innerHTML) - the tapped node is then out of the page with no box above it, and
+    // the tap was never saved (only taps on the cell's edge were).  The box is found on the path the click took.
+    if (!el && t && t.isConnected === false && e.composedPath) {
+      var pth = e.composedPath();
+      for (var pi = 0; pi < pth.length; pi++) {
+        var pe = pth[pi];
+        if (pe && pe.nodeType === 1 && pe.hasAttribute("onclick")) { if (pe.isConnected) el = pe; break; }
+      }
+    }
     if (!el) return;
     // a button (toolbar too: "Mark all safe", reset) may change many marks at once
     if (/^(BUTTON|A)$/.test(el.tagName) || el.closest("button")) { setTimeout(markAllMarks, 0); return; }
@@ -1070,14 +1768,20 @@
       setOn = d.set || {};
       open = d.open !== false;
       admin = !!d.admin;
+      reopen = Array.isArray(d.reopen) ? d.reopen : [];
+      opensAt = +d.opensAt || 0;
+      opensWhy = String(d.opensWhy || "");
+      clearTimeout(openTimer);
+      if (opensAt > Date.now()) openTimer = setTimeout(lockAll, Math.min(opensAt - Date.now() + 500, 86400000));
       P = pinfo(d.period, d.pkind);
+      curInfo = d.info || null;
       apply(d.cells || {}, String(d.scope || ""));
       lockAll();
     } else if (d.type === "cb-cells-ack") {
       var ch = pend[d.seq];
       delete pend[d.seq];
       if (d.ok) {
-        if (ch) for (var k in ch) { base[k] = ch[k]; if (today && String(ch[k]).trim()) setOn[k] = setOn[k] || today; }
+        if (ch) for (var k in ch) { base[k] = ch[k]; if (today && String(ch[k]).trim()) setOn[k] = setOn[k] || today; mine[k] = { v: ch[k], t: Date.now() }; }
         status("Saved", "done");
       } else if (d.locked) {                  // the day rule said no: put the saved value back
         status("Not saved: " + (d.error || "locked"), "error");
@@ -1099,6 +1803,185 @@
     }
   });
 })();
+</script>
+
+<style>
+.cb-wsign{display:flex;align-items:center;justify-content:center;gap:3px;width:100%;box-sizing:border-box;
+  overflow:hidden;padding:1px 2px;font:bold 11px/1.1 Arial,Helvetica,sans-serif;color:#0f172a;text-transform:uppercase;
+  white-space:nowrap}
+.cb-wsign img{max-height:100%;max-width:100%;object-fit:contain;display:block}
+.cb-wwait{display:none}
+.cb-wwait.cb-screen{display:block;width:100%;text-align:center;font:italic 10px Arial,Helvetica,sans-serif;color:#94a3b8;
+  white-space:nowrap;overflow:hidden}
+.cb-wchip{display:inline-flex;align-items:center;gap:2px;height:100%;margin:0 3px}
+.cb-wchip b{font-size:9px;color:#475569}
+@media print{.cb-wwait{display:none!important}}
+/* 2026-12-16 (operator: "browser me jis bhi sheet par signature box hai uski jagah approve button ana chahiye, signature box
+   only lan app and android apk me rahe"): in the browser a sign box is a ✓ Approve button (the MES posts approve: true; only the
+   sheet's approver gets it); screen only, never printed or in the PDF (cb-screen comes off for the PDF) */
+.cb-wap{display:none}
+.cb-wap.cb-screen{display:inline-flex;align-items:center;justify-content:center;margin:1px auto;padding:1px 9px;border:1px solid #15803d;
+  border-radius:4px;background:#16a34a;color:#fff;font:bold 10.5px/1.35 Arial,Helvetica,sans-serif;white-space:nowrap;cursor:pointer;
+  text-transform:none;font-style:normal;letter-spacing:0}
+.cb-wapw{display:flex;align-items:center;justify-content:center;width:100%;box-sizing:border-box;overflow:hidden;cursor:pointer}
+@media print{.cb-wap{display:none!important}}
+</style>
+<script>
+(function () {
+  function dm(iso) { var m = /^(\d{4})-(\d{2})-(\d{2})T?(\d{2})?:?(\d{2})?/.exec(String(iso || "")); return m ? m[3] + "-" + m[2] + (m[4] ? " " + m[4] + ":" + m[5] : "") : ""; }
+  function signEl(s, h) {
+    var d = document.createElement("div");
+    d.className = "cb-wsign";
+    d.style.height = Math.max(14, h || 20) + "px";
+    d.title = s.status === "SIGNED" ? "Signed on the sheet" + (s.at ? " · " + dm(s.at) : "")
+      : "Weekly sign: " + String(s.name || "").toUpperCase() + (s.at ? " · " + dm(s.at) : "");
+    if (s.image) { var im = document.createElement("img"); im.src = s.image; im.alt = s.name || ""; d.appendChild(im); }
+    else d.textContent = String(s.name || "").toUpperCase();
+    return d;
+  }
+  function waitEl(rej) {
+    var w = document.createElement("div"); w.className = "cb-wwait cb-screen";
+    // 2026-12-02 (operator): who rejected it, with the remark
+    var by = rej && rej.by ? " by " + String(rej.by).toUpperCase() : "";
+    w.textContent = rej ? "Rejected" + by + (rej.reason ? ": " + rej.reason : "") : "Awaiting approval";
+    if (rej) { w.style.color = "#b91c1c"; w.style.fontWeight = "bold"; w.title = "Rejected" + by + ": " + (rej.reason || ""); }
+    return w;
+  }
+  function clear(host) {
+    [].slice.call(host.parentNode ? host.parentNode.querySelectorAll(".cb-wsign[data-cbw], .cb-wwait[data-cbw], .cb-wapw[data-cbw]") : [])
+      .forEach(function (x) { if (x.getAttribute("data-cbw") === host.getAttribute("data-cbw-id")) x.parentNode.removeChild(x); });
+  }
+  var seq = 0;
+  // 2026-12-02 (operator): sign a week box directly on the sheet (Control Board page: can_sign) —
+  // a tap opens the sign box of the page; a week signed here is not sent for approval
+  var canSign = false;
+  var apMode = false;                 // 2026-12-16: browser — ✓ Approve instead of the sign pad (the MES decides)
+  var unsign = false;                 // 2026-12-18: the admin's × on a sign (SIGN_DEL)
+  function delX(d, s) { if (unsign && window.cbSignDel) window.cbSignDel(d, { slot: slotOf(s), label: wlabel(s) }); }
+  function apBtn() { var b = document.createElement("span"); b.className = "cb-wap cb-screen"; b.textContent = "✓ Approve"; return b; }
+  function slotOf(s) { return "w" + s.week + (s.box === "B" ? "B" : ""); }
+  function wlabel(s) { return "Week " + s.week + (s.from ? " (" + dm(s.from) + " to " + dm(s.to) + ")" : "")
+    + (s.box ? " · " + s.box + " shift" : ""); }
+  // 2026-12-08 (operator: "jis signature box me sign karu only usi me sign hona chahiye"): a sheet with an
+  // A-shift and a B-shift box per week (Track Record, Defect Recording) gets one sign PER BOX from the MES
+  // (s.boxes {A, B}, s.box_signable); a box shows only its own sign, or the approver's once the week is approved
+  function boxKey(el) { return el.getAttribute("data-cbw-box") || (/^B-/.test(el.id || "") ? "B" : "A"); }
+  function view(s, k) {
+    if (!s.boxes) return s;                                   // one box per week: as before
+    var own = s.boxes[k], v = { week: s.week, from: s.from, to: s.to, box: k, reason: s.reason, by: s.by };
+    if (own) { v.status = "SIGNED"; v.image = own.image; v.at = own.at; }
+    else if (s.status === "APPROVED") { v.status = "APPROVED"; v.image = s.image; v.at = s.at; v.name = s.name; }
+    else v.status = s.status === "SIGNED" ? "OPEN" : s.status;
+    v.signable = !!(s.box_signable && s.box_signable[k]);
+    return v;
+  }
+  function hook(el, s) {
+    var on = canSign && !!s.signable;
+    el.setAttribute("data-cbs-slot", on ? "w" + s.week + (s.box === "B" ? "B" : "") : "");
+    el.setAttribute("data-cbs-label", on ? wlabel(s) : "");
+    el.style.cursor = on ? "pointer" : "";
+    if (on) el.title = (apMode ? "Tap to approve " : "Tap to sign ") + wlabel(s);
+    if (el.tagName === "INPUT") {
+      if (on) { el.readOnly = true; el.setAttribute("data-cbs-ro", "1"); }
+      else if (el.hasAttribute("data-cbs-ro")) { el.readOnly = false; el.removeAttribute("data-cbs-ro"); }
+    }
+    if (!el.hasAttribute("data-cbs-click")) {
+      el.setAttribute("data-cbs-click", "1");
+      el.addEventListener("click", function () {
+        var sl = el.getAttribute("data-cbs-slot");
+        if (sl) try { window.parent.postMessage({ type: "cb-sign-open", slot: sl, label: el.getAttribute("data-cbs-label") || "" }, "*"); } catch (x) {}
+      });
+    }
+  }
+  function applyInput(el, s) {
+    if (!el.getAttribute("data-cbw-id")) { el.setAttribute("data-cbw-id", "w" + (++seq)); el.setAttribute("data-cbw-ph", el.placeholder || ""); }
+    var h = el.offsetHeight || (el.parentNode && el.parentNode.offsetHeight) || 20;
+    clear(el);
+    if (s.status === "APPROVED" || s.status === "SIGNED") {
+      var d = signEl(s, h);
+      d.setAttribute("data-cbw", el.getAttribute("data-cbw-id"));
+      delX(d, s);
+      el.style.display = "none"; el.readOnly = true; el.setAttribute("data-cb-wsigned", "1");
+      el.parentNode.insertBefore(d, el.nextSibling);
+    } else {
+      if (el.hasAttribute("data-cb-wsigned")) { el.style.display = ""; el.removeAttribute("data-cb-wsigned"); el.readOnly = false; }
+      if (el.hasAttribute("data-cb-wap")) { el.style.display = ""; el.removeAttribute("data-cb-wap"); }
+      el.placeholder = s.status === "REJECTED" && !el.value ? "Rejected" + (s.by ? " by " + String(s.by).toUpperCase() : "") + (s.reason ? ": " + s.reason : "")
+        : el.getAttribute("data-cbw-ph");   // 2026-11-28; 2026-12-02 by + remark
+      if (canSign && s.signable && !el.value && s.status !== "REJECTED") {
+        if (apMode) {                                                    // 2026-12-16: a ✓ Approve button in the box
+          var w = document.createElement("div"), sl = slotOf(s), lb = wlabel(s);
+          w.className = "cb-wapw"; w.style.height = Math.max(14, h || 20) + "px"; w.title = "Tap to approve " + lb;
+          w.setAttribute("data-cbw", el.getAttribute("data-cbw-id"));
+          w.appendChild(apBtn());
+          w.addEventListener("click", function () { try { window.parent.postMessage({ type: "cb-sign-open", slot: sl, label: lb }, "*"); } catch (x) {} });
+          el.style.display = "none"; el.setAttribute("data-cb-wap", "1");
+          el.parentNode.insertBefore(w, el.nextSibling);
+        } else el.placeholder = "✍ " + el.getAttribute("data-cbw-ph");   // 2026-12-02: no "Awaiting approval" in a sign box
+      }
+    }
+    hook(el, s);
+  }
+  function applyCell(td, s) {
+    if (!td.getAttribute("data-cbw-id")) td.setAttribute("data-cbw-id", "w" + (++seq));
+    var h = td.offsetHeight || 24;
+    [].slice.call(td.querySelectorAll(".cb-wsign, .cb-wwait, .cb-wap")).forEach(function (x) { td.removeChild(x); });
+    if (s.status === "APPROVED" || s.status === "SIGNED") { var sd = signEl(s, h - 4); td.appendChild(sd); delX(sd, s); }
+    else if (s.status === "REJECTED") td.appendChild(waitEl(s));         // 2026-11-28
+    if (canSign && s.signable && apMode) td.appendChild(apBtn());       // 2026-12-16: browser
+    else if (canSign && s.signable) {                                     // 2026-12-02
+      var hw = td.querySelector(".cb-wwait");
+      if (hw) hw.textContent += " · ✍ tap to sign";
+      else { hw = document.createElement("div"); hw.className = "cb-wwait cb-screen"; hw.textContent = "✍ tap to sign"; td.appendChild(hw); }
+    }
+    hook(td, s);
+  }
+  function boxes(week) {
+    var re = new RegExp("^Week " + week + "( Sign)?$");
+    return [].filter.call(document.querySelectorAll("input"), function (el) {
+      return re.test(el.getAttribute("data-cbw-ph") || el.placeholder || "");
+    });
+  }
+  window.addEventListener("message", function (e) {
+    if (e.source !== window.parent || !e.data || e.data.type !== "cb-week-signs") return;
+    var signs = Array.isArray(e.data.signs) ? e.data.signs : [];
+    canSign = !!e.data.can_sign; apMode = !!e.data.approve; unsign = !!e.data.unsign;
+    try {
+      if (typeof window.cbWeekRender === "function") { window.cbWeekRender(signs); return; }
+      signs.forEach(function (s) {
+        var list = typeof window.cbWeekBoxes === "function" ? window.cbWeekBoxes(s) : boxes(s.week);
+        (list || []).forEach(function (el) { var v = view(s, boxKey(el)); if (el.tagName === "TD") applyCell(el, v); else applyInput(el, v); });
+      });
+    } catch (x) { try { console.error("week signs", x); } catch (y) {} }
+  });
+})();
+</script>
+
+<style>
+.cb-sdel{display:none}
+.cb-sdel.cb-screen{display:flex;position:absolute;top:1px;right:1px;z-index:6;width:14px;height:14px;box-sizing:border-box;
+  align-items:center;justify-content:center;padding:0;border:1px solid #c30010;border-radius:50%;background:#fff;color:#c30010;
+  font:bold 11px/1 Arial,Helvetica,sans-serif;cursor:pointer;user-select:none}
+.cb-sdel.cb-screen:hover{background:#c30010;color:#fff}
+@media print{.cb-sdel{display:none!important}}
+</style>
+<script>
+window.cbSignDel = function (host, msg) {
+  if (!host) return;
+  [].slice.call(host.children).forEach(function (x) { if (x.classList && x.classList.contains("cb-sdel")) host.removeChild(x); });
+  if (!msg || !msg.slot) return;
+  var b = document.createElement("span");
+  b.className = "cb-sdel cb-screen"; b.setAttribute("role", "button"); b.setAttribute("data-delete", "icon");
+  b.textContent = "\u00d7"; b.title = "Delete this sign (admin)";
+  b.addEventListener("click", function (e) {
+    e.preventDefault(); e.stopPropagation();
+    var m = { type: "cb-sign-delete", slot: msg.slot, label: msg.label || "" };
+    if (msg.sm) { m.sm = 1; m.month = msg.month; }
+    try { window.parent.postMessage(m, "*"); } catch (x) { /* no MES page around the sheet */ }
+  });
+  try { if (window.getComputedStyle(host).position === "static") host.style.position = "relative"; } catch (x) {}
+  host.appendChild(b);
+};
 </script>
 </body>
 

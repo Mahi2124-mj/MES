@@ -74,6 +74,9 @@ REASONS = {
     "shift_wipe":     "Footage deleted at shift change",
     "clip_failed":    "Clip not cut (camera was recording)",
     "unknown":        "Not tracked (tracker was not running)",
+    "late_log":       "Cycle written late by the collector (clip pending)",
+    "footage_gap":    "Clip kept but short: the recording has a hole",
+    "clip_short":     "Clip kept but short: the recording holds more (cut short)",
 }
 # worst first — a cycle overlapping several states takes the worst one
 _STATE_RANK = {"cms_down": 0, "camera_offline": 2, "camera_hung": 3, "camera_wrong_ip": 3,
@@ -395,9 +398,7 @@ def _sample():
 def _clip_dir_cache():
     cache = {}
 
-    def has(kind, owner, rec_date, seq, ng, shift, line_id):
-        from routers.clip_archive import clip_path
-        p = clip_path(kind, owner, rec_date, seq, ng, shift, line_id)
+    def _in(p):
         d, leaf = os.path.split(p)
         if d not in cache:
             try:
@@ -406,8 +407,53 @@ def _clip_dir_cache():
                 cache[d] = set()
         other = leaf.replace("_ng.mp4", ".mp4") if leaf.endswith("_ng.mp4") \
             else leaf.replace(".mp4", "_ng.mp4")
-        return leaf in cache[d] or other in cache[d]
+        return next((os.path.join(d, x) for x in (leaf, other) if x in cache[d]), None)
+
+    def has(kind, owner, rec_date, seq, ng, shift, line_id, ts=None, next_ts=None):
+        # 2026-12-07 — both clip disks (clip_archive.COPY_ROOT for copy mode)
+        # 2026-12-23 — with ts: the part's time-named clip (a cycle_seq can repeat in a shift), or a
+        # classic-name clip that shows THIS part (clip_archive._owned; next_ts = the next part with the
+        # same seq in the shift, if known)
+        from routers.clip_archive import clip_paths, _t_tok, _owned
+        t = _t_tok(ts) if ts else ""
+        if t:
+            for p in clip_paths(kind, owner, rec_date, seq, ng, shift, line_id, t):
+                if _in(p):
+                    return True
+        for p in clip_paths(kind, owner, rec_date, seq, ng, shift, line_id):
+            hit = _in(p)
+            if hit and (not ts or _owned(hit, ts, next_ts)):
+                return True
+        return False
     return has
+
+
+# 2026-12-23 — LATE ROWS.  A collector writes a GAP part's row only when the next shift starts (hours
+# later), after this tracker's time cursor has passed it, so those cycles were never judged (23-12: 0
+# missing rows for ~6,700 GAP Final cycles without a clip).  Main lines are now also followed by id:
+# each evaluation judges the rows inserted since the last one whose time was already behind the cursor.
+# The read position (per line) is kept in this file; first sight = from now on.
+_LATE_IDS = os.path.join(_HERE, "..", "cache", "vcov_late_ids.json")
+_LATE_RECHECK_H = 48       # a late row's clip is cut from the backlog for up to 47 h
+
+
+def _late_ids_load() -> dict:
+    try:
+        with open(_LATE_IDS, encoding="utf-8") as fh:
+            return {str(k): int(v) for k, v in (json.load(fh) or {}).items()}
+    except Exception:
+        return {}
+
+
+def _late_ids_save(d: dict) -> None:
+    try:
+        os.makedirs(os.path.dirname(_LATE_IDS), exist_ok=True)
+        tmp = _LATE_IDS + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump(d, fh)
+        os.replace(tmp, _LATE_IDS)
+    except Exception as exc:
+        print(f"[VCOV] late-row position not saved: {exc}", flush=True)
 
 
 def _load_states(cur, t0, t1):
@@ -490,31 +536,54 @@ def _evaluate():
         line_by_id = {ln["id"]: ln for ln in lines}
         cycles = []            # (line_id, machine_key, machine_name, cam, row)
         cursors = {}
+        late_ids = _late_ids_load()
+        late_new = dict(late_ids)
+        late_keys = set()
 
         for ln in lines:
             src = f"line:{ln['id']}"
             last = _cursor(cur, src, now)
-            if last >= horizon:
-                continue
             tbl = f"{ln['db_table_name']}_ct_log"
             if not _TABLE_RE.match(tbl):
                 continue
+            lk = str(ln["id"])
             try:
                 cur.execute("SAVEPOINT vcov_line")
-                cur.execute(f"""SELECT cycle_seq, record_date, shift_name,
-                                       ts::timestamptz AS ts_end,
-                                       ct_value AS ct, part_code,
-                                       COALESCE(is_ng, FALSE) AS is_ng
-                                  FROM {tbl}
-                                 WHERE ts > %s AND ts <= %s
-                                 ORDER BY ts LIMIT 20000""", (_naive(last), _naive(horizon)))
-                rows = cur.fetchall()
+                cur.execute(f"SELECT COALESCE(max(id), 0) AS m FROM {tbl}")
+                max_id = int(cur.fetchone()["m"])
+                rows = []
+                if last < horizon:
+                    cur.execute(f"""SELECT id, cycle_seq, record_date, shift_name,
+                                           ts::timestamptz AS ts_end,
+                                           ct_value AS ct, part_code,
+                                           COALESCE(is_ng, FALSE) AS is_ng
+                                      FROM {tbl}
+                                     WHERE ts > %s AND ts <= %s AND id <= %s
+                                     ORDER BY ts LIMIT 20000""", (_naive(last), _naive(horizon), max_id))
+                    rows = cur.fetchall()
+                # rows inserted since the last evaluation whose time the cursor had already passed
+                late = []
+                if lk in late_ids and late_ids[lk] < max_id:
+                    cur.execute(f"""SELECT id, cycle_seq, record_date, shift_name,
+                                           ts::timestamptz AS ts_end,
+                                           ct_value AS ct, part_code,
+                                           COALESCE(is_ng, FALSE) AS is_ng
+                                      FROM {tbl}
+                                     WHERE id > %s AND id <= %s AND ts <= %s
+                                     ORDER BY id LIMIT 20000""", (late_ids[lk], max_id, _naive(last)))
+                    late = cur.fetchall()
                 cur.execute("RELEASE SAVEPOINT vcov_line")
             except Exception:
                 cur.execute("ROLLBACK TO SAVEPOINT vcov_line")
                 continue
-            cursors[src] = rows[-1]["ts_end"] if len(rows) == 20000 else horizon
+            if last < horizon:
+                cursors[src] = rows[-1]["ts_end"] if len(rows) == 20000 else horizon
+            late_new[lk] = (late[-1]["id"] if len(late) == 20000 else max_id)
             for r in rows:
+                cycles.append((ln["id"], "main", ln.get("mname") or "Final Inspection",
+                               ln.get("cam"), r, "line", ln["id"]))
+            for r in late:
+                late_keys.add((ln["id"], r["id"]))
                 cycles.append((ln["id"], "main", ln.get("mname") or "Final Inspection",
                                ln.get("cam"), r, "line", ln["id"]))
 
@@ -545,26 +614,69 @@ def _evaluate():
         else:
             states = {}
 
-        hourly, missing, seen = {}, [], set()
+        hourly, missing, seen = {}, [], {}
+        # 2026-12-23 — two parts can share a cycle_seq in a shift (GAP, OT restart): each is its own cycle;
+        # only rows < 1 s apart are one cycle written twice.  The group's cycle ends (this batch) say
+        # which part a classic-name clip shows (the last one that ended before it was written).
+        from routers.clip_archive import _next_of, _epoch
+        # 2026-12-24 (P5) — clips the cutter kept short because the recording has a hole (clip index, table
+        # short): still a clip (hourly clips), and listed with reason footage_gap.  One query a run.
+        try:
+            from routers.clip_archive import short_index, clip_paths as _cpaths, _t_tok as _ttok
+            sidx = short_index()
+        except Exception:
+            sidx = {}
+        grp = {}
         for lid, mkey, mname, cam, r, kind, owner in cycles:
-            ck = (lid, mkey, r["record_date"], r.get("shift_name"), r["cycle_seq"], r["is_ng"])
-            if ck in seen:
+            e = _epoch(r["ts_end"])
+            if e is not None:
+                grp.setdefault((lid, mkey, r["record_date"], r.get("shift_name"), r["cycle_seq"], r["is_ng"]),
+                               []).append(e)
+        for v in grp.values():
+            v.sort()
+        for lid, mkey, mname, cam, r, kind, owner in cycles:
+            gk = (lid, mkey, r["record_date"], r.get("shift_name"), r["cycle_seq"], r["is_ng"])
+            e = _epoch(r["ts_end"])
+            prev = seen.setdefault(gk, [])
+            if (e is None and prev) or (e is not None and any(x is not None and abs(e - x) < 1.0
+                                                              for x in prev)):
                 continue          # a repeated log row is the same cycle and the same clip
-            seen.add(ck)
+            prev.append(e)
             ts_end = r["ts_end"]
             ct = float(r["ct"]) if r.get("ct") is not None else None
             ts_start = r.get("ts_start") or (ts_end - timedelta(seconds=ct) if ct else ts_end)
             shift = r.get("shift_name") or "UNKNOWN"
-            ok = has_clip(kind, owner, r["record_date"], r["cycle_seq"], r["is_ng"], shift, lid)
+            ok = has_clip(kind, owner, r["record_date"], r["cycle_seq"], r["is_ng"], shift, lid, ts_end,
+                          _next_of(grp.get(gk) or [], ts_end))
             hk = (r["record_date"], shift, lid, mkey,
                   ts_end.replace(minute=0, second=0, microsecond=0))
             h = hourly.setdefault(hk, [mname, 0, 0, 0])
             h[1] += 1
             if ok:
                 h[2] += 1
+                if sidx:
+                    try:
+                        _t = _ttok(ts_end)
+                        cand = list(_cpaths(kind, owner, r["record_date"], r["cycle_seq"], r["is_ng"], shift,
+                                            lid, _t)) + list(_cpaths(kind, owner, r["record_date"],
+                                                                     r["cycle_seq"], r["is_ng"], shift, lid))
+                        sh_ = next((sidx[x] for x in cand if x in sidx), None)
+                    except Exception:
+                        sh_ = None
+                    if sh_:
+                        want, got, have, why = sh_
+                        missing.append((r["record_date"], shift, lid, mkey, mname, r["cycle_seq"],
+                                        r["is_ng"], ts_start, ts_end, r.get("part_code"), ct,
+                                        cam, cams_ip.get(cam or "", ""),
+                                        "footage_gap" if why == "footage_gap" else "clip_short",
+                                        f"clip {got:.1f} s of {want:.1f} s; the recording has {have:.1f} s of "
+                                        f"this window"))
                 continue
             h[3] += 1
             reason, detail = _reason(cam, ts_start, ts_end, states, bounds)
+            if kind == "line" and (lid, r.get("id")) in late_keys \
+                    and reason in ("clip_failed", "unknown", "shift_wipe"):
+                reason, detail = "late_log", "the collector wrote this cycle late; its clip is cut from the backlog"
             missing.append((r["record_date"], shift, lid, mkey, mname, r["cycle_seq"],
                             r["is_ng"], ts_start, ts_end, r.get("part_code"), ct,
                             cam, cams_ip.get(cam or "", ""), reason, detail))
@@ -591,22 +703,41 @@ def _evaluate():
                                        cycle_seq, is_ng) DO NOTHING""", row)
         for src, ts in cursors.items():
             pc.execute("UPDATE mes_vcov_cursor SET last_ts = %s WHERE source = %s", (ts, src))
+        _late_ids_save(late_new)
 
         # a clip that arrived late (archiver backlog) turns a "missing" into a clip
         cur.execute("""SELECT id, record_date, shift_name, line_id, machine_key,
                               cycle_seq, is_ng, ts_end
                          FROM mes_vcov_missing
-                        WHERE ts_end > now() - interval '%s hours'
-                          AND reason IN ('clip_failed', 'shift_wipe', 'unknown',
-                                         'camera_hung', 'camera_offline',
-                                         'camera_wrong_ip',
-                                         'network_down', 'cms_down')""" % RECHECK_H)
+                        WHERE (ts_end > now() - interval '%s hours'
+                               AND reason IN ('clip_failed', 'shift_wipe', 'unknown',
+                                              'camera_hung', 'camera_offline',
+                                              'camera_wrong_ip',
+                                              'network_down', 'cms_down'))
+                           OR (reason = 'late_log' AND ts_end > now() - interval '%s hours')"""
+                    % (RECHECK_H, _LATE_RECHECK_H))
         for r in cur.fetchall():
             kind, owner = (("line", r["line_id"]) if r["machine_key"] == "main"
                            else ("sub", int(r["machine_key"][4:])))
             if has_clip(kind, owner, r["record_date"], r["cycle_seq"], r["is_ng"],
-                        r["shift_name"], r["line_id"]):
-                pc.execute("DELETE FROM mes_vcov_missing WHERE id = %s", (r["id"],))
+                        r["shift_name"], r["line_id"], r["ts_end"]):
+                sh_ = None
+                if sidx:
+                    try:
+                        cand = list(_cpaths(kind, owner, r["record_date"], r["cycle_seq"], r["is_ng"],
+                                            r["shift_name"], r["line_id"], _ttok(r["ts_end"]))) + \
+                            list(_cpaths(kind, owner, r["record_date"], r["cycle_seq"], r["is_ng"],
+                                         r["shift_name"], r["line_id"]))
+                        sh_ = next((sidx[x] for x in cand if x in sidx), None)
+                    except Exception:
+                        sh_ = None
+                if sh_:                  # P5: the clip came, but short — keep it listed
+                    pc.execute("UPDATE mes_vcov_missing SET reason = %s, detail = %s WHERE id = %s",
+                               ("footage_gap" if sh_[3] == "footage_gap" else "clip_short",
+                                f"clip {sh_[1]:.1f} s of {sh_[0]:.1f} s; the recording has {sh_[2]:.1f} s "
+                                f"of this window", r["id"]))
+                else:
+                    pc.execute("DELETE FROM mes_vcov_missing WHERE id = %s", (r["id"],))
                 pc.execute("""UPDATE mes_vcov_hourly
                                  SET clips = clips + 1, missing = GREATEST(missing - 1, 0)
                                WHERE record_date = %s AND shift_name = %s AND line_id = %s

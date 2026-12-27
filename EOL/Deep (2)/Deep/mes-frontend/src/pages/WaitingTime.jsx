@@ -208,7 +208,7 @@ export default function WaitingTime() {
                   fontFamily: "'Barlow',sans-serif" }}>
       {/* On phones the parent has no side-padding, so the -24px full-bleed margin
           spilled off-screen → kill the horizontal bleed under 600px. */}
-      <style>{`@media (max-width:600px){.wt-page{margin-left:0 !important;margin-right:0 !important;padding-left:14px !important;padding-right:14px !important;}}`}</style>
+      <style>{`@media (max-width:600px){.wt-page{margin-left:0 !important;margin-right:0 !important;padding-left:14px !important;padding-right:14px !important;} .wt-grid{grid-template-columns:minmax(0,1fr) !important;} .wt-grid>*{grid-column:auto !important;}}`}</style>
       <PageTopbar leading="Waiting" accent="Time" />
       <div style={{ display: "flex", alignItems: "center", gap: 14, margin: "12px 0 6px" }}>
         <div style={{ marginLeft: "auto", display: "flex", gap: 6 }}>
@@ -231,7 +231,7 @@ export default function WaitingTime() {
       {err && <div style={{ color: C.bad }}>Could not load: {err}</div>}
 
       {d && !loading && (
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0,1fr))",
+        <div className="wt-grid" style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0,1fr))",
                       gap: 14 }}>
           <Card title="Page open" sub="all routes">
             <Summary label="PAGE" colour={C.page} d={d.page_summary} />

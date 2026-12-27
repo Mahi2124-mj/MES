@@ -269,8 +269,8 @@
         html += `<tr><td colspan="34" class="bg-cyan thick-bottom text-center" style="padding: 10px 50px;">
     <div style="display: flex; justify-content: space-between; align-items: center; width: 100%;">
         <span class="bold title-font">5S Daily Check Sheet</span>
-        <span class="header-font" style="margin-left: 100px;">{ Zone : <input class="header-input"> ( Sub Zone : <input class="header-input"> ) }</span>
-        <span class="header-font">Sub Zone Leader : <input class="header-input" style="width:150px;"></span>
+        <span class="header-font" style="margin-left: 100px;">{ Zone : <input class="header-input"> ( Line : <input class="header-input"> ) }</span>
+        <span class="header-font">Line Leader : <input class="header-input" style="width:260px;"></span>
     </div>
   </td></tr>`;
 
@@ -339,7 +339,7 @@
     </script>
 
 
-<script src="cb-pdf.js?v=70e072f2"></script>
+<script src="cb-pdf.js?v=1a9152d0"></script>
 
 <script>
 /* MES Control Board: fit-to-width zoom requested by the page around this frame. */
@@ -371,10 +371,16 @@
 (function () {
   if (window.__cbCells) return;
   window.__cbCells = true;
-  var SKIP = ".toolbar, .no-print, .cb-hov, .cb-tip";
+  var SKIP = ".toolbar, .no-print, .cb-hov, .cb-tip, .cb-xrow, .cb-mesadm";   // 2026-12-21: + Defect sheet extra rows, Track Record admin boxes
   var applying = false, canSave = false, scope = "", dirty = {}, timer = null, seq = 0, pend = {}, retry = {};
   var base = {}, init = null, applied = {};
+  var mine = {};                            // 2026-12-07: {key: {v, t}} our own last saved value, kept 90 s
+  var curInfo = null;                       // 2026-12-07: the info MES sent with the cells (5S, Q Chart)
   var today = "", setOn = {}, open = true, P = {}, noteAt = 0, admin = false;
+  var reopen = [];                          // 2026-11-28: rejected weeks [[from, to]], open again
+  // 2026-12-01 (operator): Safety Chart - today's box opens 5 min before the night shift (or its OT)
+  // ends.  opensAt = local time (ms) it opens, from the Control Board; 0 = no hold.
+  var opensAt = 0, opensWhy = "", openTimer = null;
   function skip(el) { return !!(el.closest && el.closest(SKIP)); }
   function isForm(el) { return /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName); }
   function isEdit(el) {
@@ -405,11 +411,17 @@
   function why(k, el) {                     // "" = may be changed, else the reason
     if (!today) return "";                  // older API without the day rule: as before
     if (!canSave) return scope ? "Saved copy: read-only" : "Pick a line in the Control Board filter to enter data";
-    if (admin) return dateOf(el) === "X" ? "This box cannot be filled" : "";      // admin: any day
-    if (!open) return "Only today's entries (" + dmy(today) + ") can be made: this sheet is for another period";
     var dk = dateOf(el), w = /^W:(.{10}):(.{10})$/.exec(dk);
     if (dk === "X") return "This box cannot be filled";
+    // 2026-11-14 (operator): a future day is never filled, admin included
+    if ((/^\d{4}-\d{2}-\d{2}$/.test(dk) && dk > today) || (w && w[1] > today)) return "Future dates cannot be filled";
+    if (admin) return "";                   // admin: any earlier day too
+    // 2026-11-28 (operator): a weekly sheet rejected by the section in-charge goes back to the line
+    // leader — that week's day boxes open again until it is sent for approval again
+    if (/^\d{4}-\d{2}-\d{2}$/.test(dk) && reopen.some(function (r) { return r && r[0] <= dk && dk <= r[1]; })) return "";
+    if (!open) return "Only today's entries (" + dmy(today) + ") can be made: this sheet is for another period";
     if (/^\d{4}-\d{2}-\d{2}$/.test(dk) && dk !== today) return "Only today's column (" + dmy(today) + ") can be changed";
+    if (opensAt && dk === today && Date.now() < opensAt) return opensWhy || "Not open yet";
     if (w && !(w[1] <= today && today <= w[2])) return "Only the current week's box can be signed";
     if (setOn[k] && setOn[k] < today) return "Entered on " + dmy(setOn[k]) + ": it cannot be changed";
     return "";
@@ -499,6 +511,17 @@
   function apply(cells, sc) {
     var m = keyed();
     if (!init) init = snap(m);
+    // 2026-12-07 (5S, operator: "kuchh right tick apne aap remove ho jate hai"): a change the user made that
+    // is not saved yet (waiting for its 600 ms save, or on its way) keeps its value AND its "before", and a
+    // copy older than the user's own last save is not put back over it.  Before, every incoming copy (the
+    // echo after each save, the minute refresh) reset "before" to what was on screen, so a tick made within
+    // ~1 s after another save looked saved and was never sent: 8-10 of 20 ticks lost at a reading pace.
+    var same = sc === scope, now = Date.now(), held = {};
+    if (same) {
+      for (var kd in dirty) held[kd] = 1;
+      for (var sq in pend) if (pend[sq]) for (var kq in pend[sq]) held[kq] = 1;
+    }
+    var shown = {};
     applying = true;
     try {
       if (sc !== scope) {                  // another line / period: its typed entries go
@@ -509,13 +532,29 @@
       }
       for (var k in cells) {
         var el = m[k];
+        shown[k] = cells[k];
         // MES has a value there (read-only, not by our lock): MES wins
         if (!el || (isForm(el) && el.readOnly && !el.hasAttribute("data-cb-lock"))) continue;
+        if (held[k]) { shown[k] = read(el); continue; }                    // the user's change, still being saved
+        var my = same ? mine[k] : null;
+        if (my && now - my.t < 90000 && cells[k] !== my.v) { shown[k] = my.v; continue; }   // older than our save
         if (read(el) !== cells[k]) write(el, cells[k]);
       }
+      // 2026-12-07: a sheet may give a click mark with NOTHING saved a default (window.cbDefaults: Q Chart green
+      // on working days).  Applied here, before the "before" snapshot, so a default never counts as a change
+      // (a toolbar click would otherwise try to save every default) — only the user's own change is saved.
+      if (typeof window.cbDefaults === "function") {
+        for (var kd2 in m) {
+          if (kd2.charAt(0) !== "k" || (kd2 in cells) || held[kd2]) continue;
+          try { window.cbDefaults(m[kd2], curInfo, P); } catch (err) { /* a default never breaks the sheet */ }
+        }
+      }
     } finally { applying = false; }
-    scope = sc; applied = cells;
+    if (!same) mine = {};
+    scope = sc; applied = shown;
+    var before = base;
     base = snap(keyed());
+    if (same) for (var kh in dirty) { if (kh in before) base[kh] = before[kh]; else delete base[kh]; }
   }
   function mark(el) {
     if (applying || !el) return;
@@ -529,6 +568,25 @@
     for (var k in m) if (k.charAt(0) === "k" && read(m[k]) !== base[k]) dirty[k] = m[k];
     clearTimeout(timer); timer = setTimeout(flush, 600);
   }
+  // 2026-12-14 (operator, Skill Matrix: "sheet par ek save button bhi laga de"): a sheet's Save button sends every box
+  // that differs from what was last saved / loaded (a change the auto-save did not see is saved too).  Returns how many.
+  window.cbSaveAll = function () {
+    if (applying) return 0;
+    var m = keyed(), n = 0;
+    for (var k in m) {
+      var el = m[k];
+      if (!el.isConnected || (isForm(el) && el.readOnly)) continue;
+      if (read(el) !== base[k]) { dirty[k] = el; n++; }
+    }
+    clearTimeout(timer);
+    if (!n) {
+      if (canSave) status("All saved", "done");
+      else status(scope ? "Not saved: read-only" : "Not saved: pick a line in the Control Board filter", "error");
+      return 0;
+    }
+    flush();
+    return n;
+  };
   function flush() {
     var ch = {}, any = false;
     for (var k in dirty) {
@@ -555,6 +613,16 @@
   document.addEventListener("change", function (e) { var t = e.target; if (t && isForm(t) && !skip(t) && !t.classList.contains("cb-sel")) mark(t); }, true);
   document.addEventListener("click", function (e) {      // bubble phase: after the sheet's own onclick
     var t = e.target, el = t && t.closest ? t.closest("[onclick]") : null;
+    // 2026-12-14 (operator, Skill Matrix: "auto me data save nahi ho raha hai"): the sheet's own onclick may redraw the
+    // box it is on (Skill Matrix circle: innerHTML) - the tapped node is then out of the page with no box above it, and
+    // the tap was never saved (only taps on the cell's edge were).  The box is found on the path the click took.
+    if (!el && t && t.isConnected === false && e.composedPath) {
+      var pth = e.composedPath();
+      for (var pi = 0; pi < pth.length; pi++) {
+        var pe = pth[pi];
+        if (pe && pe.nodeType === 1 && pe.hasAttribute("onclick")) { if (pe.isConnected) el = pe; break; }
+      }
+    }
     if (!el) return;
     // a button (toolbar too: "Mark all safe", reset) may change many marks at once
     if (/^(BUTTON|A)$/.test(el.tagName) || el.closest("button")) { setTimeout(markAllMarks, 0); return; }
@@ -585,14 +653,20 @@
       setOn = d.set || {};
       open = d.open !== false;
       admin = !!d.admin;
+      reopen = Array.isArray(d.reopen) ? d.reopen : [];
+      opensAt = +d.opensAt || 0;
+      opensWhy = String(d.opensWhy || "");
+      clearTimeout(openTimer);
+      if (opensAt > Date.now()) openTimer = setTimeout(lockAll, Math.min(opensAt - Date.now() + 500, 86400000));
       P = pinfo(d.period, d.pkind);
+      curInfo = d.info || null;
       apply(d.cells || {}, String(d.scope || ""));
       lockAll();
     } else if (d.type === "cb-cells-ack") {
       var ch = pend[d.seq];
       delete pend[d.seq];
       if (d.ok) {
-        if (ch) for (var k in ch) { base[k] = ch[k]; if (today && String(ch[k]).trim()) setOn[k] = setOn[k] || today; }
+        if (ch) for (var k in ch) { base[k] = ch[k]; if (today && String(ch[k]).trim()) setOn[k] = setOn[k] || today; mine[k] = { v: ch[k], t: Date.now() }; }
         status("Saved", "done");
       } else if (d.locked) {                  // the day rule said no: put the saved value back
         status("Not saved: " + (d.error || "locked"), "error");
@@ -634,6 +708,253 @@
     return d <= dim ? cbYmd(P.y, P.m, d) : "X";
   };
 })();
+</script>
+
+<style>
+.cb-5s-sign{display:block;max-width:100%;max-height:26px;margin:0 auto;object-fit:contain}
+.cb-5s-name{display:block;font-size:8px;line-height:1.1;text-align:center;word-break:break-all}
+</style>
+<script>
+/* 2026-12-07 (operator): "zone me zone ka name by default … sub zone ki jagah line … line leader ka
+   name, 2 leader hote hai toh dono ke name '/' ke sath … checked by me leader ke sign aayenge".
+   The Control Board sends info with the saved cells (routers/control_board_cells.py fives_info):
+   the header's Zone / Line / Line Leader boxes are filled from MES (read-only, never saved; a box MES
+   has no value for stays as it was), and each day of CHECKED BY that has ticks shows the sign of
+   that day's leader (Shift Allocation; the name when no signature is uploaded).  The boxes stay in
+   place (saved entries are keyed by position). */
+(function () {
+  function heads() { return [].slice.call(document.querySelectorAll("#checkSheetTable .header-input")); }
+  function checkedRow() {
+    var rows = document.querySelectorAll("#checkSheetTable tr");
+    for (var i = 0; i < rows.length; i++) {
+      var c = rows[i].children[0];
+      if (c && /^\s*CHECKED BY/i.test(c.textContent || "")) return rows[i];
+    }
+    return null;
+  }
+  function fill(el, v) {
+    if (!el) return;
+    if (v) { el.value = v; el.readOnly = true; el.setAttribute("data-cb-mes", "1"); el.title = "Filled by MES"; }
+    else if (el.hasAttribute("data-cb-mes")) { el.readOnly = false; el.removeAttribute("data-cb-mes"); el.value = ""; el.title = ""; }
+  }
+  function signs(info) {
+    var tr = checkedRow();
+    if (!tr) return;
+    var tds = tr.children, n = tds.length, days = (info && info.days) || {}, sg = (info && info.signs) || {};
+    for (var d = 1; d <= 31; d++) {
+      var td = tds[n - 31 + d - 1];
+      if (!td) continue;
+      var inp = td.querySelector("input"), old = td.querySelector(".cb-5s-box");
+      if (old) old.remove();
+      var who = days[String(d)], s = who ? sg[who] : null;
+      if (s && (s.image || s.name)) {
+        var box = document.createElement("span");
+        box.className = "cb-5s-box";
+        if (s.image) {
+          var img = document.createElement("img");
+          img.className = "cb-5s-sign"; img.alt = s.name || ""; img.title = s.name || ""; img.src = s.image;
+          box.appendChild(img);
+        } else {
+          var t = document.createElement("span");
+          t.className = "cb-5s-name"; t.textContent = s.name;
+          box.appendChild(t);
+        }
+        td.appendChild(box);
+        if (inp) inp.style.display = "none";
+      } else if (inp) inp.style.display = "";
+    }
+  }
+  window.addEventListener("message", function (e) {
+    var d = e.data;
+    if (!d || e.source !== window.parent || d.type !== "cb-cells") return;
+    var info = d.info || null, h = heads();
+    if (info) {
+      fill(h[0], info.zone_name || "");
+      fill(h[1], info.line_name || "");
+      fill(h[2], (info.leaders || []).join(" / "));
+    }
+    signs(info);
+  });
+})();
+</script>
+
+<style>
+.cb-wsign{display:flex;align-items:center;justify-content:center;gap:3px;width:100%;box-sizing:border-box;
+  overflow:hidden;padding:1px 2px;font:bold 11px/1.1 Arial,Helvetica,sans-serif;color:#0f172a;text-transform:uppercase;
+  white-space:nowrap}
+.cb-wsign img{max-height:100%;max-width:100%;object-fit:contain;display:block}
+.cb-wwait{display:none}
+.cb-wwait.cb-screen{display:block;width:100%;text-align:center;font:italic 10px Arial,Helvetica,sans-serif;color:#94a3b8;
+  white-space:nowrap;overflow:hidden}
+.cb-wchip{display:inline-flex;align-items:center;gap:2px;height:100%;margin:0 3px}
+.cb-wchip b{font-size:9px;color:#475569}
+@media print{.cb-wwait{display:none!important}}
+/* 2026-12-16 (operator: "browser me jis bhi sheet par signature box hai uski jagah approve button ana chahiye, signature box
+   only lan app and android apk me rahe"): in the browser a sign box is a ✓ Approve button (the MES posts approve: true; only the
+   sheet's approver gets it); screen only, never printed or in the PDF (cb-screen comes off for the PDF) */
+.cb-wap{display:none}
+.cb-wap.cb-screen{display:inline-flex;align-items:center;justify-content:center;margin:1px auto;padding:1px 9px;border:1px solid #15803d;
+  border-radius:4px;background:#16a34a;color:#fff;font:bold 10.5px/1.35 Arial,Helvetica,sans-serif;white-space:nowrap;cursor:pointer;
+  text-transform:none;font-style:normal;letter-spacing:0}
+.cb-wapw{display:flex;align-items:center;justify-content:center;width:100%;box-sizing:border-box;overflow:hidden;cursor:pointer}
+@media print{.cb-wap{display:none!important}}
+</style>
+<script>
+(function () {
+  function dm(iso) { var m = /^(\d{4})-(\d{2})-(\d{2})T?(\d{2})?:?(\d{2})?/.exec(String(iso || "")); return m ? m[3] + "-" + m[2] + (m[4] ? " " + m[4] + ":" + m[5] : "") : ""; }
+  function signEl(s, h) {
+    var d = document.createElement("div");
+    d.className = "cb-wsign";
+    d.style.height = Math.max(14, h || 20) + "px";
+    d.title = s.status === "SIGNED" ? "Signed on the sheet" + (s.at ? " · " + dm(s.at) : "")
+      : "Weekly sign: " + String(s.name || "").toUpperCase() + (s.at ? " · " + dm(s.at) : "");
+    if (s.image) { var im = document.createElement("img"); im.src = s.image; im.alt = s.name || ""; d.appendChild(im); }
+    else d.textContent = String(s.name || "").toUpperCase();
+    return d;
+  }
+  function waitEl(rej) {
+    var w = document.createElement("div"); w.className = "cb-wwait cb-screen";
+    // 2026-12-02 (operator): who rejected it, with the remark
+    var by = rej && rej.by ? " by " + String(rej.by).toUpperCase() : "";
+    w.textContent = rej ? "Rejected" + by + (rej.reason ? ": " + rej.reason : "") : "Awaiting approval";
+    if (rej) { w.style.color = "#b91c1c"; w.style.fontWeight = "bold"; w.title = "Rejected" + by + ": " + (rej.reason || ""); }
+    return w;
+  }
+  function clear(host) {
+    [].slice.call(host.parentNode ? host.parentNode.querySelectorAll(".cb-wsign[data-cbw], .cb-wwait[data-cbw], .cb-wapw[data-cbw]") : [])
+      .forEach(function (x) { if (x.getAttribute("data-cbw") === host.getAttribute("data-cbw-id")) x.parentNode.removeChild(x); });
+  }
+  var seq = 0;
+  // 2026-12-02 (operator): sign a week box directly on the sheet (Control Board page: can_sign) —
+  // a tap opens the sign box of the page; a week signed here is not sent for approval
+  var canSign = false;
+  var apMode = false;                 // 2026-12-16: browser — ✓ Approve instead of the sign pad (the MES decides)
+  var unsign = false;                 // 2026-12-18: the admin's × on a sign (SIGN_DEL)
+  function delX(d, s) { if (unsign && window.cbSignDel) window.cbSignDel(d, { slot: slotOf(s), label: wlabel(s) }); }
+  function apBtn() { var b = document.createElement("span"); b.className = "cb-wap cb-screen"; b.textContent = "✓ Approve"; return b; }
+  function slotOf(s) { return "w" + s.week + (s.box === "B" ? "B" : ""); }
+  function wlabel(s) { return "Week " + s.week + (s.from ? " (" + dm(s.from) + " to " + dm(s.to) + ")" : "")
+    + (s.box ? " · " + s.box + " shift" : ""); }
+  // 2026-12-08 (operator: "jis signature box me sign karu only usi me sign hona chahiye"): a sheet with an
+  // A-shift and a B-shift box per week (Track Record, Defect Recording) gets one sign PER BOX from the MES
+  // (s.boxes {A, B}, s.box_signable); a box shows only its own sign, or the approver's once the week is approved
+  function boxKey(el) { return el.getAttribute("data-cbw-box") || (/^B-/.test(el.id || "") ? "B" : "A"); }
+  function view(s, k) {
+    if (!s.boxes) return s;                                   // one box per week: as before
+    var own = s.boxes[k], v = { week: s.week, from: s.from, to: s.to, box: k, reason: s.reason, by: s.by };
+    if (own) { v.status = "SIGNED"; v.image = own.image; v.at = own.at; }
+    else if (s.status === "APPROVED") { v.status = "APPROVED"; v.image = s.image; v.at = s.at; v.name = s.name; }
+    else v.status = s.status === "SIGNED" ? "OPEN" : s.status;
+    v.signable = !!(s.box_signable && s.box_signable[k]);
+    return v;
+  }
+  function hook(el, s) {
+    var on = canSign && !!s.signable;
+    el.setAttribute("data-cbs-slot", on ? "w" + s.week + (s.box === "B" ? "B" : "") : "");
+    el.setAttribute("data-cbs-label", on ? wlabel(s) : "");
+    el.style.cursor = on ? "pointer" : "";
+    if (on) el.title = (apMode ? "Tap to approve " : "Tap to sign ") + wlabel(s);
+    if (el.tagName === "INPUT") {
+      if (on) { el.readOnly = true; el.setAttribute("data-cbs-ro", "1"); }
+      else if (el.hasAttribute("data-cbs-ro")) { el.readOnly = false; el.removeAttribute("data-cbs-ro"); }
+    }
+    if (!el.hasAttribute("data-cbs-click")) {
+      el.setAttribute("data-cbs-click", "1");
+      el.addEventListener("click", function () {
+        var sl = el.getAttribute("data-cbs-slot");
+        if (sl) try { window.parent.postMessage({ type: "cb-sign-open", slot: sl, label: el.getAttribute("data-cbs-label") || "" }, "*"); } catch (x) {}
+      });
+    }
+  }
+  function applyInput(el, s) {
+    if (!el.getAttribute("data-cbw-id")) { el.setAttribute("data-cbw-id", "w" + (++seq)); el.setAttribute("data-cbw-ph", el.placeholder || ""); }
+    var h = el.offsetHeight || (el.parentNode && el.parentNode.offsetHeight) || 20;
+    clear(el);
+    if (s.status === "APPROVED" || s.status === "SIGNED") {
+      var d = signEl(s, h);
+      d.setAttribute("data-cbw", el.getAttribute("data-cbw-id"));
+      delX(d, s);
+      el.style.display = "none"; el.readOnly = true; el.setAttribute("data-cb-wsigned", "1");
+      el.parentNode.insertBefore(d, el.nextSibling);
+    } else {
+      if (el.hasAttribute("data-cb-wsigned")) { el.style.display = ""; el.removeAttribute("data-cb-wsigned"); el.readOnly = false; }
+      if (el.hasAttribute("data-cb-wap")) { el.style.display = ""; el.removeAttribute("data-cb-wap"); }
+      el.placeholder = s.status === "REJECTED" && !el.value ? "Rejected" + (s.by ? " by " + String(s.by).toUpperCase() : "") + (s.reason ? ": " + s.reason : "")
+        : el.getAttribute("data-cbw-ph");   // 2026-11-28; 2026-12-02 by + remark
+      if (canSign && s.signable && !el.value && s.status !== "REJECTED") {
+        if (apMode) {                                                    // 2026-12-16: a ✓ Approve button in the box
+          var w = document.createElement("div"), sl = slotOf(s), lb = wlabel(s);
+          w.className = "cb-wapw"; w.style.height = Math.max(14, h || 20) + "px"; w.title = "Tap to approve " + lb;
+          w.setAttribute("data-cbw", el.getAttribute("data-cbw-id"));
+          w.appendChild(apBtn());
+          w.addEventListener("click", function () { try { window.parent.postMessage({ type: "cb-sign-open", slot: sl, label: lb }, "*"); } catch (x) {} });
+          el.style.display = "none"; el.setAttribute("data-cb-wap", "1");
+          el.parentNode.insertBefore(w, el.nextSibling);
+        } else el.placeholder = "✍ " + el.getAttribute("data-cbw-ph");   // 2026-12-02: no "Awaiting approval" in a sign box
+      }
+    }
+    hook(el, s);
+  }
+  function applyCell(td, s) {
+    if (!td.getAttribute("data-cbw-id")) td.setAttribute("data-cbw-id", "w" + (++seq));
+    var h = td.offsetHeight || 24;
+    [].slice.call(td.querySelectorAll(".cb-wsign, .cb-wwait, .cb-wap")).forEach(function (x) { td.removeChild(x); });
+    if (s.status === "APPROVED" || s.status === "SIGNED") { var sd = signEl(s, h - 4); td.appendChild(sd); delX(sd, s); }
+    else if (s.status === "REJECTED") td.appendChild(waitEl(s));         // 2026-11-28
+    if (canSign && s.signable && apMode) td.appendChild(apBtn());       // 2026-12-16: browser
+    else if (canSign && s.signable) {                                     // 2026-12-02
+      var hw = td.querySelector(".cb-wwait");
+      if (hw) hw.textContent += " · ✍ tap to sign";
+      else { hw = document.createElement("div"); hw.className = "cb-wwait cb-screen"; hw.textContent = "✍ tap to sign"; td.appendChild(hw); }
+    }
+    hook(td, s);
+  }
+  function boxes(week) {
+    var re = new RegExp("^Week " + week + "( Sign)?$");
+    return [].filter.call(document.querySelectorAll("input"), function (el) {
+      return re.test(el.getAttribute("data-cbw-ph") || el.placeholder || "");
+    });
+  }
+  window.addEventListener("message", function (e) {
+    if (e.source !== window.parent || !e.data || e.data.type !== "cb-week-signs") return;
+    var signs = Array.isArray(e.data.signs) ? e.data.signs : [];
+    canSign = !!e.data.can_sign; apMode = !!e.data.approve; unsign = !!e.data.unsign;
+    try {
+      if (typeof window.cbWeekRender === "function") { window.cbWeekRender(signs); return; }
+      signs.forEach(function (s) {
+        var list = typeof window.cbWeekBoxes === "function" ? window.cbWeekBoxes(s) : boxes(s.week);
+        (list || []).forEach(function (el) { var v = view(s, boxKey(el)); if (el.tagName === "TD") applyCell(el, v); else applyInput(el, v); });
+      });
+    } catch (x) { try { console.error("week signs", x); } catch (y) {} }
+  });
+})();
+</script>
+
+<style>
+.cb-sdel{display:none}
+.cb-sdel.cb-screen{display:flex;position:absolute;top:1px;right:1px;z-index:6;width:14px;height:14px;box-sizing:border-box;
+  align-items:center;justify-content:center;padding:0;border:1px solid #c30010;border-radius:50%;background:#fff;color:#c30010;
+  font:bold 11px/1 Arial,Helvetica,sans-serif;cursor:pointer;user-select:none}
+.cb-sdel.cb-screen:hover{background:#c30010;color:#fff}
+@media print{.cb-sdel{display:none!important}}
+</style>
+<script>
+window.cbSignDel = function (host, msg) {
+  if (!host) return;
+  [].slice.call(host.children).forEach(function (x) { if (x.classList && x.classList.contains("cb-sdel")) host.removeChild(x); });
+  if (!msg || !msg.slot) return;
+  var b = document.createElement("span");
+  b.className = "cb-sdel cb-screen"; b.setAttribute("role", "button"); b.setAttribute("data-delete", "icon");
+  b.textContent = "\u00d7"; b.title = "Delete this sign (admin)";
+  b.addEventListener("click", function (e) {
+    e.preventDefault(); e.stopPropagation();
+    var m = { type: "cb-sign-delete", slot: msg.slot, label: msg.label || "" };
+    if (msg.sm) { m.sm = 1; m.month = msg.month; }
+    try { window.parent.postMessage(m, "*"); } catch (x) { /* no MES page around the sheet */ }
+  });
+  try { if (window.getComputedStyle(host).position === "static") host.style.position = "relative"; } catch (x) {}
+  host.appendChild(b);
+};
 </script>
 </body>
 

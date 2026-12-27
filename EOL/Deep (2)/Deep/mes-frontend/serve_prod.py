@@ -9,6 +9,7 @@ http.server can't proxy, so login (POST /api/auth/login) returned 501.
 Routing (mirrors mes-frontend/vite.config.js):
     /api/*      -> http://127.0.0.1:8080         (MES-API, path kept)
     /cms-api/*  -> http://127.0.0.1:5555         (CMS-API, /cms-api stripped)
+    /swct/*     -> http://127.0.0.1:7490         (SWCT Live, /swct stripped; :5656 only)
     everything else -> static files from ./dist
                        (SPA fallback to index.html for client routes)
 
@@ -33,6 +34,15 @@ ROUTES = [
     ("/api",     "http://127.0.0.1:8080", False),  # keep path
     ("/cms-api", "http://127.0.0.1:5555", True),   # strip prefix
 ]
+
+# 2026-12-04 — SWCT Live (swct-live.service, :7490) through the MES's own address.  The MES is opened as
+# https://mes.local (nginx -> :5656), and an https page may not frame http://<host>:7490, so the SWCT tab
+# could only say "Open in new tab".  Same address = it frames on https, on the LAN IP and over Tailscale.
+# The SWCT service still checks the MES login itself.  Only the MES instance (:5656) gets it; the landing
+# page (:5700) runs this same file.  MES_SWCT_UPSTREAM overrides the target ("" switches it off).
+SWCT_UPSTREAM = os.environ.get("MES_SWCT_UPSTREAM", "http://127.0.0.1:7490" if PORT == 5656 else "").rstrip("/")
+if SWCT_UPSTREAM:
+    ROUTES.append(("/swct", SWCT_UPSTREAM, True))   # strip prefix
 
 # Hop-by-hop headers must not be forwarded (RFC 7230 §6.1).
 HOP = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization",
@@ -301,6 +311,14 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(body)
 
     def _dispatch(self):
+        # /swct without the slash: the SWCT page uses relative links, so send the browser to /swct/
+        if SWCT_UPSTREAM and self.path.split("?", 1)[0] == "/swct":
+            q = self.path[len("/swct"):]
+            self.send_response(301)
+            self.send_header("Location", "/swct/" + q)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         m = self._match()
         if m:
             self._proxy(*m)
@@ -329,4 +347,6 @@ if __name__ == "__main__":
     srv = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
     print(f"MES frontend + API proxy on :{PORT}  (dist={DIST})", flush=True)
     print("  /api -> :8080   /cms-api -> :5555   /cms/ -> CMS app   else -> static", flush=True)
+    if SWCT_UPSTREAM:
+        print(f"  /swct/ -> {SWCT_UPSTREAM}", flush=True)
     srv.serve_forever()

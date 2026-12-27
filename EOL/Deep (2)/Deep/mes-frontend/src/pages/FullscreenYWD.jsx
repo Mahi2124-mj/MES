@@ -11,6 +11,7 @@
 import { useState, useEffect, useMemo } from "react";
 import { useParams } from "react-router-dom";
 import axios from "axios";
+import { LanRefreshSlot } from "../components/LanRefresh";
 
 const api = axios.create({ baseURL: "", timeout: 12000 });
 api.interceptors.request.use(cfg => {
@@ -107,7 +108,7 @@ export default function FullscreenYWD() {
           <span style={{ width:7, height:7, borderRadius:"50%", background: stClr }}/>
           {rt?.operating_status || "—"}
         </span>
-        <div style={{ marginLeft:"auto", display:"flex", alignItems:"center", gap:14 }}>
+        <div className="ywd-hright" style={{ marginLeft:"auto", display:"flex", alignItems:"center", gap:14 }}>
           <div style={{ textAlign:"right" }}>
             <div style={{ fontSize:10, fontWeight:800, letterSpacing:".14em", color:"#64748b" }}>CURRENT MODEL</div>
             <div style={{ fontSize:22, fontWeight:900, color:grpColor, lineHeight:1 }}>{curName}</div>
@@ -119,6 +120,8 @@ export default function FullscreenYWD() {
           <div style={{ fontSize:26, fontWeight:800, fontVariantNumeric:"tabular-nums", color:"#cbd5e1" }}>
             {clock.toLocaleTimeString("en-GB")}
           </div>
+          {/* 2026-11-22 — LAN app: Refresh here, in the header (renders nothing on the website) (the fixed copy sat on the clock) */}
+          <LanRefreshSlot tone="dark" />
         </div>
       </div>
 
@@ -189,7 +192,8 @@ export default function FullscreenYWD() {
       </div>
 
       {/* changeover impact + hourly */}
-      <div style={{ display:"grid", gridTemplateColumns:"minmax(300px,1fr) 1.4fr", gap:14, marginTop:16 }}>
+      {/* 27-Nov — phone: the two panels stack (ywd-two, index.html) */}
+      <div className="ywd-two" style={{ display:"grid", gridTemplateColumns:"minmax(300px,1fr) 1.4fr", gap:14, marginTop:16 }}>
         {/* impact */}
         <div style={{ background:"#0d1626", border:"1px solid #1c2942", borderRadius:14, padding:"16px 18px" }}>
           <div style={{ fontSize:11, fontWeight:800, letterSpacing:".1em", color:"#64748b", marginBottom:10 }}>CHANGEOVER IMPACT — PLAN PE FARQ</div>

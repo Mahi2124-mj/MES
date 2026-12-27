@@ -3,6 +3,160 @@
 
 <head>
    <meta charset="UTF-8">
+   <!-- 2026-11-23: phone-width layout when opened on its own (inside the MES page the frame already is) -->
+   <meta name="viewport" content="width=device-width, initial-scale=1">
+   <script>
+      // 2026-11-20 — SAVED COPY mode (Historical Data → Hourly Sheet).
+      // peff-sheet.html?hist=1&line_id=&date=&shift= answers the sheet's own /api/*
+      // requests from the copy the MES-API saved at shift end (routers/peff_history.py),
+      // so the saved sheet is drawn by exactly the same code as the live one.
+      // Nothing else changes for the live sheet (no ?hist → this block does nothing).
+      (function () {
+         var q = new URLSearchParams(location.search);
+         if (!q.get("hist")) return;
+         var H = window.PEFF_HIST = { line: q.get("line_id") || "", date: q.get("date") || "",
+                                      shift: (q.get("shift") || "A").toUpperCase() };
+         function tok() {
+            try { if (window.parent && window.parent !== window) { var t = window.parent.sessionStorage.getItem("mes_token"); if (t) return t; } } catch (e) { }
+            try { var o = JSON.parse(localStorage.getItem("mes_auth_persist") || "{}"); if (o && o.mes_token) return o.mes_token; } catch (e) { }
+            try { return sessionStorage.getItem("mes_token") || ""; } catch (e) { return ""; }
+         }
+         var realFetch = window.fetch.bind(window), snapP = null;
+         function snap() {
+            if (!snapP) snapP = realFetch("/api/peff-history/snapshot?line_id=" + encodeURIComponent(H.line) +
+                                          "&date=" + encodeURIComponent(H.date) + "&shift=" + encodeURIComponent(H.shift),
+                                          { headers: { Authorization: "Bearer " + tok() } })
+               .then(function (r) { return r.ok ? r.json() : null; })
+               .then(fillWc)
+               .catch(function () { return null; });
+            return snapP;
+         }
+         // 2026-11-22 — a copy saved before the line had a work-centre code has an
+         // empty WC (Sub-Assembly lines got theirs on 19/21-Nov).  A line's FIRST
+         // code counts for its earlier days too (Standard Data rule), and the live
+         // /api/peff/data for the same line/date/shift gives exactly that dated
+         // code, so an empty one is taken from there.  A copy that has a code keeps it.
+         function fillWc(s) {
+            var d = s && s.data, k = null;
+            if (!d) return s;
+            for (var x in d) if (x.indexOf("/api/peff/data?") === 0) { k = x; break; }
+            var pd = k && d[k];
+            if (!pd || typeof pd !== "object" || pd.wc) return s;
+            return realFetch(k, { headers: { Authorization: "Bearer " + tok() } })
+               .then(function (r) { return r.ok ? r.json() : null; })
+               .then(function (j) { if (j && j.wc) pd.wc = j.wc; return s; })
+               .catch(function () { return s; });
+         }
+         function keyOf(u) {
+            try { var x = new URL(u, location.href); return x.origin === location.origin ? x.pathname + x.search : null; }
+            catch (e) { return null; }
+         }
+         var EDIT = !!q.get("edit");   // admin "Edit" on Historical Data: typing on, typed entries live
+         window.fetch = function (input, init) {
+            var u = typeof input === "string" ? input : (input && input.url) || String(input);
+            var k = keyOf(u);
+            var m = String((init && init.method) || (input && input.method) || "GET").toUpperCase();
+            if (!k || k.indexOf("/api/") !== 0 || m !== "GET") return realFetch(input, init);
+            // 2026-11-23 — Prepared by / Checked by: the copy keeps WHO signed; the
+            // signature image itself is read live (keeps the saved copies small)
+            if (k.indexOf("/api/peff-approval/sign/") === 0) return realFetch(input, init);
+            // 2026-11-25 — the FORMAT NO. line is the one set now (Standard Data → Format Number)
+            if (k.indexOf("/api/standard-data/format-no") === 0) return realFetch(input, init);
+            if (EDIT && k.indexOf("/api/peff-history/manual?") === 0) return realFetch(input, init);
+            return snap().then(function (s) {
+               var d = s && s.data;
+               if (d && Object.prototype.hasOwnProperty.call(d, k) && d[k] !== null)
+                  return new Response(JSON.stringify(d[k]), { status: 200, headers: { "Content-Type": "application/json" } });
+               return new Response(JSON.stringify({ detail: "Not in the saved copy" }),
+                                   { status: 404, headers: { "Content-Type": "application/json" } });
+            });
+         };
+         document.documentElement.classList.add("peff-snap");
+         if (!EDIT) document.documentElement.classList.add("peff-hist");
+      })();
+   </script>
+   <style>
+      /* saved copy: nothing to type or pick; Save PDF / Fit still work */
+      html.peff-hist input, html.peff-hist select, html.peff-hist textarea, html.peff-hist .peff-ml { pointer-events: none !important; caret-color: transparent; }
+      /* 2026-11-22 — #wcBtn IS the WC field (the <select> is a hidden value holder):
+         the saved copy shows the code, it just cannot be clicked to pick another */
+      html.peff-snap #wcBtn { pointer-events: none !important; cursor: default !important; }
+      html.peff-snap #wcCfgBtn { display: none !important; }
+      html.peff-snap #dateInput { pointer-events: none !important; }
+      /* 2026-11-23 — phone: the floating buttons sat over the sheet's header and the
+         Work Center button ran off the left edge (fixed desktop offsets).  On a phone
+         Fit and Download PDF sit in the bottom corners, out of the sheet's way;
+         Work Center (the admin set-up page) and the status text are desktop-only.
+         Offsets here are screen px (the buttons are counter-zoomed). */
+      @media (max-width: 600px) {
+         #wcCfgBtn, #peffMsg { display: none !important; }
+         #peffFitBtn { position: fixed !important; top: auto !important; bottom: 12px !important; left: 10px !important; }
+         #savePdfBtn { position: fixed !important; top: auto !important; bottom: 12px !important; right: 10px !important;
+                       padding: 6px 12px !important; font-size: 13px !important; }
+         html.peff-apprbar #peffFitBtn, html.peff-apprbar #savePdfBtn { bottom: 74px !important; }
+         /* 28-Nov-2026: on a phone Save sits bottom-right, so Download PDF goes above it */
+         #peffSaveBtn { position: fixed !important; top: auto !important; bottom: 12px !important; right: 10px !important;
+                        padding: 6px 12px !important; font-size: 13px !important; }
+         #savePdfBtn { bottom: 58px !important; }
+         html.peff-apprbar #savePdfBtn { bottom: 120px !important; }
+         html.peff-apprbar #peffSaveBtn { bottom: 74px !important; }
+         /* 30-Nov-2026: Send to In-charge above Fit (bottom-left) */
+         #peffSendBtn { position: fixed !important; top: auto !important; bottom: 58px !important; left: 10px !important;
+                        padding: 6px 12px !important; font-size: 13px !important; }
+         html.peff-apprbar #peffSendBtn { bottom: 120px !important; }
+      }
+      /* 28-Nov-2026 (operator: "save button ko fit wale button jaisa kar de, right side me date ke
+         upar") — Save is a pill like Fit, in the strip above the sheet over the DATE box.  The
+         LAN app has no Download PDF, so there Save takes its place (right 40 px, see the LAN
+         style); elsewhere it sits left of Download PDF.  The status text goes left of both. */
+      #peffSaveBtn { position: absolute; top: 1px; right: 250px; padding: 5px 14px; margin: 0; color: #fff; border: none;
+                     border-radius: 8px; box-shadow: 0 3px 8px rgba(0,0,0,0.25); z-index: 99999999; font-size: 13px;
+                     font-weight: 400; font-family: inherit; white-space: nowrap; cursor: pointer;
+                     background: linear-gradient(135deg, #475569, #334155); }
+      #peffSaveBtn[data-state="pending"] { background: linear-gradient(135deg, #3b82f6, #1d4ed8); }
+      #peffSaveBtn[data-state="saved"]   { background: linear-gradient(135deg, #22c55e, #15803d); }
+      #peffSaveBtn[data-state="error"]   { background: linear-gradient(135deg, #ef4444, #b91c1c); }
+      #peffSaveBtn:disabled { cursor: default; }
+      /* 30-Nov-2026 (operator: "send to incharge ka button ... shift end se 10 min pahle show ho ... button
+         dabane se hi send ho, apne aap nahi") — a pill like Save in the strip above the sheet, right of
+         Fit; shown from 10 min before the shift end until the sheet is sent (approval module). */
+      #peffSendBtn { position: absolute; top: 1px; left: 122px; padding: 5px 14px; margin: 0; color: #fff; border: none;
+                     border-radius: 8px; box-shadow: 0 3px 8px rgba(0,0,0,0.25); z-index: 99999999; font-size: 13px;
+                     font-weight: 600; font-family: inherit; white-space: nowrap; cursor: pointer;
+                     background: linear-gradient(135deg, #2563eb, #1e40af); }
+      #peffSendBtn[data-state="sent"]  { background: linear-gradient(135deg, #22c55e, #15803d); }
+      #peffSendBtn[data-state="error"] { background: linear-gradient(135deg, #ef4444, #b91c1c); }
+      #peffSendBtn:disabled { cursor: default; }
+      /* 28-Nov-2026 (operator: "fit wale button ko adjust kar, overlap ho rha hai") — the free
+         strip above the sheet is 38 px of the sheet = 38 × zoom on screen, only ~19 px on a
+         portrait panel (zoom ≈ 0.5).  There (html.peff-tight, set by peffFit) the floating
+         controls are made small enough to sit inside the strip instead of over the logo / title. */
+      @media (min-width: 601px) {
+         html.peff-tight #peffFitBtn { top: -4px !important; padding: 1px 9px !important; font-size: 10px !important;
+                                       line-height: 14px !important; border-radius: 5px !important; box-shadow: 0 1px 3px rgba(0,0,0,.25) !important; }
+         html.peff-tight #savePdfBtn { top: -4px !important; padding: 1px 10px !important; font-size: 10px !important;
+                                       line-height: 14px !important; border-radius: 5px !important; gap: 4px !important; }
+         html.peff-tight #savePdfBtn span { font-size: 10px !important; }
+         html.peff-tight #peffMsg { top: 3px !important; font-size: 9px !important; }
+         html.peff-tight #peffSaveBtn { top: 1px !important; padding: 1px 9px !important; font-size: 10px !important;
+                                        line-height: 14px !important; border-radius: 5px !important; box-shadow: 0 1px 3px rgba(0,0,0,.25) !important; }
+         html.peff-tight #peffSendBtn { top: 1px !important; left: 84px !important; padding: 1px 9px !important; font-size: 10px !important;
+                                        line-height: 14px !important; border-radius: 5px !important; box-shadow: 0 1px 3px rgba(0,0,0,.25) !important; }
+      }
+      /* 28-Nov-2026 — per-model PLAN is typed by the leader; the next empty one shows what is left */
+      .Sno-Table2::placeholder { color: #94a3b8; font-style: italic; opacity: 1; }
+      html.peff-hist .Sno-Table2::placeholder { color: transparent; }
+      /* 28-Nov-2026 — the last hour's ACTUAL can be corrected by the leader.  It looks exactly
+         like the other hours (operator: "dotted input nahi dikhna chahiye, pahle jaisa"); a tap
+         on the number opens it for typing (outline only while typing). */
+      #peffLastAct { position: absolute; transform: translate(-50%, -50%); width: 40px; height: 15px; box-sizing: border-box;
+                     padding: 0; margin: 0; border: 0; border-radius: 2px; background: transparent; outline: none;
+                     color: #0a7d2c; font: bold 10px Arial, sans-serif; text-align: center; z-index: 9998; cursor: text; }
+      #peffLastAct:focus { outline: 1px solid #2563eb; background: #fff; }
+      html.peff-hist #peffLastAct { outline: none; background: transparent; }
+      /* 22-Dec-2026 (operator: "pdf me colour black hi rakh"): the hourly ACTUAL is green / red on screen only; the PDF prints it black */
+      html.peff-capturing .peff-act, html.peff-capturing #peffLastAct { color: #000 !important; }
+   </style>
    <title>Zone → WC → Line → Machine Auto Fill</title>
    <style>
       .tr1 {
@@ -1603,11 +1757,11 @@
          style="position:absolute;top:110px;left:1290px;border:0.1px solid rgb(1, 1, 1);border-collapse:collapse;">
 
          <tr>
-            <td class="plan_actual" style="width: 59.4px; height: 15.7px;"><input type="number" value=""
+            <td class="plan_actual" style="width: 59.4px; height: 15.7px;"><input type="text" value=""
                   class="plan_actual2" style="border: none;width: 60.7px;text-align: center;"></td>
          </tr>
          <tr>
-            <td class="plan_actual" style="width: 59.4px; height: 24.7px;"><input type="number" value=""
+            <td class="plan_actual" style="width: 59.4px; height: 24.7px;"><input type="text" value=""
                   class="plan_actual2" style="border: none;width: 60.7px;text-align: center;"></td>
 
 
@@ -2178,13 +2332,26 @@
                style="position:absolute;top:-4px;right:40px;padding:5px 18px;background:linear-gradient(135deg, #4CAF50, #2E7D32);color:white;font-weight:400;border:none;border-radius:8px;box-shadow:0 3px 8px rgba(0,0,0,0.25);cursor:pointer;z-index:99999999;transition:all 0.1s ease;font-size:14px;display:flex;align-items:center;gap:8px;">
                <span style="font-size:16px;">📄</span> DOWNLOAD PDF
             </button>
+            <script>
+               // 2026-11-22 (operator: "LAN app se save PDF/excel button ko remove kar de"):
+               // not in the LAN panel app (the MES sets tbdi_lan / html.mes-lan; this
+               // sheet is a same-origin frame of it).  The website keeps the button.
+               (function () {
+                  var lan = false;
+                  try { lan = sessionStorage.getItem("tbdi_lan") === "1"; } catch (x) {}
+                  try { lan = lan || (window.parent !== window && window.parent.document.documentElement.classList.contains("mes-lan")); } catch (x) {}
+                  if (!lan) return;
+                  var st = document.createElement("style");
+                  // no Download PDF on the LAN app, so the status text takes the far right
+                  st.textContent = "#savePdfBtn{display:none!important}#peffSaveBtn{right:40px}#peffMsg{right:150px!important}";
+                  (document.head || document.documentElement).appendChild(st);
+               })();
+            </script>
             <!-- 2026-09-14 — "Load MES Data" button removed: the sheet now
                  auto-loads on Zone/Line/Shift/Date selection (see peffAutoLoad
                  wiring near the end of the file), like the Shift Compile page. -->
-            <button id="wcCfgBtn" onclick="window.open('/peff-wc-config.html','_blank')"
-               style="position:absolute;top:-4px;right:355px;padding:5px 16px;background:linear-gradient(135deg,#475569,#334155);color:white;font-weight:400;border:none;border-radius:8px;box-shadow:0 3px 8px rgba(0,0,0,0.25);cursor:pointer;z-index:99999999;font-size:14px;display:flex;align-items:center;gap:8px;">
-               <span style="font-size:16px;">⚙</span> Work Center
-            </button>
+            <!-- 28-Nov-2026 (operator) — the "⚙ Work Center" button is removed from the sheet;
+                 the codes are set in Admin → Production → Work Center (PEFF). -->
             <button id="peffFitBtn" title="Fit the whole sheet to this window"
                style="position:absolute;top:-4px;left:10px;padding:5px 14px;background:linear-gradient(135deg,#475569,#334155);color:white;font-weight:400;border:none;border-radius:8px;box-shadow:0 3px 8px rgba(0,0,0,0.25);cursor:pointer;z-index:99999999;font-size:13px;">Fit</button>
             <script>
@@ -2199,8 +2366,10 @@
                   });
                });
             </script>
+            <!-- 28-Nov-2026 (operator) — status text: far right, smaller, and only for a problem
+                 (loading, a warning, an error); a clean load shows nothing. -->
             <span id="peffMsg"
-               style="position:absolute;top:6px;left:110px;right:500px;z-index:99999999;font-size:12px;color:#b30000;font-weight:600;text-align:right;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"></span>
+               style="position:absolute;top:5px;right:360px;max-width:50%;z-index:99999999;font-size:10px;color:#b30000;font-weight:600;text-align:right;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"></span>
 
 
             <script src="/html2canvas.min.js"></script>
@@ -2219,7 +2388,7 @@
                (function () {
                   const MARGIN_MM = 6;                       // keep clear of the printer's dead border
                   // Fixed-position chrome would otherwise be printed onto the sheet.
-                  const HIDE = ["savePdfBtn", "wcCfgBtn", "peffFitBtn", "peffMsg", "overlay", "zonePopup", "wcPopup"];
+                  const HIDE = ["savePdfBtn", "wcCfgBtn", "peffFitBtn", "peffSaveBtn", "peffMsg", "overlay", "zonePopup", "wcPopup", "peffApprCtl", "peffApprBar", "peffRejectDlg", "peffSendBtn"];
 
                   // ── 2026-09-22: two things html2canvas gets wrong on this sheet ──
                   // 1. It draws the form grid by turning the <svg> into an image, and an
@@ -2259,6 +2428,8 @@
                   }
                   const PRINT_AS_BLOCK = '.page-01 input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):not([type="button"]), .page-01 select';
                   async function onClone(doc) {
+                     // 2026-12-08: the PDF copy has no screen-only hints (e.g. the WC field tint)
+                     try { doc.documentElement.classList.add("peff-capturing"); } catch (e) { }
                      try {
                         const css = await fontCss();
                         if (css) doc.querySelectorAll(".page-01 svg").forEach(svg => {
@@ -2283,6 +2454,20 @@
                               "font-family:" + cs.fontFamily + ";color:" + cs.color + ";text-align:" + cs.textAlign + ";";
                            el.replaceWith(d);
                         });
+                     } catch (e) { }
+                     // 28-Nov-2026 — the last hour's ACTUAL box prints like the other hours
+                     try {
+                        const la = doc.getElementById("peffLastAct");
+                        if (la) { la.style.border = "0"; la.style.background = "transparent"; la.style.outline = "0"; }
+                     } catch (e) { }
+                     // 5-Dec-2026 — an unsigned CHECKED BY box prints plain (no "✍ Tap to sign" look)
+                     try {
+                        const sb = doc.getElementById("peffChkBox");
+                        if (sb && sb.dataset.sign === "1") {
+                           sb.style.border = "1px solid #8a939c"; sb.style.background = "transparent";
+                           const h = doc.getElementById("peffSignHint");
+                           if (h) h.remove();
+                        }
                      } catch (e) { }
                   }
 
@@ -3408,8 +3593,9 @@
                         <path id="path7" d="m 928.78,481.15 h 89.76 v 19.56 h -89.76 z"
                            style="fill:#d9d9d9;fill-opacity:1;fill-rule:evenodd;stroke:none"
                            transform="matrix(1.3333333,0,0,-1.3333333,0,1122.56)" />
+                        <!-- 2026-12-22 (operator): row 11 Supervisory label box white (was #fff2cc yellow) -->
                         <path id="path8" d="m 85.104,391.37 h 104.4 v 22.584 h -104.4 z"
-                           style="fill:#fff2cc;fill-opacity:1;fill-rule:evenodd;stroke:none"
+                           style="fill:#ffffff;fill-opacity:1;fill-rule:evenodd;stroke:none"
                            transform="matrix(1.3333333,0,0,-1.3333333,0,1122.56)" />
                         <path id="path9" d="m 1018.42,305.33 h 157.7 v 22.56 h -157.7 z"
                            style="fill:#d9d9d9;fill-opacity:1;fill-rule:evenodd;stroke:none"
@@ -3872,12 +4058,21 @@
                         </text>
                      </g>
                      <g id="g71">
+                        <!-- 2026-12-22 (operator's new paper format): row 14 = "Small Maint." + "( DMC , PY ,Tip / Wire)"
+                             on a 2nd, smaller line (row 14 is 24.96 tall: 660.47 -> 685.43) -->
                         <text id="text71" xml:space="preserve"
-                           transform="matrix(1.3333333,0,0,1.3333333,115.712,677.21333)" clip-path="url(#clipPath72)">
+                           transform="matrix(1.3333333,0,0,1.3333333,115.712,671.0)" clip-path="url(#clipPath72)">
                            <tspan id="tspan71"
                               style="font-variant:normal;font-weight:normal;font-size:9.24px;font-family:Calibri;writing-mode:lr-tb;fill:#000000;fill-opacity:1;fill-rule:nonzero;stroke:none"
                               x="0"
-                              y="0">Small Maint.( Tip / Wire)</tspan>
+                              y="0">Small Maint.</tspan>
+                        </text>
+                        <text id="text71b" xml:space="preserve"
+                           transform="matrix(1.3333333,0,0,1.3333333,115.712,682.6)" clip-path="url(#clipPath72)">
+                           <tspan id="tspan71b"
+                              style="font-variant:normal;font-weight:normal;font-size:7.2px;font-family:Calibri;writing-mode:lr-tb;fill:#000000;fill-opacity:1;fill-rule:nonzero;stroke:none"
+                              x="0"
+                              y="0">( DMC , PY ,Tip / Wire)</tspan>
                         </text>
                      </g>
                      <g id="g72">
@@ -4083,8 +4278,8 @@
                         <text id="text97" xml:space="preserve"
                            transform="matrix(1.3333333,0,0,1.3333333,174.90667,927.65333)" clip-path="url(#clipPath98)">
                            <tspan id="tspan97"
-                              style="font-variant:normal;font-weight:700;font-size:7.92px;font-family:Calibri;writing-mode:lr-tb;fill:#ff0000;fill-opacity:1;fill-rule:nonzero;stroke:none"
-                              x="0" y="0">Man</tspan>
+                              style="font-variant:normal;font-weight:700;font-size:7.92px;font-family:Calibri;writing-mode:lr-tb;fill:#000000;fill-opacity:1;fill-rule:nonzero;stroke:none"
+                              x="0" y="0">Man</tspan><!-- 2026-12-22 (operator): Reason 4 M "Man" black (was red) -->
                         </text>
                         <text id="text98" xml:space="preserve"
                            transform="matrix(1.3333333,0,0,1.3333333,195.06667,927.65333)" clip-path="url(#clipPath99)">
@@ -4291,10 +4486,12 @@
                      <g id="g121">
                         <text id="text121" xml:space="preserve"
                            transform="matrix(1.3333333,0,0,1.3333333,347.22667,80.16)">
+                           <!-- 2026-12-22 (operator's new paper format): "_PA/PC MEMBER"; text-anchor middle at the old
+                                title's centre (measured in the browser: centre of the company-name line) so the longer title stays centred -->
                            <tspan id="tspan121"
-                              style="font-variant:normal;font-weight:normal;font-size:13.2px;font-family:Calibri;writing-mode:lr-tb;fill:#000000;fill-opacity:1;fill-rule:nonzero;stroke:none"
-                              x="0"
-                              y="0">PEFF SYSTEM _ HOURLY PRODUCTION MONITORING CHECK SHEET _PA MEMBER</tspan>
+                              style="font-variant:normal;font-weight:normal;font-size:13.2px;font-family:Calibri;writing-mode:lr-tb;fill:#000000;fill-opacity:1;fill-rule:nonzero;stroke:none;text-anchor:middle"
+                              x="263.9"
+                              y="0">PEFF SYSTEM _ HOURLY PRODUCTION MONITORING CHECK SHEET _PA/PC MEMBER</tspan>
                         </text>
                      </g>
                      <g id="g122">
@@ -5458,9 +5655,9 @@
                               x="0"
                               y="0">FORMAT NO.:- TBDI / PROD. / F / 001, REV. NO.:- 00, REV. </tspan>
                         </text>
-                        <path id="path580" d="M 464.93,16.32 H 663.79"
-                           style="fill:none;stroke:#000000;stroke-width:0.36;stroke-linecap:butt;stroke-linejoin:round;stroke-miterlimit:10;stroke-dasharray:none;stroke-opacity:1"
-                           transform="matrix(1.3333333,0,0,-1.3333333,0,1122.56)" />
+                        <!-- 2026-12-08 (operator: "hourly ke format number par horizontal line aati hai usko remove kar
+                             de"): path580, the form's short rule at y 1100.8, ran through the FORMAT NO. text
+                             (baseline 1103.36, 9.6 px) — removed.  The Standard Data format number (below) needs no rule. -->
                         <text id="text580" xml:space="preserve"
                            transform="matrix(1.3333333,0,0,1.3333333,885.05333,1103.36)" clip-path="url(#clipPath581)">
                            <tspan id="tspan580"
@@ -5541,6 +5738,18 @@
                .page-01 table select,
                .page-01 table button#wcBtn {
                   background-color: transparent !important;
+               }
+
+               /* 2026-12-08 (operator: "work centre wala input hai isme sober sa light colour laga de taki user ko
+                  pata chale ki yahaan se select karna hai"): a soft blue tint on the WC field, on screen only —
+                  not on a saved copy (it cannot be picked there) and not in the PDF (peff-capturing). */
+               html:not(.peff-snap):not(.peff-capturing) .page-01 table button#wcBtn {
+                  background-color: #e3eefb !important;
+                  box-shadow: inset 0 0 0 1px #b9cfe8;
+                  border-radius: 3px;
+               }
+               html:not(.peff-snap):not(.peff-capturing) .page-01 table button#wcBtn:hover {
+                  background-color: #d3e4f8 !important;
                }
 
                /* WC picker (zone → code).  The button carries the field's own
@@ -6036,7 +6245,8 @@
                      // Standalone / same-tab fallback.
                      try { return sessionStorage.getItem("mes_token") || ""; } catch (e) { return ""; }
                   }
-                  function msg(t, err) { const m = document.getElementById("peffMsg"); if (m) { m.textContent = t || ""; m.title = t || ""; m.style.color = err ? "#b30000" : "#0a7d2c"; } }
+                  // warn = a load that worked but has something to fix (amber); "" hides the text
+                  function msg(t, err, warn) { const m = document.getElementById("peffMsg"); if (m) { delete m.dataset.base; m.textContent = t || ""; m.title = t || ""; m.style.color = err ? "#b30000" : warn ? "#b45309" : "#0a7d2c"; } }
                   function clearOverlays() { document.querySelectorAll(".peff-auto").forEach(e => e.remove()); }
                   function put(x, y, txt, opt) {
                      opt = opt || {};
@@ -6053,6 +6263,13 @@
                      document.body.appendChild(d);
                   }
                   // Centered placement at a measured (cx,cy) — used for accurate cell anchoring.
+                  // 22-Dec-2026 (operator: "actual jo auto fill ho raha hai usme agar plan achieve ho gaya toh green and
+                  // plan se kam actual hai toh red colour kar de"): an hour's ACTUAL is green at or above its PLAN, red
+                  // below it; an hour without a plan stays green as before
+                  function peffActColor(ok, plan) {
+                     const a = ok == null || ok === "" ? null : Number(ok), p = plan == null || plan === "" ? null : Number(plan);
+                     return (a != null && p != null && !isNaN(a) && !isNaN(p) && a < p) ? "#d32f2f" : "#0a7d2c";
+                  }
                   function putC(cx, cy, txt, opt) {
                      opt = opt || {};
                      const d = document.createElement("div");
@@ -6065,6 +6282,7 @@
                         color: opt.color || "#0a3d91", zIndex: 9998, whiteSpace: "nowrap", pointerEvents: "none",
                      });
                      document.body.appendChild(d);
+                     return d;
                   }
                   // ── printed cells must never cut their own contents ──────────────
                   // The sheet's boxes are narrow: a real model name measures 267 px in
@@ -6149,17 +6367,22 @@
                   //  • k is floored, not rounded, so the zoomed sheet never ends up a
                   //    fraction of a pixel wider than the window.
                   const FIT_MIN = 0.45, FIT_MAX = 2;
+                  // 2026-11-23 (operator: "mobile ke liye responsive nahi") — on a phone the
+                  // whole sheet fits the width (0.45 left its right half off-screen, with the
+                  // CHECKED BY / Approve corner); pinch-zoom to read, or "Fit" → 1:1 and pan
+                  const fitMin = () => (window.matchMedia && window.matchMedia("(max-width: 600px)").matches ? 0.18 : FIT_MIN);
                   function peffFit(force) {
                      const b = document.body;
                      if (window.__peffFitOff && !force) {
                         b.style.zoom = ""; window.__peffZoom = 1;
                         // Undo the counter-zoom on the floating controls too, or they
                         // stay shrunk/grown after switching to 1:1.
-                        ["savePdfBtn", "wcCfgBtn", "peffMsg", "peffFitBtn"].forEach(id => {
+                        ["savePdfBtn", "wcCfgBtn", "peffMsg", "peffFitBtn", "peffSaveBtn", "peffApprBar", "peffSendBtn"].forEach(id => {
                            const e = document.getElementById(id); if (e) e.style.zoom = "";
                         });
                         const fb0 = document.getElementById("peffFitBtn");
                         if (fb0) fb0.textContent = "Fit to width";
+                        document.documentElement.classList.remove("peff-tight");
                         return 1;
                      }
                      window.__peffFitting = true;
@@ -6170,16 +6393,19 @@
                      const avail = document.documentElement.clientWidth || window.innerWidth;
                      let k = natural > 0 ? Math.floor(avail / natural * 1000) / 1000 : 1;
                      if (k > FIT_MAX) k = FIT_MAX;
-                     if (k < FIT_MIN) k = FIT_MIN;
+                     if (k < fitMin()) k = fitMin();
                      window.__peffZoom = k;
                      b.style.zoom = k === 1 ? "" : String(k);
+                     // 28-Nov-2026 — the strip above the sheet (38 sheet px) is 38 × k on screen;
+                     // below 30 px the floating controls switch to their small size (CSS above).
+                     document.documentElement.classList.toggle("peff-tight", 38 * k < 30);
                      // Our own zoom write resizes the document, which wakes the observer
                      // below; without this flag that re-entered the fill and two overlapping
                      // passes wrote the remainder row twice (1,981 instead of 1,863).
                      window.__peffFitting = true;
                      setTimeout(function () { window.__peffFitting = false; }, 0);
                      // Keep the floating controls their real size inside the zoomed page.
-                     ["savePdfBtn", "wcCfgBtn", "peffMsg", "peffFitBtn"].forEach(id => {
+                     ["savePdfBtn", "wcCfgBtn", "peffMsg", "peffFitBtn", "peffSaveBtn", "peffApprBar", "peffSendBtn"].forEach(id => {
                         const e = document.getElementById(id);
                         if (e) e.style.zoom = k === 1 ? "" : String(1 / k);
                      });
@@ -6232,11 +6458,19 @@
                   let whManpower = null;         // operators counted by fillWorkHours (null = not readable)
                   let curLineName = "";          // mes_lines.line_name of the loaded line
                   let whBreaks = null;           // /api/config/breaks of the loaded line
+                  // 2026-12-01 (operator): a line that ran only part of the shift — /api/peff/data `run`
+                  // {stopped:[[from, to] minutes after the shift start], run_minutes, stops} (null = ran in full)
+                  let whRun = null;
 
                   const f2 = v => (Math.round((v + Number.EPSILON) * 100) / 100).toFixed(2);
                   const toMin = t => { const m = /^(\d{1,2}):(\d{2})/.exec(String(t == null ? "" : t)); return m ? (+m[1]) * 60 + (+m[2]) : null; };
                   const mins = (a, b, crosses) => { let d = b - a; if (crosses || d < 0) d += 1440; return d; };
                   const numOf = el => { const v = parseFloat(String((el && el.value) || "").replace(",", ".")); return isFinite(v) ? v : null; };
+                  // 8-Dec-2026 — Manpower Plan / Actual may read "6+1" (operators + line leader): the value is the sum.
+                  const mpNum = el => {
+                     const m = /^\s*(\d+(?:[.,]\d+)?)\s*\+\s*(\d+(?:[.,]\d+)?)\s*$/.exec(String((el && el.value) || ""));
+                     return m ? parseFloat(m[1].replace(",", ".")) + parseFloat(m[2].replace(",", ".")) : numOf(el);
+                  };
 
                   function whCells() {
                      const t1 = document.getElementById("semi_core_job"), t2 = document.getElementById("semicorejob");
@@ -6249,6 +6483,21 @@
                      };
                   }
                   // Minutes of meal breaks (≥ 30 min, applying to this shift) inside the shift window.
+                  // meal-break minutes inside [a, b] minutes after the shift start (2026-12-01)
+                  function mealMinutesIn(breaks, shift, start, a, b) {
+                     let total = 0;
+                     breaks.forEach(br => {
+                        const on = String(br.applies_to_shifts || "").toUpperCase().split(",").map(x => x.trim());
+                        if (!on.includes(shift)) return;
+                        const bs = toMin(br.start_time), be = toMin(br.end_time);
+                        if (bs == null || be == null) return;
+                        const d = mins(bs, be, br.crosses_midnight);
+                        if (d < MEAL_MIN) return;
+                        const rel = ((bs - start) % 1440 + 1440) % 1440;
+                        [rel, rel - 1440].forEach(r0 => { total += Math.max(0, Math.min(r0 + d, b) - Math.max(r0, a)); });
+                     });
+                     return total;
+                  }
                   function mealMinutes(breaks, shift, start, span) {
                      let total = 0;
                      breaks.forEach(b => {
@@ -6301,13 +6550,14 @@
                   //   SEMI CORE 32 / 39 = 5 min × Actual, 82 = 0.33 × Actual,
                   //   33 = speed-loss min × Actual ÷ 60
                   //   CORE 23 / 24 = material / breakdown min × Actual ÷ 60, per hour
+                  //     (4-Dec-2026: × operators only — Actual without the line leader's +1)
                   // fillWorkHours / fillLosses put provisional values (operator count);
                   // fillHeader → hdrRecalc → mpApply replaces them.  force = Actual (or what
                   // it is built from) was just edited: Present Manpower and its Man Hour give
                   // way even if typed; every other typed value is kept.
                   let lossMpSrc = null;          // { n, bd[], ma[], sp } loss minutes of the loaded shift (fillLosses)
                   function mpApply(act, force) {
-                     const a = numOf(act), ops = a != null && a > 0 ? a : 0;
+                     const a = mpNum(act), ops = a != null && a > 0 ? a : 0;
                      const { detail, semi } = whCells();
                      const put = (el, v, f) => {
                         if (!el || (!f && el.dataset.peffManual === whCtx)) return;
@@ -6320,16 +6570,25 @@
                         const h = numOf(r[0]), pm = numOf(r[1]);
                         put(r[2], h == null || pm == null ? DASH : f2(h * pm), force);
                      });
+                     // 2026-12-19 (operator): row 32 (Leave with Paid Hrs) also takes the plant events of the shift
+                     // (an Other Loss call with Remarks Open House Meeting / Health Checkup / Blood Donation Camp):
+                     // their minutes × operators ÷ 60, the way row 24 counts breakdown
+                     const evMh = lossMpSrc && lossMpSrc.ev > 0
+                        ? lossMpSrc.ev * Math.max(0, ops - (ops > 0 ? hdrLeaderAdd : 0)) / 60 : 0;
                      semi.slice(0, SC_TOTAL).forEach((el, i) => {
-                        if (i === SC_R32 || i === SC_R39) put(el, a == null ? DASH : f2(FIVE_S_MIN / 60 * a));
+                        if (i === SC_R32) put(el, a == null ? DASH : f2(FIVE_S_MIN / 60 * a + evMh));
+                        if (i === SC_R39) put(el, a == null ? DASH : f2(FIVE_S_MIN / 60 * a));
                         if (i === SC_R82) put(el, a == null ? DASH : f2(PAID_BREAK_HRS * ops));
                      });
                      const src = lossMpSrc;
                      if (src) {
                         const { core, r33 } = lossCells();
+                        // 4-Dec-2026 (operator): CORE JOB MAN HOUR counts the operators only, never the
+                        // line leader — Manpower Actual minus the leader's +1 (= the Total box).
+                        const cops = Math.max(0, ops - (ops > 0 ? hdrLeaderAdd : 0));
                         for (let c = 0; c < src.n && c < CJ_HOURS; c++) {
-                           if (src.bd[c] != null && core[CJ_R24]) setLoss(core[CJ_R24][c], fmh(src.bd[c] * ops / 60));
-                           if (src.ma[c] != null && core[CJ_R23]) setLoss(core[CJ_R23][c], fmh(src.ma[c] * ops / 60));
+                           if (src.bd[c] != null && core[CJ_R24]) setLoss(core[CJ_R24][c], fmh(src.bd[c] * cops / 60));
+                           if (src.ma[c] != null && core[CJ_R23]) setLoss(core[CJ_R23][c], fmh(src.ma[c] * cops / 60));
                         }
                         if (src.sp != null) setLoss(r33, f2(src.sp * ops / 60));
                      }
@@ -6375,6 +6634,15 @@
                         let span = e - s;
                         if (row.crosses_midnight || span <= 0) span += 1440;
                         hA = (span - mealMinutes(breaks, shift, s, span) + FIVE_S_MIN) / 60;
+                        // the stopped periods are no working time (their meal breaks are already out)
+                        if (whRun && Array.isArray(whRun.stopped) && whRun.stopped.length) {
+                           let stopMin = 0;
+                           whRun.stopped.forEach(iv => {
+                              const a = Math.max(0, +iv[0] || 0), b = Math.min(span, +iv[1] || 0);
+                              if (b > a) stopMin += (b - a) - mealMinutesIn(breaks, shift, s, a, b);
+                           });
+                           hA = Math.max(0, hA - stopMin / 60);
+                        }
                      }
                      const M = mp.m;                                            // null = not readable
                      whManpower = M;                                            // loss man-hours use the same count
@@ -6428,6 +6696,7 @@
                   //   • Time duration / Losses in Minutes / Reason 4M / Losses Detail per hour.
                   //   • Summary Line Stop, in MINUTES: Man = speed, Equip.(E) = breakdown,
                   //     Material (M) = material, Process (P) = 0, Others (O) = others.
+                  // 4-Dec-2026: rows 23 / 24 count the operators only (Actual minus the line leader).
                   // "Operators" = Manpower Actual (Op + Sup) since 2026-10-16 (mpApply; the
                   // Shift Allocation count is only the provisional first pass).  Every
                   // cell stays editable: a typed value is kept for that line/date/shift
@@ -6448,8 +6717,13 @@
                   // Row 11 Supervisory (2026-09-22): "-" in every hour, SUB TOTAL a fixed
                   // 3.88 man-hours (YMC-SS 7.75, Loop Pipe 1/2/3 2.58 since 2026-10-16)
                   // — or the sum, once hours are typed in.
+                  // 2026-11-21 — Sub-Assembly zone (operator ask): every 4-way line 1.55,
+                  // SA_6W_YRA 3.88, SA_6W_YNC 1.94, SA_PWM and SA_LPS 0.97.
+                  const SUP_HRS_SA = { SA6WYRA: "3.88", SA6WYNC: "1.94", SAPWM: "0.97", SALPS: "0.97" };
                   const SUP_HRS = name => {
                      const k = normLine(name);
+                     if (SUP_HRS_SA[k]) return SUP_HRS_SA[k];
+                     if (k.indexOf("SA4W") === 0) return "1.55";
                      return k === "YMCSS" ? "7.75" : k.indexOf("LOOPPIPE") === 0 ? "2.58" : "3.88";
                   };
                   let lossSupDefault = "", lossOtNote = "";
@@ -6488,7 +6762,17 @@
                   const SC_R33 = 2;                                  // semicorejob rows 0..8 = items 31..39
                   const LS = { MAN: 0, E: 1, M: 2, P: 3, O: 4, TOTAL: 5 };
                   const MIN_EPS = 0.05;                              // prints as 0.0 → no loss
-                  const LOSS_CAT = { breakdown: "E", material: "M", others: "O" };
+                  const LOSS_CAT = { breakdown: "E", material: "M", others: "O", power: "PC" };   // 3-Dec: PC = power cut
+                  // 2026-11-26 (operator: andon Material / Quality / Model Setup / Others too):
+                  // with data.loss_andon_types the andon Quality and Model Setup calls are
+                  // shown as P (Process) and counted in the minutes; older saved copies
+                  // (no flag) read exactly as before.
+                  const LOSS_CAT_AT = { breakdown: "E", material: "M", quality: "P", setup: "P", others: "O", power: "PC" };
+                  // 2026-12-12 (operator: "Model setup ko change over me … hourly sheet me change over ke name se others me" and
+                  // "power cut … breakdown … equipment … 24 number me"): with data.loss_co_pc the andon Model Setup calls come as
+                  // change_over_min, shown under O as "Change over", and the power cut counts as breakdown: E, row 24
+                  // (minutes x operators / 60, like breakdown).  Older saved copies (no flag) read as before.
+                  const LOSS_CAT_CP = { breakdown: "E", power: "E", material: "M", quality: "P", setup: "P", change_over: "O", others: "O" };
                   let lossSlots = 0;                                 // hour columns the loaded shift has
                   const fmin = v => v >= MIN_EPS ? (Math.round(v * 10) / 10).toFixed(1) : "0";
                   const fmh = v => v >= 0.005 ? f2(v) : "0";
@@ -6639,6 +6923,41 @@
                         });
                      });
                   }
+                  // 2026-12-02 (operator: "faltu ki details … pahle jaisi short details; machine number pata ho
+                  // toh wo bhi, problem short me; breakdown ke sath hi uski problem, 2 breakdown ho toh dono alag,
+                  // unke time ke sath"): the hour's loss remarks ("breakdown: 08:38 Maintenance YMC_SS_02: WORK SET
+                  // SENSOR FAULT (attended by JASVEER) | 08:40 …" — andon call text MES copies in, or typed) become
+                  // {type: ["08:38 YMC_SS_02: WORK SET SENSOR FAULT", "08:40 …"]}: each call on its own line with its
+                  // time; a typed remark as typed.  No call type, attended by, [department], Action or slip number.
+                  const DETAIL_TYPE_RE = /^(breakdown|speed|material|quality|setup|change_over|others)\s*:\s*/i;
+                  const DETAIL_CALL_RE = /^(\d{1,2}:\d{2})\s+(?:Maintenance|Toolroom|Tool Room|Quality|Material|Other Loss|Others?|Model Setup|Setup|Production)\b(?:\s+([^:\s]+))?\s*:\s*(.*)$/i;
+                  function detailByType(remarks) {
+                     const out = {}, seen = {};
+                     let type = "others";
+                     String(remarks || "").split(" · ").forEach(piece => {
+                        let p = piece.trim();
+                        const tm = DETAIL_TYPE_RE.exec(p);
+                        if (tm) { type = tm[1].toLowerCase(); p = p.slice(tm[0].length); }
+                        p.split(" | ").forEach((call, i) => {
+                           const c = call.trim(), m = DETAIL_CALL_RE.exec(c);
+                           // an andon call's "Action: …" (it follows " · ") is left out, the calls after it are not
+                           if (!c || (i === 0 && !tm && /^Action\s*:/i.test(c))) return;
+                           // the saved remark is cut at 300 characters: a call cut short ("19", "19:06 Mainte…") is skipped
+                           if (!m && /^\d{1,2}(:\d{0,2})?(\s|$)/.test(c)) return;
+                           let prob = m ? m[3] : c;
+                           const isSlip = /^Slip #\d+/i.test(prob.trim());   // 2026-12-08: a call that has a breakdown slip
+                           prob = prob.replace(/\s*\(attended by[^)]*\)?/ig, "").replace(/\s*\[[^\]]*\]?/g, "")
+                                      .replace(/^Slip #\d+\s*/i, "").replace(/\s+/g, " ").trim();
+                           if (!prob) return;
+                           const t = m ? m[1] + " " + (m[2] ? m[2].trim() + ": " : "") + prob : prob, k = type + "|" + t.toUpperCase();
+                           if (seen[k]) return;
+                           seen[k] = 1;
+                           (out[type] = out[type] || []).push(t);
+                           if (isSlip) (out._slip = out._slip || {})[t] = 1;
+                        });
+                     });
+                     return out;
+                  }
                   function fillLosses(data, M) {
                      lossWire();
                      lossMpSrc = null;                            // set below once this shift's minutes are read
@@ -6647,7 +6966,10 @@
                      const hours = data.hours || [];
                      const n = Math.min(CJ_HOURS, hours.length);
                      lossSlots = n;
-                     lossSupDefault = SUP_HRS(data.line_name);
+                     // 2026-12-13: the YWD-zone lines from 1-Dec take the API's hours (Gear Lifter 1.54, YWD Recliner
+                     // 0.77, YWD-SS 5.44 / 4.67 / 5.09 and 2UA Recliner 0 / 0.77 / 0.35 by 2UA Recliner's production time)
+                     const supApi = data.supervisory && data.supervisory.hrs != null && isFinite(+data.supervisory.hrs) ? data.supervisory : null;
+                     lossSupDefault = supApi ? f2(+supApi.hrs) : SUP_HRS(data.line_name);
                      {
                         const ot = otSupervisorHours(hours, String(data.shift || "").toUpperCase());
                         lossOtNote = "";
@@ -6655,6 +6977,7 @@
                            lossSupDefault = lossSupDefault + " + " + f2(ot.hrs);
                            if (!ot.anyBreak) lossOtNote = "  (no break configured inside the OT window)";
                         }
+                        if (supApi && supApi.note) lossOtNote += "  (Supervisory: " + supApi.note + ")";
                      }
                      const ops = M > 0 ? M : 0;
                      const num = v => { const x = parseFloat(v); return isFinite(x) ? x : 0; };
@@ -6662,6 +6985,8 @@
                      (L || []).forEach(l => { if (l && l.label) byLabel[l.label] = l; });
                      const at = i => (L ? (byLabel[(hours[i] || {}).label] || L[i] || null) : null);
 
+                     const CP = !!data.loss_co_pc;                  // 2026-12-12: change over under O, power cut = breakdown
+                     const bdMin = l => num(l.breakdown_min) + (CP ? num(l.power_min) : 0);
                      // ── CORE JOB MAN HOUR hour grid ──
                      const r14 = R14_FIRST_HOUR(data.line_name);
                      for (let r = 0; r < CJ_TOTAL && r < core.length; r++) {
@@ -6671,7 +6996,7 @@
                            else if (c < n) {
                               const l = at(c);
                               v = r === CJ_CYCLIC ? DASH : "0";
-                              if (l && r === CJ_R24) v = fmh(num(l.breakdown_min) * ops / 60);
+                              if (l && r === CJ_R24) v = fmh(bdMin(l) * ops / 60);
                               if (l && r === CJ_R23) v = fmh(num(l.material_min) * ops / 60);
                               if (r === CJ_R14 && c === 0 && r14) v = r14;
                            }
@@ -6679,19 +7004,30 @@
                         }
                      }
                      // ── shift totals (minutes) → SEMI CORE JOB 33 + Summary Line Stop ──
-                     let sp = 0, bd = 0, ma = 0, ot = 0;
-                     (L || []).forEach(l => { sp += num(l.speed_min); bd += num(l.breakdown_min); ma += num(l.material_min); ot += num(l.others_min); });
+                     const AT = !!data.loss_andon_types;
+                     let sp = 0, bd = 0, ma = 0, ot = 0, pr = 0;
+                     // 2026-12-03: a plant power cut (power_min) is printed under O (the form has no own row)
+                     // 2026-12-12 (loss_co_pc): power cut under E with breakdown, change over under O
+                     (L || []).forEach(l => { sp += num(l.speed_min); bd += bdMin(l); ma += num(l.material_min);
+                                              ot += num(l.others_min) + (CP ? num(l.change_over_min) : num(l.power_min));
+                                              if (AT) pr += num(l.quality_min) + num(l.setup_min); });
                      if (L) setLoss(r33, f2(sp * ops / 60));
                      // Loss minutes kept for mpApply (rows 23 / 24 / 33 × Manpower Actual).
                      {
                         const bdc = [], mac = [];
-                        for (let c = 0; c < n; c++) { const l = at(c); bdc.push(l ? num(l.breakdown_min) : null); mac.push(l ? num(l.material_min) : null); }
-                        lossMpSrc = { n, bd: bdc, ma: mac, sp: L ? sp : null };
+                        for (let c = 0; c < n; c++) { const l = at(c); bdc.push(l ? bdMin(l) : null); mac.push(l ? num(l.material_min) : null); }
+                        // 2026-12-19: plant-event minutes of the shift (inside Others) for row 32
+                        const ev = (L || []).reduce((t, l) => t + num(l && l.event_min), 0);
+                        lossMpSrc = { n, bd: bdc, ma: mac, sp: L ? sp : null, ev };
+                        if (ev > 0 && M != null) {                     // provisional; mpApply sets it from Manpower Actual
+                           const r32 = whCells().semi[SC_R32];
+                           if (r32 && r32.dataset.peffManual !== whCtx) r32.value = f2(FIVE_S_MIN / 60 * M + ev * ops / 60);
+                        }
                      }
                      setLoss(stop[LS.MAN], L ? fmin(sp) : "");
                      setLoss(stop[LS.E], L ? fmin(bd) : "");
                      setLoss(stop[LS.M], L ? fmin(ma) : "");
-                     setLoss(stop[LS.P], L ? "0" : "");
+                     setLoss(stop[LS.P], L ? (AT ? fmin(pr) : "0") : "");
                      setLoss(stop[LS.O], L ? fmin(ot) : "");
 
                      // ── SUMMARY OF HOURLY LOSSES, per hour ──
@@ -6701,16 +7037,44 @@
                         let d1 = "", d2 = "", mins = "", reason = "", lines = [], wl = "";
                         if (l) {
                            const b = num(l.breakdown_min), s = num(l.speed_min), m = num(l.material_min), o = num(l.others_min);
-                           mins = fmin(b + s + m + o);
-                           reason = [[s, "Man"], [b, "E"], [m, "M"], [o, "O"]].filter(x => x[0] >= MIN_EPS).map(x => x[1]).join(", ");
-                           [[b, "Breakdown"], [s, "Speed"], [m, "Material"], [o, "Others"]]
-                              .forEach(([v, k]) => { if (v >= MIN_EPS) lines.push(k + " " + fmin(v) + " min"); });
-                           String(l.remarks || "").split(" · ").map(x => x.trim()).filter(Boolean).forEach(x => lines.push(x));
+                           const q = AT ? num(l.quality_min) : 0, su = AT ? num(l.setup_min) : 0;
+                           const pc = num(l.power_min);                 // 2026-12-03: plant power cut
+                           const co = CP ? num(l.change_over_min) : 0;  // 2026-12-12: andon Model Setup = change over
+                           mins = fmin(b + s + m + q + su + o + pc + co);
+                           reason = (CP ? [[s, "Man"], [b + pc, "E"], [m, "M"], [q + su, "P"], [o + co, "O"]]
+                                        : [[s, "Man"], [b, "E"], [m, "M"], [q + su, "P"], [o + pc, "O"]])
+                              .filter(x => x[0] >= MIN_EPS).map(x => x[1]).join(", ");
+                           // 2026-12-02: each loss type's minutes, then its own problems right under it
+                           const det = detailByType(l.remarks), used = {};
+                           // 2026-12-08 (operator: "breakdown hai uski detail show ho jaye … machine number and problem only
+                           // from breakdown slip se and less 5 min wale ke liye user fill karega", all zones): under
+                           // Breakdown the hour's breakdown slips (MES l.bd_slips: time, machine no., problem), then the
+                           // lines the user typed for the short calls (no slip).  A slip call's own remark line is not
+                           // repeated.  Sheets without bd_slips (saved before) show the remarks as before.
+                           const slips = Array.isArray(l.bd_slips) ? l.bd_slips : null, slipOf = det._slip || {};
+                           const slipLine = x => {
+                              const mc = String(x.machine || "").trim(), pr = String(x.problem || "").trim();
+                              if (!mc && !pr) return x.time + " slip not filled yet";
+                              return x.time + " " + (mc ? mc + (pr ? ": " + pr : "") : ": " + pr);
+                           };
+                           const typeLines = t => (det[t] || []).filter(x => !(slips && t === "breakdown" && slipOf[x]));
+                           (CP ? [[b, "Breakdown", "breakdown"], [pc, "Power cut", "power"], [s, "Speed", "speed"], [m, "Material", "material"],
+                                  [q, "Quality", "quality"], [su, "Model Setup", "setup"], [co, "Change over", "change_over"], [o, "Others", "others"]]
+                               : [[b, "Breakdown", "breakdown"], [s, "Speed", "speed"], [m, "Material", "material"], [q, "Quality", "quality"],
+                            [su, "Model Setup", "setup"], [o, "Others", "others"], [pc, "Power cut", "power"]])
+                              .forEach(([v, k, t]) => {
+                                 if (v < MIN_EPS) return;
+                                 lines.push(k + " " + fmin(v) + " min");
+                                 if (t === "breakdown" && slips) slips.forEach(x => lines.push(slipLine(x)));
+                                 typeLines(t).forEach(x => lines.push(x));
+                                 used[t] = 1;
+                              });
+                           Object.keys(det).forEach(t => { if (!used[t] && t !== "_slip") typeLines(t).forEach(x => lines.push(x)); });
                            // Time duration: the two longest stop windows (breakdown /
                            // material / others) in time order; "+N" = more windows.
                            const ws = (Array.isArray(l.windows) ? l.windows : [])
-                              .filter(w => LOSS_CAT[w.category] && num(w.min) >= MIN_EPS);
-                           const fw = w => w.start + "-" + w.end + " " + LOSS_CAT[w.category];
+                              .filter(w => (CP ? LOSS_CAT_CP : AT ? LOSS_CAT_AT : LOSS_CAT)[w.category] && num(w.min) >= MIN_EPS);
+                           const fw = w => w.start + "-" + w.end + " " + (CP ? LOSS_CAT_CP : AT ? LOSS_CAT_AT : LOSS_CAT)[w.category];
                            const top = ws.slice().sort((a, z) => num(z.min) - num(a.min)).slice(0, 2)
                               .sort((a, z) => ws.indexOf(a) - ws.indexOf(z));
                            if (top[0]) d1 = fw(top[0]);
@@ -6746,15 +7110,24 @@
                      // 2026-10-19 — OK Prod is the MES OK count (filled); Total Prod =
                      // OK Prod + the NG Prod the leader types.  The plan of every model
                      // but the last is its OK Prod.
+                     // 25-Dec-2026 (G.autoTotal): OK + NG, also when only NG is filled; empty when neither is
+                     const totOf = (okEl, ngEl) => {
+                        const o = numOf(okEl), g = numOf(ngEl);
+                        if (!G.autoTotal) return o == null ? "" : n2(o + (g || 0));
+                        return (o == null && !g) ? "" : n2((o || 0) + (g || 0));
+                     };
                      G.rows.forEach(r => {
-                        node(r.total, [r.ok, r.ng], () => numOf(r.ok) == null ? "" : n2(numOf(r.ok) + (numOf(r.ng) || 0)));
+                        node(r.total, [r.ok, r.ng], () => totOf(r.ok, r.ng));
                      });
-                     mdl.forEach(i => {
+                     // 28-Nov-2026 (operator) — from 28-Nov B shift the per-model PLAN is typed by
+                     // the leader (G.manualPlan): no auto value; prodPlanHint() shows what is left.
+                     // Earlier sheets (and their saved copies) keep the automatic split below.
+                     if (!G.manualPlan) mdl.forEach(i => {
                         if (i === last) return;
                         const r = G.rows[i];
                         node(r.plan, [r.ok], () => planKnown && numOf(r.ok) != null ? n2(numOf(r.ok)) : "");
                      });
-                     if (last >= 0) {
+                     if (last >= 0 && !G.manualPlan) {
                         const others = mdl.filter(i => i !== last).map(i => G.rows[i].plan);
                         node(G.rows[last].plan, others, () => {
                            if (G.shiftPlan == null || (!planKnown && mdl.length > 1)) return "";
@@ -6767,11 +7140,120 @@
                      const t = G.tot, sumOf = els => { const v = els.map(numOf).filter(x => x != null); return v.length ? n2(v.reduce((a, b) => a + b, 0)) : ""; };
                      node(t.ok, G.rows.map(r => r.ok), () => sumOf(G.rows.map(r => r.ok)));
                      node(t.ng, G.rows.map(r => r.ng), () => sumOf(G.rows.map(r => r.ng)));
-                     node(t.total, [t.ok, t.ng], () => numOf(t.ok) == null ? "" : n2(numOf(t.ok) + (numOf(t.ng) || 0)));
+                     node(t.total, [t.ok, t.ng], () => totOf(t.ok, t.ng));
+                     // 25-Dec-2026 — Total Prod cells are formula cells on the new sheets (read-only, always recomputed,
+                     // prodRecalc); on an earlier sheet opened in the same page they are normal cells again
+                     const histRO = (() => { try { const q = new URLSearchParams(location.search); return !!q.get("hist") && !q.get("edit"); } catch (e) { return false; } })();
+                     G.rows.map(r => r.total).concat([t.total]).forEach(el => {
+                        if (!el) return;
+                        if (G.autoTotal) {
+                           el.dataset.peffFormula = "1"; el.readOnly = true; el.tabIndex = -1;
+                           el.title = "OK Prod + NG Prod (automatic)";
+                        } else if (el.dataset.peffFormula) {
+                           delete el.dataset.peffFormula; el.removeAttribute("tabindex"); el.removeAttribute("title");
+                           if (!histRO) el.readOnly = false;
+                        }
+                     });
                      node(t.plan, [], () => G.shiftPlan == null ? "" : n2(G.shiftPlan));
                      node(t.bal, [t.ok, t.plan], () => (numOf(t.ok) == null || numOf(t.plan) == null) ? "" : n2(numOf(t.ok) - numOf(t.plan)));
                      prodGraph = nodes;
+                     prodG = G;
                      prodWire();
+                  }
+                  // 28-Nov-2026 (operator) — manual PLAN: the first product row that has a name but
+                  // no plan shows, greyed, the shift TOTAL plan minus the plans typed so far
+                  // ("1,240 left").  A hint only (placeholder): never saved, never printed.
+                  // 28-Nov-2026 (operator) — the LAST hour's ACTUAL (the shift's last column; the OT
+                  // column when OT ran) is a box the leader types the line's real quantity into.
+                  // That hour's CUMM, the OK Prod of the model that ran last in the hour, the TOTAL
+                  // row and Balance move by the same difference (a typed OK Prod stays as typed).
+                  // Saved like a typed entry under key "la0" (the box is outside .page-01, whose
+                  // inputs are keyed by their position).
+                  let lastAct = null, lastCumEl = null;
+                  function lastActEl() {
+                     let la = document.getElementById("peffLastAct");
+                     if (la) return la;
+                     la = document.createElement("input");
+                     la.id = "peffLastAct"; la.type = "text"; la.inputMode = "numeric";
+                     la.autocomplete = "off"; la.spellcheck = false; la.dataset.peffKey = "la0";
+                     la.title = "Last hour actual";
+                     la.style.display = "none";
+                     // 4-Dec-2026 (operator) — only admin may type here; for the others it follows the
+                     // OK Prod total (lastActSync)
+                     try { if (window.peffLockMark) window.peffLockMark(la); } catch (e) { }
+                     la.addEventListener("beforeinput", e => { if (e.data && /[^0-9]/.test(e.data)) e.preventDefault(); });
+                     la.addEventListener("input", () => {
+                        const v = la.value.replace(/[^0-9]/g, "").slice(0, 6);
+                        if (v !== la.value) la.value = v;
+                        la.dataset.peffManual = whCtx;
+                        lastActApply();
+                        if (snData && snFromRows) { try { fillModelSn(snData); } catch (e) { } }
+                     });
+                     document.body.appendChild(la);
+                     return la;
+                  }
+                  // 22-Dec-2026 — the last hour's box: green / red against that hour's plan (peffActColor)
+                  function lastActColor() {
+                     const la = document.getElementById("peffLastAct");
+                     if (la) la.style.color = peffActColor(lastAct ? la.value.trim() : null, lastAct ? lastAct.plan : null);
+                  }
+                  function lastActApply() {
+                     const la = document.getElementById("peffLastAct");
+                     if (!la || !lastAct) return;
+                     lastActColor();
+                     const v = la.value.trim();
+                     const typed = v === "" || isNaN(Number(v)) ? null : Number(v);
+                     const d = typed == null ? 0 : typed - (lastAct.mes || 0);
+                     if (lastCumEl) lastCumEl.textContent = typed == null ? (lastAct.cum != null ? String(lastAct.cum) : "")
+                                                                          : String(lastAct.base + typed);
+                     const ok = lastAct.okEl;
+                     if (ok && ok.dataset.peffManual !== whCtx && lastAct.mesOk != null) {
+                        const nv = n2(Math.max(0, lastAct.mesOk + d));
+                        if (ok.value !== nv) { ok.value = nv; fitOne(ok); prodRecalc(ok); }
+                     }
+                  }
+                  // 4-Dec-2026 (operator: "actual (ok prod) total must match last hour cummulative,
+                  // adjust last hour's actual accordingly in case user fill actual ok prod for each
+                  // model manually") — once an OK Prod (or the TOTAL OK) is typed, the last hour's
+                  // ACTUAL = TOTAL OK Prod − CUMM up to the hour before (never below 0), so the last
+                  // CUMM equals the OK Prod total.  Nothing typed: the MES count.  A value typed in the
+                  // box itself (admin) still wins (lastActApply).  Only once the last hour has parts.
+                  function lastActSync() {
+                     const la = document.getElementById("peffLastAct");
+                     if (!la || !lastAct) return;
+                     if (la.dataset.peffManual === whCtx) { lastActApply(); return; }
+                     if (!lastAct.okRule || lastAct.mes == null) return;
+                     const G = prodG;
+                     const typed = !!G && G.rows.map(r => r.ok).concat([G.tot && G.tot.ok])
+                        .some(el => el && el.dataset.peffManual === whCtx);
+                     let v = Number(lastAct.mes);
+                     // 11-Dec-2026 (operator, YRA-SS photo: last hour 0 while the OK Prods were still being filled) —
+                     // the typed total counts only once the shift's last hour is over AND it covers at least the
+                     // CUMM up to the hour before (every model typed).  Until then: the MES count.
+                     let useTyped = false;
+                     if (typed) {
+                        const tot = numOf(G.tot.ok);
+                        if (tot != null && Date.now() >= lastAct.endMs && tot >= lastAct.base) {
+                           v = Math.round((tot - lastAct.base) * 100) / 100;
+                           useTyped = true;
+                        }
+                     }
+                     const sv = String(v);
+                     if (la.value !== sv) la.value = sv;
+                     lastActColor();
+                     if (lastCumEl) lastCumEl.textContent = useTyped ? String(Math.round((lastAct.base + v) * 100) / 100)
+                                                                     : (lastAct.cum != null ? String(lastAct.cum) : "");
+                  }
+                  let prodG = null;
+                  function prodPlanHint() {
+                     const G = prodG;
+                     const all = (G && G.all) || [];
+                     all.forEach(r => { if (r.plan && r.plan.placeholder) r.plan.placeholder = ""; });
+                     if (!G || !G.manualPlan || G.shiftPlan == null) return;
+                     const typed = all.reduce((a, r) => a + (numOf(r.plan) || 0), 0);
+                     const left = Math.round((G.shiftPlan - typed) * 100) / 100;
+                     const next = all.find(r => r.name && r.plan && String(r.name.value || "").trim() && String(r.plan.value || "").trim() === "");
+                     if (next && left > 0) next.plan.placeholder = left.toLocaleString("en-IN") + " left";
                   }
                   function prodRecalc(edited) {
                      if (!prodGraph) return;
@@ -6786,8 +7268,8 @@
                      }
                      prodGraph.forEach(n => {
                         const el = n.el;
-                        if (el === edited) return;
-                        if (el.dataset.peffManual === whCtx && !force.has(el)) return;
+                        if (el === edited && el.dataset.peffFormula !== "1") return;
+                        if (el.dataset.peffManual === whCtx && !force.has(el) && el.dataset.peffFormula !== "1") return;
                         delete el.dataset.peffManual;
                         const v = n.fn();
                         if (el.value !== v) { el.value = v; fitOne(el); }
@@ -6800,12 +7282,48 @@
                         el.addEventListener("input", () => {
                            el.dataset.peffManual = whCtx;                     // keep it through reloads
                            prodRecalc(el);
+                           prodPlanHint();
+                           // 4-Dec-2026 — a typed OK Prod moves the last hour's ACTUAL (lastActSync);
+                           // Model S. N. follows names, S.No and OK Prod (fillModelSn)
+                           try { lastActSync(); } catch (e) { }
+                           if (snData && (snFromRows || prodNameEls.indexOf(el) >= 0)) { try { fillModelSn(snData); } catch (e) { } }
+                           // 10-Dec-2026: a typed product name answers the "no model" note - drop it at once
+                           if (prodNameEls.indexOf(el) >= 0 && (el.value || "").trim()) {
+                              const m = document.getElementById("peffMsg");
+                              if (m && m.textContent.indexOf(MODEL_NOTE.trim()) >= 0) {
+                                 const t = m.textContent.replace(/^⚠\s*/, "").replace(MODEL_NOTE.trim(), "").trim();
+                                 m.textContent = t ? "⚠ " + t : ""; m.title = m.textContent;
+                              }
+                           }
                         });
                      });
                   }
                   // Model S.N. row: the S.No of each model that ran in the hour —
                   // "(1)", or "(1)+(2)" when the model changed within the hour.
+                  // 28-Nov-2026 (operator) — the S.No follows the PRODUCT NAME section: a model
+                  // that ran is numbered by the row that now carries its name (the leader may
+                  // pick or retype names); a model whose name is on no row keeps the row MES put
+                  // it on (e.g. "Model not known" renamed by the leader to the real model).
+                  let prodNameEls = [], prodAutoNames = [], snData = null;
+                  // 10-Dec-2026: shown while a shift's parts carry no model and no product name is typed yet
+                  const MODEL_NOTE = "  (model not received from the line — type the product names)";
+                  // 4-Dec-2026 (operator) — from the 4-Dec sheets Model S. N. follows the PRODUCT
+                  // rows (name + OK Prod, in S.No order) instead of the scanned part codes, and the
+                  // last hour's ACTUAL follows a typed OK Prod total.  Older sheets keep the old rule.
+                  let prodRowEls = [], snFromRows = false, snHours = null;
+                  const snNorm = s => String(s || "").trim().toUpperCase().replace(/\s+/g, " ");
+                  function snRowOf(sno) {
+                     const r0 = prodSnoToRow[sno];
+                     if (r0 == null) return null;
+                     const nm = snNorm(prodAutoNames[r0 - 1]);
+                     if (nm) {
+                        const i = prodNameEls.findIndex(el => el && snNorm(el.value) === nm);
+                        if (i >= 0) return i + 1;
+                     }
+                     return r0;
+                  }
                   function fillModelSn(data) {
+                     snData = data;
                      const cells = [...document.querySelectorAll("#modelSn input")];
                      if (!cells.length) return;
                      cells.forEach(el => {
@@ -6817,13 +7335,58 @@
                      });
                      const sm = Array.isArray(data.slot_models) ? data.slot_models : null;
                      const n = (data.hours || []).length;
+                     const byRows = snFromRows ? snFromProducts() : null;
                      cells.forEach((el, c) => {
                         let v = "";
-                        if (sm && c < n && Array.isArray(sm[c])) {
-                           const rowsNo = [...new Set(sm[c].map(x => prodSnoToRow[x]).filter(x => x != null))].sort((a, b) => a - b);
+                        if (byRows) v = c < byRows.length ? byRows[c] : "";
+                        else if (sm && c < n && Array.isArray(sm[c])) {
+                           const rowsNo = [...new Set(sm[c].map(snRowOf).filter(x => x != null))].sort((a, b) => a - b);
                            v = rowsNo.map(x => "(" + x + ")").join("+");
                         }
                         setLoss(el, v);
+                     });
+                  }
+
+                  // 4-Dec-2026 (operator: "model s n ko user jo model select karega aur uske according
+                  // jitne part banenge uske according (1)+(2), (2)+(3)") — the models run one after
+                  // another in S.No order; each takes as many of the hourly ACTUAL parts as its OK Prod.
+                  // Rows still called "Not scanned (no part code)" / "Model not identified/known" are
+                  // left out (those parts are spread through the shift), unless no other row is named.
+                  // So the hour in which CUMM passes model 1's OK Prod shows "(1)+(2)"; parts past the
+                  // last listed model count for that model.  An hour with no parts stays empty.
+                  // null = no named row with OK Prod (the old rule from the scanned part codes).
+                  const SN_REST = /^(NOT SCANNED|MODEL NOT (IDENTIFIED|KNOWN))/;
+                  function snFromProducts() {
+                     const rows = prodRowEls.map((r, i) => {
+                        const s = r.sno ? String(r.sno.value || "").trim() : "";
+                        return { sno: /^\d{1,3}$/.test(s) ? Number(s) : i + 1,
+                                 name: snNorm(r.name && r.name.value), q: r.ok ? numOf(r.ok) : null };
+                     }).filter(r => r.name && r.q != null && r.q > 0);
+                     let seq = rows.filter(r => !SN_REST.test(r.name));
+                     if (!seq.length) seq = rows;
+                     if (!seq.length) return null;
+                     const la = document.getElementById("peffLastAct");
+                     const hrs = (snHours || []).map((h, c) => {
+                        let v = h && h.ok != null && !isNaN(Number(h.ok)) ? Number(h.ok) : null;
+                        if (lastAct && c === lastAct.idx && la && String(la.value).trim() !== "" && !isNaN(Number(la.value))) v = Number(la.value);
+                        return v;
+                     });
+                     const T = hrs.reduce((a, v) => a + (v > 0 ? v : 0), 0);
+                     if (!(T > 0)) return hrs.map(() => "");
+                     let acc = 0;
+                     const spans = seq.map(r => { const a = acc; acc += r.q; return { a, b: acc, sno: r.sno }; });
+                     spans[spans.length - 1].b = Infinity;
+                     let cum = 0;
+                     return hrs.map(v => {
+                        if (!(v > 0)) return "";
+                        const lo = cum, hi = cum + v;
+                        cum = hi;
+                        let hit = spans.filter(x => Math.min(x.b, hi) - Math.max(x.a, lo) >= 0.5);
+                        if (!hit.length) {
+                           const mid = (lo + hi) / 2;
+                           hit = [spans.find(x => mid >= x.a && mid <= x.b) || spans[spans.length - 1]];
+                        }
+                        return [...new Set(hit.map(x => x.sno))].map(x => "(" + x + ")").join("+");
                      });
                   }
 
@@ -6838,16 +7401,32 @@
                   // All editable; a typed value is kept for the line/date/shift, and an
                   // edit recomputes only what is built from it (Operator/Supply → Total →
                   // Plan/Actual).
-                  const normLine = x => String(x || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+                  // 16-Nov-2026: MES lines carry the maintenance-master names (YRA_RC,
+                  // LOOP_PIPE_1, TWO_UA_REC, TWO_UA_GEAR_LIFT); fold them onto the keys
+                  // these lists were written with (YRARECLINER, LOOPPIPELINE1 …).
+                  const normLine = x => {
+                     let k = String(x || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+                     if (k === "TWOUAREC") return "2UARECLINER";
+                     if (k === "TWOUAGEARLIFT") return "GEARLIFTER";
+                     let m = k.match(/^LOOPPIPE(\d+)$/); if (m) return "LOOPPIPELINE" + m[1];
+                     m = k.match(/^([A-Z0-9]{3})RC$/); if (m) return m[1] + "RECLINER";
+                     return k;
+                  };
+                  // 2026-11-21 — SA_4W_YRA and SA_6W_YRA: 3 operators + 1 line leader (operator ask).
                   const MP_COUNTS_LEADER = ["YSD-SS", "YJC-SS", "YRA-SS", "YFG-SS", "YMC-SS",
-                                            "YRA Recliner", "YHB Recliner"].map(normLine);
+                                            "YRA Recliner", "YHB Recliner", "SA_4W_YRA", "SA_6W_YRA"].map(normLine);
                   // Also drives row 82 (Paid Break) — one list for both.
                   function countsLeader(lineName) { return MP_COUNTS_LEADER.includes(normLine(lineName)); }
                   // 2026-10-16 — fixed Manpower Plan / Actual (Op + Sup) on these lines
                   // (operator ask): [line, plan, actual]; actual null = from the count.
                   // Loop Pipe-Line 1 runs 3 people but Shift Allocation lists only 2.
                   const MP_FIXED = {};
-                  [["Loop Pipe-Line 1", 3, 3], ["Loop Pipe-Line 2", 2, null], ["Loop Pipe-Line 3", 2, null]]
+                  // 2026-11-21 — Sub-Assembly zone: fixed Plan, Actual from the count (the
+                  // Seat Slider rule; SA_4W_YRA / SA_6W_YRA add the leader through MP_COUNTS_LEADER).
+                  [["Loop Pipe-Line 1", 3, 3], ["Loop Pipe-Line 2", 2, null], ["Loop Pipe-Line 3", 2, null],
+                   ["SA_4W_YRA", 4, null], ["SA_4W_YSD", 3, null], ["SA_4W_YHB", 3, null], ["SA_4W_YNC", 3, null],
+                   ["SA_4W_Y17", 2, null], ["SA_6W_YRA", 4, null], ["SA_6W_YNC", 2, null],
+                   ["SA_PWM", 1, null], ["SA_LPS", 1, null]]
                      .forEach(([l, p, a]) => { MP_FIXED[normLine(l)] = { plan: p, act: a }; });
                   let hdrLeaderAdd = 0, hdrPlanFixed = null, hdrActFixed = null;
                   function hdrCells() {
@@ -6875,9 +7454,11 @@
                      put(tot, o == null ? ((op && op.value.trim()) ? DASH : "") : n2(o + (su || 0)));
                      const t = numOf(tot);
                      // A line with nobody allocated stays 0 (no lone "+1" for the leader).
-                     const pv = t == null ? "" : n2(t > 0 ? t + hdrLeaderAdd : t);
-                     put(plan, hdrPlanFixed != null ? String(hdrPlanFixed) : pv);
-                     put(act, hdrActFixed != null ? String(hdrActFixed) : pv);
+                     // 8-Dec-2026 (operator): a line that adds the leader shows "operators+1" (6+1), not the sum.
+                     const opSup = n => hdrLeaderAdd && n > hdrLeaderAdd ? n2(n - hdrLeaderAdd) + "+" + hdrLeaderAdd : n2(n);
+                     const pv = t == null ? "" : (t > 0 ? opSup(t + hdrLeaderAdd) : n2(t));
+                     put(plan, hdrPlanFixed != null ? opSup(hdrPlanFixed) : pv);
+                     put(act, hdrActFixed != null ? opSup(hdrActFixed) : pv);
                      mpApply(act, edited === act || force.has(act));
                   }
                   function hdrWire() {
@@ -6938,13 +7519,17 @@
                         j = r.ok ? await r.json() : null;
                      } catch (e) { j = null; }
                      if (!isCurrent()) return "";
-                     const name = j && j.default ? String(j.default) : "";
+                     // 18-Dec (operator): the name only, never the login's code ("Sanjay (0107)" -> "Sanjay")
+                     const sheetName = s => { const x = String(s || "").trim(); return x.replace(/\s*\([^()]*\d[^()]*\)\s*$/, "") || x; };
+                     const name = j && j.default ? sheetName(j.default) : "";
                      if (c.leader && setLoss(c.leader, name)) { c.leader.title = name; if (name) fitOne(c.leader); }
                      // The name box offers this line's leaders (it used to list placeholder names).
                      const dl = document.getElementById("LEADERS2");
                      if (dl && j && Array.isArray(j.options) && j.options.length) {
                         dl.textContent = "";
-                        j.options.forEach(o => { if (o && o.username) { const op = document.createElement("option"); op.value = o.username; dl.appendChild(op); } });
+                        const seen = new Set();
+                        j.options.forEach(o => { const v = o && o.username ? sheetName(o.username) : "";
+                           if (v && !seen.has(v.toUpperCase())) { seen.add(v.toUpperCase()); const op = document.createElement("option"); op.value = v; dl.appendChild(op); } });
                      }
                      if (!j) return "  (line leader not available)";
                      return name ? "" : "  (no line leader allocated)";
@@ -6979,6 +7564,21 @@
                         data = await r.json();
                      } catch (e) { msg("Network error", true); return; }
                      if (mySeq !== fillSeq) return;   // a newer load overtook this one
+                     window.__peffLast = { lineId: lineId, shift: shift };   // what the Refresh button reloads
+                     // 2026-12-25 (operator: "jis line par kisi process par operator assign optional rakha hai uspar agar
+                     // assign nahi hai toh hourly me bhi show nahi hona chahiye") — a process that Shift Allocation lets
+                     // stay empty (OPTIONAL_PROCS / PROC_GROUPS in src/pages/ShiftAllocation.jsx: keep both in step) has
+                     // no column while no operator is on it.  Oiling / MAG_02 are the last column, so nothing moves; a
+                     // Tape is optional only once 2 Tapes have an operator.  Sheets dated before 25-12 are unchanged.
+                     if (date >= "2026-12-25" && Array.isArray(data.machines)) {
+                        const OPT = { 27: /^\s*oiling\s*$/i, 29: /^\s*oiling\s*$/i, 38: /^\s*mag[\s_-]*welding[\s_-]*0?2\s*$/i };
+                        const GRP = { 6: { re: /^\s*tape[\s_-]*\d+\s*$/i, min: 2 } };
+                        const re = OPT[Number(lineId)], g = GRP[Number(lineId)];
+                        const inG = m => !!(g && g.re.test(String(m.name || "")));
+                        const gMet = !!g && data.machines.filter(m => inG(m) && m.operator).length >= g.min;
+                        data.machines = data.machines.filter(m => m.operator ||
+                           !((re && re.test(String(m.name || ""))) || (inG(m) && gMet)));
+                     }
 
                      clearOverlays();
                      whCtx = lineId + "|" + date + "|" + shift;   // this load's context (fillWorkHours sets the same)
@@ -6993,6 +7593,13 @@
                      if (lnEl && data.line_name) { lnEl.value = data.line_name; fitOne(lnEl); }
                      const shEl = document.getElementById("shiftSelect");
                      if (shEl) shEl.value = shift;
+                     // 2026-12-26 (operator photo): the Management dashboard's Hourly viewer titles itself from the
+                     // date / shift / line this sheet shows, so a date or WC picked inside the sheet moves the title too.
+                     try {
+                        if (window.parent !== window)
+                           window.parent.postMessage({ type: "peff-at", date: date, shift: shift, line_id: lineId,
+                                                       line_name: data.line_name || "" }, location.origin);
+                     } catch (e) { }
 
                      // ═══ MEASURED ANCHORS (real DOM cells → accurate on any browser/scale) ═══
                      const timeTds = [...document.querySelectorAll("#shiftTimingRow td")];
@@ -7000,7 +7607,11 @@
                      if (colCx.length < 9) colCx = HR_COLS.map(x => x + 39);        // fallback
                      const tr = timeTds[0] ? rct(timeTds[0]) : { top: 356, height: 24 };
                      const timeCy = tr.top + tr.height / 2 + sY();
-                     const planCy = timeCy + 23, actCy = timeCy + 70, cumCy = timeCy + 98;   // rows below TIME
+                     // 28-Nov-2026 (operator: "actual ki values upar chipki hui, cumm jaise centre me") — the
+                     // ACTUAL / CUMM row runs 430 → 486 (centre = TIME centre + 91); CUMM sits 20 px right
+                     // and 7 px below the centre, so ACTUAL now sits the mirror way: 20 px left, 7 px above.
+                     const planCy = timeCy + 23, actCy = timeCy + 84, cumCy = timeCy + 98;   // rows below TIME
+                     const ACT_DX = -20;
                      const opEls = [...document.getElementsByClassName("operator")];
                      // Blank every operator box first: a line with fewer machines than
                      // the previously loaded one used to keep the old line's names in
@@ -7029,9 +7640,19 @@
                      // 9-27 px left of the MES number drawn here and printed as
                      // "SS-0SS-01".  The MES list is the real one: blank the static text.
                      if (mt && mt.rows[0]) [...mt.rows[0].cells].forEach(td => { td.textContent = ""; });
+                     // 28-Nov-2026 (operator) — Sub Assembly: the column shows the machine no.
+                     // from the Shift Allocation process name, only its last part:
+                     // "SA_4W_YRA_PWM_15 (RAIN_FORCE_…)" → "PWM_15", "SA_6W_YSD_SS_03 (…)" →
+                     // "SS_03", "SA_LPS_03 (…)" → "LPS_03".  Only names whose machine no.
+                     // starts with "SA_" change; every other line keeps its column number.
+                     const saMachNo = m => {
+                        const tok = (String(m.name || "").match(/[A-Za-z0-9_]+/) || [""])[0].toUpperCase();
+                        const hit = /^SA_/.test(tok) ? tok.match(/([A-Z]+_\d+)$/) : null;
+                        return hit ? hit[1] : m.no;
+                     };
                      (data.machines || []).forEach((m, i) => {
                         if (opEls[i] == null) return;
-                        putC(cX(opEls[i]), machCy, m.no, { bold: true, fs: 10 });
+                        putC(cX(opEls[i]), machCy, saMachNo(m), { bold: true, fs: 10 });
                         opEls[i].value = m.operator || "";
                         opEls[i].title = m.operator || "";
                      });
@@ -7119,13 +7740,18 @@
                      const models = (data.products || []).slice();
                      const ordered = models.length > 0 && models.every(p => p.sno != null);
                      if (ordered) models.sort((a, b) => a.sno - b.sno);
-                     const rows = models.map(p => ({ name: p.model || "", total: p.total, isModel: true, snos: [p.sno] }));
+                     // 1-Dec-2026 (operator): PRODUCT NO. = the model's Product No. (Part Code) from Model Master
+                     const rows = models.map(p => ({ name: p.model || "", pno: p.product_no || "", total: p.total, isModel: true, snos: [p.sno] }));
                      let rest = null;
                      if (models.length) {
                         // Cycles whose part code never scanned cannot be attributed to a
                         // model, so the model rows come up short of the shift TOTAL.
                         const gTot = (T.total || 0) - models.reduce((a, p) => a + (p.total || 0), 0);
-                        if (gTot > 0) rest = { name: "Not scanned (no part code)", total: gTot, isModel: true, snos: [models.length + 1] };
+                        // 2026-11-20: Sub-Assembly takes its model from the PLC model register
+                        // (model_source "timeline"), so its unattributed cycles ran before a
+                        // model was known - not "no part code"
+                        const restName = data.model_source === "timeline" ? "Model not known" : "Not scanned (no part code)";
+                        if (gTot > 0) rest = { name: restName, total: gTot, isModel: true, snos: [models.length + 1] };
                      } else if ((T.total || 0) > 0) {
                         // No model could be resolved for the shift — say so instead of an
                         // unlabelled row (nothing scanned, or codes not in model format).
@@ -7146,15 +7772,33 @@
                      shown.forEach((r, i) => r.snos.forEach(n => { if (n != null) snoToRow[n] = i + 1; }));
                      const cellEl = (top, tx) => { const c = cellAt(top, tx); return c ? c.el : null; };
                      const G = { shiftPlan: (T.plan != null && T.plan > 0) ? T.plan : null, rows: [], tot: null, nodes: [] };
+                     // 28-Nov-2026 (operator) — per-model PLAN typed by the leader from the 28-Nov
+                     // B shift on (the running A shift and every earlier sheet keep the auto split).
+                     G.manualPlan = date > "2026-11-28" || (date === "2026-11-28" && shift === "B");
+                     // 25-Dec-2026 (operator: "total production actual (ok prod) and actual (ng prod) ka sum karke aana
+                     // chahiye apne aap, usme type naa karna pade") - from the 25-Dec sheets Total Prod (every product row
+                     // and the TOTAL row) is always OK Prod + NG Prod and cannot be typed into (admin corrects OK / NG).
+                     // A Total typed before stays in the saved entries but is not shown.  Earlier sheets unchanged.
+                     G.autoTotal = date >= "2026-12-25";
+                     G.all = prodTops.map(top => ({ name: cellEl(top, 48), plan: cellEl(top, 337) }));
                      shown.forEach((r, i) => {
                         const top = prodTops[i];
                         setCell(top, 21, i + 1);
                         setCell(top, 48, r.name);
                         { const c48 = cellAt(top, 48); if (c48 && c48.el.dataset.peffManual !== whCtx) fitCell(c48.el, 13, 7); }
+                        setCell(top, 254, r.pno || "");       // PRODUCT NO. (Model Master part code); a typed one stays
+                        { const c254 = cellAt(top, 254); if (c254 && c254.el.value && c254.el.dataset.peffManual !== whCtx) fitCell(c254.el, 13, 7); }
                         setCell(top, 501, r.total);           // OK Prod (MES OK parts)
                         setCell(top, 583, 0);
                         G.rows.push({ isModel: r.isModel, plan: cellEl(top, 337), total: cellEl(top, 419), ok: cellEl(top, 501),
-                                      ng: cellEl(top, 583), bal: cellEl(top, 666) });
+                                      ng: cellEl(top, 583), bal: cellEl(top, 666),
+                                      mesOk: (r.total == null || isNaN(Number(r.total))) ? null : Number(r.total) });
+                     });
+                     // 11-Dec-2026 (operator, YRA-SS photo: TOTAL OK 500, Balance -1360, last hour 0) — the rows the
+                     // leader types below the MES rows count in the TOTAL as well (Total = OK + NG, Balance = OK - Plan)
+                     prodTops.slice(shown.length).forEach(top => {
+                        G.rows.push({ isModel: false, plan: cellEl(top, 337), total: cellEl(top, 419), ok: cellEl(top, 501),
+                                      ng: cellEl(top, 583), bal: cellEl(top, 666), mesOk: null });
                      });
                      G.tot = { plan: cellEl(totalTop, 337), total: cellEl(totalTop, 419), ok: cellEl(totalTop, 501),
                                ng: cellEl(totalTop, 583), bal: cellEl(totalTop, 666) };
@@ -7162,6 +7806,59 @@
                      prodBuild(G);
                      prodRecalc(null);
                      prodSnoToRow = snoToRow;
+                     prodNameEls = prodTops.map(top => cellEl(top, 48));
+                     prodAutoNames = shown.map(r => r.name || "");
+                     prodRowEls = prodTops.map(top => ({ sno: cellEl(top, 21), name: cellEl(top, 48), ok: cellEl(top, 501) }));
+                     snFromRows = date >= "2026-12-04";
+                     snHours = data.hours || [];
+                     prodPlanHint();
+                     // ── 28-Nov-2026 — the last hour's ACTUAL box (see lastActApply) ──
+                     lastCumEl = null;
+                     {
+                        const HRS = data.hours || [], li = HRS.length - 1, lh = li >= 0 ? HRS[li] : null;
+                        const la = lastActEl();
+                        if (lh && lh.label && colCx[li] != null) {
+                           // the model that ran last in that hour (highest S.No = started latest)
+                           let tRow = -1;
+                           const sm = Array.isArray(data.slot_models) ? data.slot_models[li] : null;
+                           if (Array.isArray(sm) && sm.length) {
+                              const rs = sm.map(x => snoToRow[x]).filter(x => x != null);
+                              if (rs.length) tRow = Math.max(...rs) - 1;
+                           }
+                           if (tRow < 0) for (let i = G.rows.length - 1; i >= 0; i--) if (G.rows[i].isModel) { tRow = i; break; }
+                           const tr0 = tRow >= 0 ? G.rows[tRow] : null;
+                           const prevCum = HRS.slice(0, li).reduce((a, h) => (h.cum != null ? h.cum : a), 0);
+                           // 11-Dec-2026 — end of the last hour: its label's end time on the production date,
+                           // the next day when it is earlier than the shift's first hour (night shift)
+                           let endMs = 0;
+                           {
+                              const me = /(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})/.exec(lh.label || "");
+                              const mf = /(\d{1,2}):(\d{2})/.exec((HRS[0] || {}).label || "");
+                              const dm = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date || "");
+                              if (me && dm) {
+                                 const eMin = Number(me[3]) * 60 + Number(me[4]);
+                                 const sMin = mf ? Number(mf[1]) * 60 + Number(mf[2]) : 0;
+                                 endMs = new Date(Number(dm[1]), Number(dm[2]) - 1, Number(dm[3]) + (eMin < sMin ? 1 : 0),
+                                                  Number(me[3]), Number(me[4])).getTime();
+                              }
+                           }
+                           lastAct = { idx: li, mes: lh.ok, cum: lh.cum, okRule: date >= "2026-12-04", plan: lh.plan,
+                                       base: (lh.cum != null && lh.ok != null) ? lh.cum - lh.ok : prevCum,
+                                       okEl: tr0 ? tr0.ok : null, mesOk: tr0 ? tr0.mesOk : null, endMs };
+                           if (endMs > Date.now() && endMs - Date.now() < 20 * 3600 * 1000) {
+                              const ctx0 = whCtx;
+                              setTimeout(() => { if (whCtx === ctx0) { try { lastActSync(); } catch (e) { } } }, endMs - Date.now() + 1000);
+                           }
+                           if (la.dataset.peffManual !== whCtx) { delete la.dataset.peffManual; la.value = lh.ok != null ? String(lh.ok) : ""; }
+                           lastActColor();
+                           la.style.left = (colCx[li] + ACT_DX) + "px";
+                           la.style.top = actCy + "px";
+                           la.style.display = "";
+                        } else {
+                           lastAct = null;
+                           la.style.display = "none"; la.value = ""; delete la.dataset.peffManual;
+                        }
+                     }
                      prodOrderNote = G.ordered ? "" : "  (model order and per-model plan need the updated MES data)";
                      // One size for the whole PRODUCT NAME column (as the operator row
                      // does): a short name such as "Not scanned (no part code)" used to
@@ -7187,12 +7884,19 @@
                         // 2026-10-19 — ACTUAL = OK parts only (operator: "only ok count
                         // aane chahiye"); was OK + MES NG since 22-Sep.  CUMM and the
                         // product TOTAL follow (OK only from /api/peff/data).
-                        if (h.ok != null) putC(colCx[i], actCy, String(h.ok), { fs: 10, bold: true, color: "#0a7d2c" });
-                        if (h.cum != null) putC(colCx[i] + 20, cumCy, String(h.cum), { fs: 9, color: "#555" });
+                        // 28-Nov-2026 — the last hour's ACTUAL is the #peffLastAct box instead
+                        const isLast = !!lastAct && i === lastAct.idx;
+                        if (h.ok != null && !isLast) putC(colCx[i] + ACT_DX, actCy, String(h.ok), { fs: 10, bold: true, color: peffActColor(h.ok, h.plan) }).classList.add("peff-act");
+                        if (isLast) lastCumEl = putC(colCx[i] + 20, cumCy, h.cum != null ? String(h.cum) : "", { fs: 9, color: "#555" });
+                        else if (h.cum != null) putC(colCx[i] + 20, cumCy, String(h.cum), { fs: 9, color: "#555" });
                      });
+                     // a corrected last hour already on screen (refit / reload of the same sheet), or
+                     // (4-Dec-2026) typed OK Prods the last hour's ACTUAL follows
+                     if (lastAct) lastActSync();
                      // ── Model S. N. row (S.No of the model(s) run in each hour) ──
                      try { fillModelSn(data); } catch (e) { console.warn("peff model s.n.:", e); }
                      // ── Detail Working Hrs + Semi Core Job (own fetches, same token) ──
+                     whRun = data.run || null;
                      const whNote = await fillWorkHours(lineId, date, shift, tok, () => mySeq === fillSeq, data.hours);
                      if (mySeq !== fillSeq) return;
                      // ── Core-job man hours + hourly loss summary + Summary Line Stop ──
@@ -7205,9 +7909,27 @@
                      catch (e) { console.warn("peff header:", e); hdrNote = "  (header not filled)"; }
                      if (mySeq !== fillSeq) return;
 
-                     const noModel = !(data.products || []).length && (T.total || 0) > 0;
+                     // 10-Dec-2026 (operator photo, YHB_RC 9-Dec A): an empty product list means no model came
+                     // from the line itself (no part code scanned and no PLC model number - the Recliner lines),
+                     // never a Model Master fault.  Once the leader has typed the product names the sheet is
+                     // complete, so the note shows only while they are still blank.
+                     const namesTyped = prodNameEls.some(el => el && el.dataset.peffManual === whCtx && (el.value || "").trim());
+                     const noModel = !(data.products || []).length && (T.total || 0) > 0 && !namesTyped;
                      const opsFilled = (data.machines || []).some(m => m.operator);
-                     msg("✓ " + data.line_name + " " + shift + " " + date + (opsFilled ? "" : "  (operators: allocate in Shift Allocation)") + (noModel ? "  (no model on the part codes — check Model Master)" : "") + whNote + lossNote + hdrNote + prodOrderNote, false);
+                     // 28-Nov-2026 (operator) — the line / shift / date are on the sheet itself, so a
+                     // clean load shows nothing; only something to fix is written (amber).
+                     // 2026-12-01: the line stopped part of the shift - say so (the plan and hours use the run time)
+                     const runNote = (data.run && Array.isArray(data.run.stops) && data.run.stops.length)
+                        ? "  (line stopped " + data.run.stops.map(x => x.from + "-" + (x.to || "end")).join(", ") + ": run time " +
+                          Math.floor((data.run.run_minutes || 0) / 60) + " h " + ((data.run.run_minutes || 0) % 60) + " min used)" : "";
+                     const notes = ((opsFilled ? "" : "  (operators: allocate in Shift Allocation)") + (noModel ? MODEL_NOTE : "") + runNote + whNote + lossNote + hdrNote + prodOrderNote).trim();
+                     // 22-12-2026: Final vs station count check (YHB_RC 143 false parts) - red, first, toolbar only (not in the PDF)
+                     const cc = data.count_check;
+                     if (cc && cc.flagged) {
+                        const f = n => Number(n || 0).toLocaleString("en-IN");
+                        msg("⚠ COUNT CHECK: Final " + f(cc.final) + " = " + f(cc.gap) + " more than station " + (cc.station || "") +
+                            " (" + f(cc.station_ok) + "). Possible false parts - check the count." + (notes ? "  " + notes : ""), true);
+                     } else msg(notes ? "⚠ " + notes : "", false, true);
                   };
 
                   // ── 2026-09-23 — the WC list IS the selector ──────────────────
@@ -7499,6 +8221,1167 @@
                   });
                })();
             </script>
+            <script>
+               // 2026-11-20 (operator): "hourly sheet me manual type data ko bhi save kar
+               // de, likhne ke 5 second baad".  Every field typed into (inputs, ticks and
+               // the loss text boxes) is saved 5 s after the last keystroke for the
+               // line / date / shift on screen (PUT /api/peff-history/manual), and put
+               // back over the MES values on every load.  Key = the field's place on
+               // the sheet ("f<n>" inputs, "m<n>" loss text), so the template must keep
+               // its field order.  The saved copy (?hist=1) shows them read-only; the
+               // admin "Edit" (?hist=1&edit=1) types into the live entries.
+               (function () {
+                  var Q = new URLSearchParams(location.search);
+                  var READONLY = !!Q.get("hist") && !Q.get("edit");
+                  var SKIP = { dateInput: 1, wcSelect: 1, lineSelect: 1, shiftSelect: 1 };
+                  function inputs() {
+                     return Array.prototype.filter.call(
+                        document.querySelectorAll(".page-01 input, .page-01 select, .page-01 textarea"),
+                        function (el) { return el.type !== "hidden" && el.type !== "button" && el.type !== "submit"; });
+                  }
+                  function mls() { return Array.prototype.slice.call(document.querySelectorAll(".page-01 .peff-ml")); }
+                  function keyOf(el) {
+                     if (!el || SKIP[el.id]) return null;
+                     // 28-Nov-2026 — a box outside the template carries its own key (the last
+                     // hour's ACTUAL = "la0"), so the position keys of the template stay as they are
+                     if (el.dataset && el.dataset.peffKey && /^[a-z]{1,3}\d{1,4}$/.test(el.dataset.peffKey) &&
+                         el.dataset.peffKey[0] !== "f" && el.dataset.peffKey[0] !== "m") return el.dataset.peffKey;
+                     var i = inputs().indexOf(el);
+                     if (i >= 0) return "f" + i;
+                     var c = el.closest ? el.closest(".peff-ml") : null;
+                     i = c ? mls().indexOf(c) : -1;
+                     return i >= 0 ? "m" + i : null;
+                  }
+                  function isMl(el) { return el.classList && el.classList.contains("peff-ml"); }
+                  function valOf(el) {
+                     if (isMl(el)) return el.innerText;
+                     if (el.type === "checkbox" || el.type === "radio") return el.checked ? "1" : "0";
+                     return el.value;
+                  }
+                  function setVal(el, v) {
+                     if (isMl(el)) el.innerText = v;
+                     else if (el.type === "checkbox" || el.type === "radio") el.checked = v === "1";
+                     else el.value = v;
+                  }
+                  function tok() {
+                     try { if (window.parent && window.parent !== window) { var t = window.parent.sessionStorage.getItem("mes_token"); if (t) return t; } } catch (e) { }
+                     try { var o = JSON.parse(localStorage.getItem("mes_auth_persist") || "{}"); if (o && o.mes_token) return o.mes_token; } catch (e) { }
+                     try { return sessionStorage.getItem("mes_token") || ""; } catch (e) { return ""; }
+                  }
+                  // 28-Nov-2026 (operator) — save progress shows on the Save button; the status
+                  // text only gets a problem (a save that failed).
+                  function note(t, err) {
+                     if (!err) return;
+                     var m = document.getElementById("peffMsg");
+                     if (!m) return;
+                     var base = m.dataset.base != null ? m.dataset.base : m.textContent;
+                     m.dataset.base = base;
+                     m.textContent = (base ? base + "  ·  " : "") + "⚠ " + t;
+                     m.title = m.textContent;
+                     m.style.color = "#b30000";
+                  }
+                  // 28-Nov-2026 (operator) — 💾 Save saves the typed entries at once and shows their
+                  // state; nothing is saved until it is tapped (no auto-save).  A pill like Fit in the
+                  // strip above the sheet, over the DATE box (CSS #peffSaveBtn); counter-zoomed with
+                  // the other floating controls (peffFit) and left out of the PDF (HIDE list).
+                  var sb = null;
+                  var SB = { idle: ["💾 Save", true], pending: ["💾 Save", false], saving: ["Saving…", true],
+                             saved: ["✓ Saved", true], error: ["⚠ Not saved – tap to retry", false] };
+                  function sbSet(state, extra) {
+                     if (READONLY) return;
+                     if (!sb) {
+                        sb = document.createElement("button");
+                        sb.id = "peffSaveBtn"; sb.type = "button";
+                        sb.addEventListener("click", function () {
+                           if (isDirty()) flush(false);
+                           else if (sb.dataset.state === "error" && ctx) save(ctx, Object.assign({}, store));
+                        });
+                        document.body.appendChild(sb);
+                        var z = window.__peffZoom || 1;
+                        sb.style.zoom = z === 1 ? "" : String(1 / z);   // real size inside the zoomed page
+                     }
+                     var s = SB[state] || SB.idle;
+                     sb.dataset.state = state;
+                     sb.textContent = s[0] + (extra ? " " + extra : "");
+                     sb.disabled = s[1];
+                     sb.title = state === "pending" ? "Save what was typed now" : "Typed entries are saved";
+                  }
+
+                  // the line / date / shift on screen: taken from the sheet's own MES request
+                  var asked = null, ctx = null, store = {}, applying = false;
+                  var realFetch = window.fetch;
+                  window.fetch = function (input) {
+                     try {
+                        var u = new URL(typeof input === "string" ? input : input.url, location.href);
+                        if (u.pathname === "/api/peff/data")
+                           asked = { line: u.searchParams.get("line_id"), date: u.searchParams.get("date"),
+                                     shift: u.searchParams.get("shift") };
+                     } catch (e) { }
+                     return realFetch.apply(this, arguments);
+                  };
+                  var ctxStr = function (c) { return c ? c.line + "|" + c.date + "|" + c.shift : ""; };
+
+                  // 28-Nov-2026 (operator: "bina save button dabaye hi auto save ho rha hai") — typed
+                  // entries are saved ONLY by 💾 Save; the 5-second auto-save is gone.  `unsaved` holds
+                  // what was typed since the last save.  Refresh / refit of the same sheet keeps it on
+                  // screen (still unsaved); only when the sheet is left (another line / date / shift, or
+                  // the page is closed) is it saved by itself, so nothing typed is ever lost.
+                  var unsaved = {};
+                  var isDirty = function () { return Object.keys(unsaved).length > 0; };
+                  var savedTimer = null;
+                  function save(c, vals, keepalive, sent) {
+                     if (!c) return Promise.resolve();
+                     var mine = function () { return ctxStr(c) === ctxStr(ctx); };
+                     if (mine()) sbSet("saving");
+                     var after = function (ok) {
+                        if (!mine()) return;                      // a background save of a sheet already left
+                        if (!ok && sent) Object.keys(sent).forEach(function (k) { if (!(k in unsaved)) unsaved[k] = sent[k]; });
+                        if (isDirty()) { sbSet(ok ? "pending" : "error"); return; }   // typed again meanwhile
+                        if (!ok) { sbSet("error"); return; }
+                        sbSet("saved");
+                        clearTimeout(savedTimer);
+                        savedTimer = setTimeout(function () { if (sb && sb.dataset.state === "saved") sbSet("idle"); }, 2500);
+                     };
+                     return fetch("/api/peff-history/manual", {
+                        method: "PUT", keepalive: !!keepalive,
+                        headers: { "Content-Type": "application/json", Authorization: "Bearer " + tok() },
+                        body: JSON.stringify({ line_id: Number(c.line), date: c.date, shift: c.shift, values: vals })
+                     }).then(function (r) {
+                        if (r.ok) { after(true); return; }
+                        return r.json().catch(function () { return {}; }).then(function (j) {
+                           note("typed entries NOT saved: " + (j.detail || ("error " + r.status)), true);
+                           after(false);
+                        });
+                     }).catch(function () { note("typed entries NOT saved: network error", true); after(false); });
+                  }
+                  // 💾 Save (and the safety save when the sheet is left): everything typed so far
+                  function flush(keepalive) {
+                     if (!isDirty() || !ctx) return Promise.resolve();
+                     var sent = unsaved; unsaved = {};
+                     return save(ctx, Object.assign({}, store), keepalive, sent);
+                  }
+                  // 30-Nov-2026: Send to In-charge saves what was typed first
+                  window.peffFlushTyped = function () { return flush(false); };
+                  window.peffTypedUnsaved = function () { return isDirty(); };
+                  function onEdit(e) {
+                     if (READONLY || applying || !e.isTrusted || !ctx) return;
+                     var t = e.target && e.target.nodeType === 1 ? e.target : (e.target && e.target.parentElement);
+                     var k = keyOf(t);
+                     if (!k) return;
+                     var el = k[0] === "m" ? mls()[+k.slice(1)] : t;
+                     store[k] = valOf(el);
+                     unsaved[k] = store[k];
+                     el.dataset.peffManual = ctxStr(ctx);
+                     clearTimeout(savedTimer);
+                     sbSet("pending");
+                  }
+                  document.addEventListener("input", onEdit, true);
+                  document.addEventListener("change", onEdit, true);
+                  // 2026-11-25 — the PRODUCT NAME drop-down puts its value by script; it counts as
+                  // typed (onEdit itself ignores untrusted events) and is saved with 💾 Save.
+                  window.peffSaveTyped = function (el) { onEdit({ isTrusted: true, target: el }); };
+                  // the page is closed / the app goes to the background: keep what was typed
+                  window.addEventListener("pagehide", function () { flush(true); });
+                  document.addEventListener("visibilitychange", function () { if (document.hidden) flush(true); });
+
+                  function apply(vals) {
+                     var ins = inputs(), ms = mls(), wh = ctxStr(ctx), keys = Object.keys(vals || {});
+                     var elOf = function (k) {
+                        if (k[0] === "f") return ins[+k.slice(1)];
+                        if (k[0] === "m") return ms[+k.slice(1)];
+                        return /^[a-z]{1,3}\d{1,4}$/.test(k) ? document.querySelector('[data-peff-key="' + k + '"]') : null;
+                     };
+                     applying = true;
+                     try {
+                        keys.forEach(function (k) {             // pass 1: values + the sheet's own recalculation
+                           var el = elOf(k);
+                           if (!el || SKIP[el.id]) return;
+                           if (el.dataset && el.dataset.peffFormula === "1") return;   // 25-Dec-2026: Total Prod = OK + NG
+                           setVal(el, vals[k]); el.dataset.peffManual = wh;
+                           try { el.dispatchEvent(new Event("input", { bubbles: true })); } catch (e) { }
+                        });
+                        keys.forEach(function (k) {             // pass 2: a typed total stays as typed
+                           var el = elOf(k);
+                           if (el && !SKIP[el.id] && !(el.dataset && el.dataset.peffFormula === "1")) setVal(el, vals[k]);
+                        });
+                     } finally { applying = false; }
+                  }
+                  var orig = window.loadPeffData;
+                  if (typeof orig === "function") {
+                     window.loadPeffData = async function () {
+                        var oldCtx = ctx, oldStore = Object.assign({}, store), oldUnsaved = unsaved;
+                        var r = await orig.apply(this, arguments);
+                        var c = asked;
+                        if (!c) return r;
+                        var same = !!oldCtx && ctxStr(oldCtx) === ctxStr(c);   // Refresh / refit of the same sheet
+                        if (!same && oldCtx && Object.keys(oldUnsaved).length) {
+                           unsaved = {};
+                           save(oldCtx, oldStore, false, null);   // another sheet opened: keep what was typed on this one
+                        }
+                        ctx = c; store = {};
+                        if (!same) unsaved = {};
+                        var m = document.getElementById("peffMsg");
+                        if (m) delete m.dataset.base;
+                        try {
+                           var q = "line_id=" + encodeURIComponent(c.line) + "&date=" + encodeURIComponent(c.date) +
+                                   "&shift=" + encodeURIComponent(c.shift);
+                           var res = await fetch("/api/peff-history/manual?" + q, { headers: { Authorization: "Bearer " + tok() } });
+                           if (ctxStr(ctx) !== ctxStr(c)) return r;   // another sheet was opened meanwhile
+                           var j = res.ok ? await res.json() : null;
+                           store = Object.assign({}, (j && j.values) || {}, unsaved);   // typed, not saved yet: stays on screen
+                           if (Object.keys(store).length) apply(store);
+                           sbSet(isDirty() ? "pending" : "idle");
+                        } catch (e) { }
+                        return r;
+                     };
+                  }
+               })();
+            </script>
+            <script>
+               // 2026-11-23 (operator) — PREPARED BY / CHECKED BY signs (routers/peff_approval.py).
+               //   • Prepared by = the Shift Allocation line leader's sign, put at the shift end.
+               //   • Checked by  = a shift in-charge of the line: at the shift end the sheet goes
+               //     to every shift in-charge linked to the line (Awaiting Approval page, one app
+               //     notification per batch); the first "Approve" puts their sign.  The saved
+               //     history copy is then rebuilt with both signs.
+               //   • No signature on file → the name is written in the box.
+               // Everything sits OUTSIDE .page-01 (absolute, page px, zoomed with the body):
+               // typed entries are saved by their position among the sheet's own inputs, so
+               // no new input may go inside it.  The status / Approve button (#peffApprCtl)
+               // are screen-only and left out of the PDF.
+               // A notification opens /peff-sheet?line_id=&date=&shift= → straight on that sheet.
+               (function () {
+                  var Q = new URLSearchParams(location.search);
+                  var HIST = !!Q.get("hist");
+                  if (!HIST && Q.get("line_id") && Q.get("date")) {
+                     document.addEventListener("DOMContentLoaded", function () {
+                        var di = document.getElementById("dateInput");
+                        if (di) di.value = Q.get("date");
+                        setTimeout(function () {
+                           if (window.loadPeffData) window.loadPeffData("", { lineId: Q.get("line_id"),
+                              shift: (Q.get("shift") || "A").toUpperCase() });
+                        }, 300);
+                     });
+                  }
+                  function tok() {
+                     try { if (window.parent && window.parent !== window) { var t = window.parent.sessionStorage.getItem("mes_token"); if (t) return t; } } catch (e) { }
+                     try { var o = JSON.parse(localStorage.getItem("mes_auth_persist") || "{}"); if (o && o.mes_token) return o.mes_token; } catch (e) { }
+                     try { return sessionStorage.getItem("mes_token") || ""; } catch (e) { return ""; }
+                  }
+                  function api(path, opt) {
+                     opt = opt || {};
+                     opt.headers = Object.assign({ Authorization: "Bearer " + tok() }, opt.headers || {});
+                     return fetch(path, opt).then(function (r) {
+                        return r.json().catch(function () { return {}; }).then(function (j) {
+                           if (!r.ok) throw new Error((j && j.detail) || ("error " + r.status));
+                           return j;
+                        });
+                     });
+                  }
+                  // the line / date / shift on screen, from the sheet's own MES request
+                  var asked = null, cur = null;
+                  var realFetch = window.fetch;
+                  window.fetch = function (input) {
+                     try {
+                        var u = new URL(typeof input === "string" ? input : input.url, location.href);
+                        if (u.pathname === "/api/peff/data")
+                           asked = { line: u.searchParams.get("line_id"), date: u.searchParams.get("date"),
+                                     shift: String(u.searchParams.get("shift") || "").toUpperCase() };
+                     } catch (e) { }
+                     return realFetch.apply(this, arguments);
+                  };
+                  var orig = window.loadPeffData;
+                  if (typeof orig === "function")
+                     window.loadPeffData = function () {
+                        var p = orig.apply(this, arguments);
+                        Promise.resolve(p).then(refresh, refresh);
+                        return p;
+                     };
+
+                  // ── boxes (page px of the 1587 × 1122 sheet) ──
+                  // between the sheet's bottom border (y 1060) and the FORMAT NO. line (y 1098);
+                  // left edges after "PREPARED BY:- (LINE LEADER)" (ends x 534) and
+                  // "CHECKED BY:- (SHIFT IN-CHARGE)" (ends x 1118)
+                  var GEO = { prep: [540, 1063], chk: [1124, 1063], W: 150, H: 32 };
+                  var root = null, el = {};
+                  function mk(tag, css, parent) {
+                     var e = document.createElement(tag);
+                     e.style.cssText = css;
+                     (parent || root).appendChild(e);
+                     return e;
+                  }
+                  function build() {
+                     if (root) return;
+                     root = document.createElement("div");
+                     root.id = "peffAppr";
+                     root.style.cssText = "position:absolute;left:0;top:0;width:0;height:0;z-index:5;font-family:Carlito,Calibri,Arial,sans-serif;";
+                     document.body.appendChild(root);
+                     var box = "position:absolute;width:" + GEO.W + "px;height:" + GEO.H + "px;box-sizing:border-box;" +
+                               "border:1px solid #8a939c;border-radius:3px;display:flex;align-items:center;justify-content:center;overflow:hidden;background:transparent;";
+                     var cap = "position:absolute;width:168px;font-size:8.5px;line-height:1.25;color:#1f2937;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;";
+                     el.prep = mk("div", box + "left:" + GEO.prep[0] + "px;top:" + GEO.prep[1] + "px;");
+                     el.prepCap = mk("div", cap + "left:" + (GEO.prep[0] + GEO.W + 6) + "px;top:" + (GEO.prep[1] + 3) + "px;");
+                     el.chk = mk("div", box + "left:" + GEO.chk[0] + "px;top:" + GEO.chk[1] + "px;");
+                     el.chk.id = "peffChkBox";
+                     el.chk.addEventListener("click", function () { if (el.chk.dataset.sign === "1") doSign(); });
+                     el.chkCap = mk("div", cap + "left:" + (GEO.chk[0] + GEO.W + 6) + "px;top:" + (GEO.chk[1] + 3) + "px;");
+                     el.ctl = mk("div", "position:absolute;left:" + (GEO.chk[0] + GEO.W + 6) + "px;top:" + (GEO.chk[1] - 2) +
+                                 "px;width:300px;font-size:8.5px;line-height:1.2;color:#374151;");
+                     el.ctl.id = "peffApprCtl";
+                  }
+                  // 2026-12-05 (operator): "checked by sign ke liye bhi signature box bana de OJT jaise … agar yahaan
+                  // sign ho jate hai toh approval send ki zaroorat nahi hai" — the CHECKED BY box takes a sign drawn
+                  // on the screen.  The pad is the OJT one (components/SignPad.jsx), opened by the MES page around
+                  // this sheet (PeffSheet.jsx: window.__mesSignPad(opts) → Promise<PNG data URL | null>); without
+                  // it (Awaiting Approval, a saved copy) the box only shows.  Once signed, no approval is needed.
+                  function padHost() {
+                     try {
+                        var p = window.parent;
+                        return p && p !== window && typeof p.__mesSignPad === "function" ? p.__mesSignPad : null;
+                     } catch (e) { return null; }
+                  }
+                  // 2026-12-16 (operator: "browser me jis bhi sheet par signature box hai uski jagah approve button ana
+                  // chahiye, signature box only lan app and android apk me rahe"): in a browser the MES page says so
+                  // (window.__mesSignApprove, components/SignPad.jsx) and CHECKED BY is a ✓ Approve button for a shift /
+                  // section in-charge of the line (can_box_approve): their saved signature, else their name, goes in it.
+                  function apMode() {
+                     try { var p = window.parent; return !!(p && p !== window && p.__mesSignApprove); } catch (e) { return false; }
+                  }
+                  function signable(j) { return !HIST && !!j && !!j.can_sign && !!padHost() && !apMode(); }
+                  // not while the sheet waits for this approver (their ✓ Approve beside the box does it)
+                  function boxApprove(j) { return !HIST && !!j && !!j.can_box_approve && !j.can_approve && !!padHost() && apMode(); }
+                  function signBox(j) {
+                     var b = el.chk, on = signable(j), ap = !on && boxApprove(j);
+                     b.dataset.sign = on || ap ? "1" : "";
+                     b.dataset.approve = ap ? "1" : "";
+                     b.style.cursor = on || ap ? "pointer" : "";
+                     b.style.borderStyle = on ? "dashed" : "solid";
+                     b.style.borderColor = on ? "#2563eb" : ap ? "#15803d" : "#8a939c";
+                     b.style.background = on ? "rgba(37,99,235,.06)" : ap ? "rgba(22,163,74,.07)" : "transparent";
+                     b.title = on ? "Tap to sign CHECKED BY — a signed sheet needs no approval"
+                        : ap ? "Approve CHECKED BY — your saved signature (or your name) goes in the box" : "";
+                     if (!on && !ap) return;
+                     b.textContent = "";
+                     var h = document.createElement("span");
+                     h.id = "peffSignHint";
+                     if (ap) {
+                        h.textContent = "✓ Approve";
+                        h.style.cssText = "font-size:10.5px;font-weight:700;color:#fff;background:#16a34a;border:1px solid #15803d;" +
+                                          "border-radius:4px;padding:1px 10px;pointer-events:none;";
+                     } else {
+                        h.textContent = "✍ Tap to sign";
+                        h.style.cssText = "font-size:11px;font-weight:700;color:#1d4ed8;pointer-events:none;";
+                     }
+                     b.appendChild(h);
+                  }
+                  function dmy(ds) { return String(ds || "").split("-").reverse().join("-"); }
+                  var signing = false;
+                  function doBoxApprove() {                    // 2026-12-16: browser — ✓ Approve in CHECKED BY
+                     if (!cur || signing) return;              // 2026-12-18 (operator): one tap approves, no confirm pop-up
+                     var c = cur;
+                     signing = true;
+                     Promise.resolve(window.peffFlushTyped ? window.peffFlushTyped() : null).catch(function () { })
+                        .then(function () {
+                           if (window.peffTypedUnsaved && window.peffTypedUnsaved())
+                              throw new Error("typed entries not saved – tap 💾 Save, then approve");
+                           status("Approving…", "#15803d");
+                           return api("/api/peff-approval/direct-approve", { method: "POST", headers: { "Content-Type": "application/json" },
+                              body: JSON.stringify({ line_id: Number(c.line), date: c.date, shift: c.shift }) })
+                              .then(function (r) {
+                                 if (cur && ctxKey(cur) === ctxKey(c)) draw(r);
+                                 post("peff-signed");
+                              });
+                        })
+                        .catch(function (e) { status("Not approved: " + e.message, "#b91c1c"); })
+                        .then(function () { signing = false; });
+                  }
+                  function doSign() {
+                     if (el.chk && el.chk.dataset.approve === "1") return doBoxApprove();
+                     var pad = padHost();
+                     if (!cur || !pad || signing) return;
+                     var c = cur;
+                     signing = true;
+                     // the typed entries lock once signed: save them first (as Send does)
+                     Promise.resolve(window.peffFlushTyped ? window.peffFlushTyped() : null).catch(function () { })
+                        .then(function () {
+                           if (window.peffTypedUnsaved && window.peffTypedUnsaved())
+                              throw new Error("typed entries not saved – tap 💾 Save, then sign");
+                           var ls = document.getElementById("lineSelect"), ln = "";
+                           try { ln = ls ? String(ls.value || "").trim() : ""; } catch (e) { ln = ""; }
+                           return pad({ title: "CHECKED BY · Hourly Sheet",
+                                        who: (ln && !/^-+/.test(ln) ? ln + " · " : "") + dmy(c.date) + " · shift " + c.shift });
+                        })
+                        .then(function (img) {
+                           if (!img) return null;                                  // closed without a sign
+                           status("Saving the sign…", "#1d4ed8");
+                           return api("/api/peff-approval/direct-sign", { method: "PUT", headers: { "Content-Type": "application/json" },
+                              body: JSON.stringify({ line_id: Number(c.line), date: c.date, shift: c.shift, image: img }) })
+                              .then(function (r) {
+                                 if (r && r.approved && r.approved.sign) signs[r.approved.sign] = Promise.resolve({ image: img });
+                                 if (cur && ctxKey(cur) === ctxKey(c)) draw(r);
+                                 post("peff-signed");
+                              });
+                        })
+                        .catch(function (e) { status("Not signed: " + e.message, "#b91c1c"); })
+                        .then(function () { signing = false; });
+                  }
+                  var signs = {};
+                  function sign(url) {
+                     if (!signs[url]) signs[url] = api(url).catch(function () { return null; });
+                     return signs[url];
+                  }
+                  function when(iso) {
+                     if (!iso) return "";
+                     var m = String(iso).match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/);
+                     return m ? m[3] + "-" + m[2] + "-" + m[1] + " " + m[4] + ":" + m[5] : String(iso);
+                  }
+                  function putSign(box, capEl, who, noName) {
+                     box.textContent = ""; capEl.textContent = "";
+                     box.dataset.want = who ? who.sign : "";        // a late answer for another person is dropped
+                     if (!who) return;
+                     capEl.innerHTML = "";
+                     // 2026-12-18 (operator: "jo bhi sheet approve hoti hai button se ya sign se usme approval stamp nahi
+                     // ani chahiye jaise approved on 16/12/2026, 13:46 ... including hourly"): beside a sign the name only,
+                     // no date / time; a sign drawn on the sheet (no login name) gets no caption at all
+                     // 2026-12-22 (operator photo: "signature box ke baad leader ka name kyon aa rha hai isko remove kar"):
+                     // no name beside the line leader's (PREPARED BY) sign; CHECKED BY unchanged
+                     if (!noName && !who.direct && !/^signed on the sheet$/i.test(String(who.name || "").trim())) {
+                        var n = document.createElement("div"); n.style.fontWeight = "700";
+                        n.textContent = String(who.name || "").toUpperCase(); capEl.appendChild(n);
+                     }
+                     sign(who.sign).then(function (s) {
+                        if (box.dataset.want !== who.sign) return;
+                        box.textContent = "";
+                        if (s && s.image) {
+                           var im = document.createElement("img");
+                           im.src = s.image; im.alt = "sign";
+                           im.style.cssText = "max-width:100%;max-height:100%;object-fit:contain;";
+                           box.appendChild(im);
+                        } else {
+                           var w = document.createElement("span");
+                           w.textContent = String((s && s.name) || who.name || "").toUpperCase();
+                           w.style.cssText = "font-size:12px;font-weight:700;font-style:italic;color:#1e3a8a;";
+                           box.appendChild(w);
+                        }
+                     });
+                  }
+                  // 2026-11-23 — phone: the Approve beside CHECKED BY is a few px at fit-to-width,
+                  // so the in-charge gets a bar at the bottom of the screen with a full-size
+                  // ✓ Approve (counter-zoomed like the other floating controls; not in the PDF)
+                  function phone() { return !!(window.matchMedia && window.matchMedia("(max-width: 600px)").matches); }
+                  var bar = null;
+                  function phoneBar(j) {
+                     var resend = !!j && j.status === "REJECTED" && !!j.can_resend;
+                     var show = phone() && !HIST && !!j && ((j.status === "SENT" && !!j.can_approve) || resend);
+                     document.documentElement.classList.toggle("peff-apprbar", show);
+                     if (!show) { if (bar) bar.style.display = "none"; return; }
+                     if (!bar) {
+                        bar = document.createElement("div");
+                        bar.id = "peffApprBar";
+                        bar.style.cssText = "position:fixed;left:0;right:0;bottom:0;z-index:99999999;display:flex;align-items:center;gap:10px;" +
+                                            "padding:10px 88px 10px 12px;background:#fff;border-top:1px solid #cbd5e1;box-shadow:0 -4px 12px rgba(15,23,42,.12);" +
+                                            "font-family:Carlito,Calibri,Arial,sans-serif;box-sizing:border-box;";
+                        document.body.appendChild(bar);
+                     }
+                     var z = window.__peffZoom || 1;
+                     bar.style.zoom = z === 1 ? "" : String(1 / z);
+                     bar.style.display = "flex";
+                     bar.innerHTML = "";
+                     var t = document.createElement("div");
+                     t.style.cssText = "flex:1;min-width:0;font-size:13px;line-height:1.3;color:#334155;";
+                     var b1 = document.createElement("b"); b1.textContent = "CHECKED BY"; t.appendChild(b1);
+                     if (resend) {
+                        // 2026-11-28: rejected → the leader corrects it and sends it again
+                        // 2026-12-02 (operator): who rejected it, with the remark
+                        t.appendChild(document.createTextNode(" · rejected" + (j.rejected && j.rejected.name ? " by " + String(j.rejected.name).toUpperCase() : "") +
+                                                              (j.rejected && j.rejected.reason ? ": " + j.rejected.reason : "")));
+                        t.style.color = "#b91c1c";
+                        var rs = document.createElement("button");
+                        rs.type = "button"; rs.textContent = "↻ Send again";
+                        rs.style.cssText = "flex-shrink:0;font-size:16px;font-weight:700;padding:11px 18px;border-radius:10px;" +
+                                           "border:1px solid #1d4ed8;background:#2563eb;color:#fff;cursor:pointer;";
+                        rs.addEventListener("click", function () { doResend(rs, "↻ Send again", t); });
+                        bar.appendChild(rs); bar.appendChild(t);
+                        return;
+                     }
+                     t.appendChild(document.createTextNode(" · waiting for your approval"));
+                     var b = document.createElement("button");
+                     b.type = "button"; b.textContent = "✓ Approve";
+                     b.style.cssText = "flex-shrink:0;font-size:16px;font-weight:700;padding:11px 22px;border-radius:10px;" +
+                                       "border:1px solid #15803d;background:#16a34a;color:#fff;cursor:pointer;";
+                     b.addEventListener("click", function () { doApprove(b, "✓ Approve", t); });
+                     var rj = document.createElement("button");
+                     rj.type = "button"; rj.textContent = "✕ Reject";
+                     rj.style.cssText = "flex-shrink:0;font-size:16px;font-weight:700;padding:11px 16px;border-radius:10px;" +
+                                        "border:1px solid #b91c1c;background:#fff;color:#b91c1c;cursor:pointer;";
+                     rj.addEventListener("click", function () { askReject(); });
+                     bar.appendChild(b); bar.appendChild(rj); bar.appendChild(t);   // buttons first: the MES assistant button floats over the right end
+                  }
+                  function doApprove(btn, label, msgEl) {
+                     if (!cur) return;
+                     btn.disabled = true; btn.textContent = "Approving…";
+                     api("/api/peff-approval/approve", { method: "POST", headers: { "Content-Type": "application/json" },
+                         body: JSON.stringify({ line_id: Number(cur.line), date: cur.date, shift: cur.shift }) })
+                        .then(function (r) { draw(r); try { window.parent.postMessage({ type: "peff-approved" }, location.origin); } catch (e) { } })
+                        .catch(function (e) {
+                           btn.disabled = false; btn.textContent = label;
+                           status("Not approved: " + e.message, "#b91c1c");
+                           if (msgEl) { msgEl.textContent = "Not approved: " + e.message; msgEl.style.color = "#b91c1c"; }
+                        });
+                  }
+                  // 2026-11-28 (operator): "reject ka bhi button … reason input kare … wapas chali jayegi
+                  // jahaan se aayi thi fir wo correction karke again approval ke liye send karega" —
+                  // ✕ Reject asks the reason (pop-up, counter-zoomed, never in the PDF); the sheet goes back
+                  // to the line leader, whose ↻ Send again puts it back on Awaiting Approval.
+                  function post(name, msg) { try { window.parent.postMessage({ type: name }, location.origin); } catch (e) { } }
+                  var dlg = null;
+                  function askReject() {
+                     if (!cur || dlg) return;
+                     dlg = document.createElement("div");
+                     dlg.id = "peffRejectDlg";
+                     dlg.style.cssText = "position:fixed;inset:0;z-index:100000000;background:rgba(15,23,42,.55);display:flex;" +
+                                         "align-items:center;justify-content:center;padding:16px;box-sizing:border-box;font-family:Carlito,Calibri,Arial,sans-serif;";
+                     var z = window.__peffZoom || 1;
+                     if (z !== 1) dlg.style.zoom = String(1 / z);
+                     var box = document.createElement("div");
+                     box.style.cssText = "width:100%;max-width:420px;background:#fff;border-radius:12px;padding:16px;box-sizing:border-box;" +
+                                         "box-shadow:0 20px 50px rgba(0,0,0,.35);";
+                     box.innerHTML = '<div style="font-size:17px;font-weight:700;color:#0f172a">Reject the Hourly Sheet</div>' +
+                        '<div style="font-size:13px;color:#475569;margin-top:2px"></div>' +
+                        '<div style="font-size:13px;font-weight:700;color:#334155;margin-top:12px">Reason for rejecting</div>' +
+                        '<textarea rows="3" maxlength="300" placeholder="What should be corrected?" style="display:block;width:100%;' +
+                        'box-sizing:border-box;margin-top:5px;padding:8px 10px;font-size:15px;font-family:inherit;border:1px solid #cbd5e1;border-radius:8px;resize:vertical"></textarea>' +
+                        '<div class="peff-rj-err" style="font-size:13px;font-weight:700;color:#b91c1c;margin-top:8px"></div>' +
+                        '<div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px">' +
+                        '<button type="button" class="peff-rj-no" style="padding:9px 14px;border-radius:8px;font-size:14px;font-weight:700;border:1px solid #cbd5e1;background:#fff;color:#334155;cursor:pointer">Cancel</button>' +
+                        '<button type="button" class="peff-rj-go" style="padding:9px 16px;border-radius:8px;font-size:14px;font-weight:700;border:1px solid #b91c1c;background:#fca5a5;color:#fff;cursor:not-allowed">✕ Reject</button></div>';
+                     box.children[1].textContent = cur.date.split("-").reverse().join("-") + " · shift " + cur.shift +
+                        " · it goes back to the line leader";
+                     dlg.appendChild(box);
+                     document.body.appendChild(dlg);
+                     var ta = box.querySelector("textarea"), go = box.querySelector(".peff-rj-go"), no = box.querySelector(".peff-rj-no"),
+                         er = box.querySelector(".peff-rj-err");
+                     function ok() { return ta.value.trim().length >= 3; }
+                     ta.addEventListener("input", function () { go.style.background = ok() ? "#dc2626" : "#fca5a5"; go.style.cursor = ok() ? "pointer" : "not-allowed"; });
+                     function shut() { if (dlg && dlg.parentNode) dlg.parentNode.removeChild(dlg); dlg = null; }
+                     no.addEventListener("click", function () { if (!go.disabled) shut(); });
+                     dlg.addEventListener("click", function (e) { if (e.target === dlg && !go.disabled) shut(); });
+                     go.addEventListener("click", function () {
+                        if (!ok() || go.disabled) return;
+                        go.disabled = true; no.disabled = true; go.textContent = "Rejecting…"; er.textContent = "";
+                        api("/api/peff-approval/reject", { method: "POST", headers: { "Content-Type": "application/json" },
+                            body: JSON.stringify({ line_id: Number(cur.line), date: cur.date, shift: cur.shift, reason: ta.value.trim() }) })
+                           .then(function (r) { shut(); draw(r); post("peff-rejected"); })
+                           .catch(function (e) { go.disabled = false; no.disabled = false; go.textContent = "✕ Reject"; er.textContent = "Not rejected: " + e.message; });
+                     });
+                     setTimeout(function () { try { ta.focus(); } catch (e) { } }, 50);
+                  }
+                  // 30-Nov: Send again saves the typed corrections first.  Once sent, an older sheet locks
+                  // again, so a failed save stops the send (the corrections would be lost otherwise).
+                  function doResend(btn, label, msgEl) {
+                     if (!cur || btn.disabled) return;
+                     var c = cur;
+                     btn.disabled = true; btn.textContent = "Sending…";
+                     Promise.resolve(window.peffFlushTyped ? window.peffFlushTyped() : null).catch(function () { })
+                        .then(function () {
+                           if (window.peffTypedUnsaved && window.peffTypedUnsaved())
+                              throw new Error("corrections not saved – tap 💾 Save, then Send again");
+                           return api("/api/peff-approval/resend", { method: "POST", headers: { "Content-Type": "application/json" },
+                              body: JSON.stringify({ line_id: Number(c.line), date: c.date, shift: c.shift }) });
+                        })
+                        .then(function (r) { if (cur && ctxKey(cur) === ctxKey(c)) draw(r); post("peff-resent"); })
+                        .catch(function (e) {
+                           btn.disabled = false; btn.textContent = label;
+                           status("Not sent: " + e.message, "#b91c1c");
+                           if (msgEl) { msgEl.textContent = "Not sent: " + e.message; msgEl.style.color = "#b91c1c"; }
+                        });
+                  }
+                  // 2026-11-30 (operator) — 📤 Send to In-charge: the sheet goes to the in-charges only when
+                  // this is tapped (no automatic send).  Shown from 10 min before the shift end (server
+                  // clock: send_open / send_in_s) until it is sent; a timer asks again when it opens.
+                  var sendEl = null, sendTimer = null;
+                  function sendBtn(j) {
+                     clearTimeout(sendTimer);
+                     var mine = !HIST && !!j && j.status === "OPEN" && !!j.can_send;
+                     if (mine && !j.send_open && j.send_in_s > 0)
+                        sendTimer = setTimeout(refresh, Math.min(j.send_in_s, 6 * 3600) * 1000 + 1500);
+                     if (!(mine && j.send_open)) {
+                        if (sendEl && sendEl.dataset.state !== "sent") sendEl.style.display = "none";
+                        return;
+                     }
+                     if (!sendEl) {
+                        sendEl = document.createElement("button");
+                        sendEl.id = "peffSendBtn"; sendEl.type = "button";
+                        sendEl.title = "Send this Hourly Sheet to the line's in-charges for approval";
+                        sendEl.addEventListener("click", doSend);
+                        document.body.appendChild(sendEl);
+                     }
+                     var z = window.__peffZoom || 1;
+                     sendEl.style.zoom = z === 1 ? "" : String(1 / z);   // real size inside the zoomed page
+                     sendEl.style.display = ""; sendEl.disabled = false;
+                     sendEl.dataset.state = "idle"; sendEl.textContent = "📤 Send to In-charge";
+                  }
+                  function doSend() {
+                     if (!cur || !sendEl || sendEl.disabled) return;
+                     var c = cur, b = sendEl;
+                     b.disabled = true; b.dataset.state = "idle"; b.textContent = "Sending…";
+                     Promise.resolve(window.peffFlushTyped ? window.peffFlushTyped() : null).catch(function () { })
+                        .then(function () {
+                           return api("/api/peff-approval/send", { method: "POST", headers: { "Content-Type": "application/json" },
+                              body: JSON.stringify({ line_id: Number(c.line), date: c.date, shift: c.shift }) });
+                        })
+                        .then(function (r) {
+                           b.dataset.state = "sent"; b.textContent = "✓ Sent to In-charge";
+                           setTimeout(function () { if (b.dataset.state === "sent") b.style.display = "none"; }, 4000);
+                           if (cur && ctxKey(cur) === ctxKey(c)) draw(r);
+                           post("peff-sent");
+                        })
+                        .catch(function (e) {
+                           b.disabled = false; b.dataset.state = "error"; b.textContent = "⚠ Not sent – tap to retry";
+                           status("Not sent: " + e.message, "#b91c1c");
+                        });
+                  }
+                  function draw(j) {
+                     build();
+                     phoneBar(j);
+                     sendBtn(j);
+                     if (!j || !j.status || j.status === "NONE") { root.style.display = "none"; return; }
+                     root.style.display = "";
+                     putSign(el.prep, el.prepCap, j.prepared, true);
+                     if (j.prepared_missing) {
+                        el.prepCap.textContent = "No line leader in Shift Allocation";
+                        el.prepCap.style.color = "#b45309";
+                     } else el.prepCap.style.color = "#1f2937";
+                     putSign(el.chk, el.chkCap, j.approved);
+                     signBox(j);                              // 5-Dec: ✍ tap to sign (no approval needed after it)
+                     var sg = signable(j) ? "✍ sign in the box" : boxApprove(j) ? "✓ Approve in the box" : "";
+                     var c = el.ctl; c.innerHTML = "";
+                     if (j.status === "APPROVED" || j.status === "SIGNED") {
+                        if (!HIST && j.can_unsign) { unsignBtn(c, j); return; }   // 2026-12-18: the admin's Delete sign
+                        c.style.display = "none"; return;
+                     }
+                     c.style.display = "";
+                     el.chkCap.textContent = "";
+                     // 2026-11-23 evening (operator) — the sheet goes to EVERY shift in-charge of
+                     // the line (Awaiting Approval, zone-wise); no picking here any more
+                     var incs = (j.incharges || []).map(function (i) { return String(i.name).toUpperCase(); }).join(", ");
+                     if (!HIST && j.can_approve) {
+                        var bt = document.createElement("button");
+                        bt.type = "button"; bt.textContent = "✓ Approve";
+                        bt.title = "Puts your signature in CHECKED BY and saves the approved sheet";
+                        bt.style.cssText = "font-size:10.5px;font-weight:700;height:19px;padding:0 10px;border-radius:4px;border:1px solid #15803d;" +
+                                           "background:#16a34a;color:#fff;cursor:pointer;";
+                        bt.addEventListener("click", function () { doApprove(bt, "✓ Approve"); });
+                        c.appendChild(bt);
+                     }
+                     if (!HIST && j.can_reject) {             // 2026-11-28: ✕ Reject with a reason
+                        var br = document.createElement("button");
+                        br.type = "button"; br.textContent = "✕ Reject"; br.id = "peffRejectBtn";
+                        br.title = "Send the sheet back to the line leader with a reason";
+                        br.style.cssText = "font-size:10.5px;font-weight:700;height:19px;padding:0 10px;margin-left:5px;border-radius:4px;" +
+                                           "border:1px solid #b91c1c;background:#fff;color:#b91c1c;cursor:pointer;";
+                        br.addEventListener("click", function () { askReject(); });
+                        c.appendChild(br);
+                     }
+                     if (j.status === "REJECTED") {
+                        // everything in the one control box (the caption beside it would overlap)
+                        var rj = j.rejected || {};
+                        if (!HIST && j.can_resend) {
+                           var bs = document.createElement("button");
+                           bs.type = "button"; bs.textContent = "↻ Send again"; bs.id = "peffResendBtn";
+                           bs.title = "After correcting the sheet: send it to the in-charges again";
+                           bs.style.cssText = "font-size:10.5px;font-weight:700;height:19px;padding:0 10px;border-radius:4px;border:1px solid #1d4ed8;" +
+                                              "background:#2563eb;color:#fff;cursor:pointer;";
+                           bs.addEventListener("click", function () { doResend(bs, "↻ Send again"); });
+                           c.appendChild(bs);
+                        }
+                        status("REJECTED by " + String(rj.name || "").toUpperCase() + " · " + when(rj.at) + " — " + (rj.reason || "") +
+                               (!HIST && j.can_resend ? " · correct the typed entries, then Send again" : "") +
+                               (sg ? (!HIST && j.can_resend ? " or " : " · ") + sg : ""), "#b91c1c");
+                        el.ctl.querySelector(".peff-appr-st").style.fontWeight = "700";
+                        return;
+                     }
+                     var msg, color = "#4b5563";
+                     var at = String(j.send_from || "").slice(11, 16);
+                     if (!incs) {
+                        msg = "No shift in-charge linked to this line (Admin → Users → Assign Lines)" +
+                              (sg ? " · " + sg : (j.status === "OPEN" && !j.send_open && !HIST && padHost() && !apMode() ? " · ✍ sign opens at " + at : ""));
+                        color = "#b91c1c";
+                     }
+                     else if (j.status === "OPEN") msg = j.send_open
+                        ? "Not sent yet" + (sg ? " · " + sg : "") + (!HIST && j.can_send ? (sg ? ", or" : " ·") + " tap 📤 Send to In-charge (top)" : "") + " · goes to " + incs
+                        : (!HIST && padHost() && !apMode() ? "✍ Sign / 📤 Send to In-charge open at " : "📤 Send to In-charge opens at ") + at + " · goes to " + incs;
+                     else { msg = "Sent " + when(j.sent_at) + " to " + incs + " · waiting for approval" + (sg ? " · or " + sg : ""); color = "#1d4ed8"; }
+                     status(msg, color);
+                  }
+                  // 2026-12-18 (operator: "Admin ko sign delete karne ka right dede"): the admin login deletes the CHECKED BY
+                  // sign (DELETE /api/peff-approval/sign, with the delete password).  A signed sheet goes back to where it was
+                  // before the sign (not sent / sent / rejected), an approved one back to Awaiting Approval; the saved copy is
+                  // rebuilt.  Beside the name (the caption is at most 168 px), screen only (#peffApprCtl is left out of the PDF).
+                  function unsignBtn(c, j) {
+                     c.style.display = "";
+                     var b = document.createElement("button");
+                     b.type = "button"; b.id = "peffUnsignBtn"; b.setAttribute("data-delete", "");
+                     b.textContent = "✕ Delete sign";
+                     b.title = "Admin: delete the CHECKED BY sign" + (j.status === "APPROVED" ? " (the sheet goes back to Awaiting Approval)" : "");
+                     b.style.cssText = "font-size:10.5px;font-weight:700;height:19px;padding:0 10px;margin-left:172px;border-radius:4px;" +
+                                       "border:1px solid #c30010;background:#fff;color:#c30010;cursor:pointer;white-space:nowrap;";
+                     b.addEventListener("click", function () { doUnsign(b, j.status); });
+                     c.appendChild(b);
+                  }
+                  // a DELETE goes through the MES page's fetch: that one asks for the delete password (utils/deleteGuard.js)
+                  function apiDel(path) {
+                     var f = null;
+                     try { var p = window.parent; if (p && p !== window && p.__mesDeleteGuard && typeof p.fetch === "function") f = p.fetch.bind(p); }
+                     catch (e) { f = null; }
+                     return (f || fetch)(path, { method: "DELETE", headers: { Authorization: "Bearer " + tok() } }).then(function (r) {
+                        return r.json().catch(function () { return {}; }).then(function (j) {
+                           if (!r.ok) throw new Error((j && j.detail) || ("error " + r.status));
+                           return j;
+                        });
+                     });
+                  }
+                  function doUnsign(b, was) {
+                     if (!cur || signing) return;
+                     var c = cur;
+                     if (!window.confirm("Delete the CHECKED BY sign of this Hourly Sheet?\n\n" + (was === "APPROVED"
+                           ? "The sheet goes back to Awaiting Approval." : "The box becomes empty and can be signed (or sent) again."))) return;
+                     signing = true; b.disabled = true; b.textContent = "Deleting…";
+                     apiDel("/api/peff-approval/sign?line_id=" + encodeURIComponent(c.line) + "&date=" + encodeURIComponent(c.date) +
+                            "&shift=" + encodeURIComponent(c.shift))
+                        .then(function (r) {
+                           Object.keys(signs).forEach(function (k) { delete signs[k]; });   // a sign drawn again has the same address
+                           if (cur && ctxKey(cur) === ctxKey(c)) { draw(r); drawnFor = ""; loadAppr(c, 0); }
+                           post("peff-unsigned");
+                        })
+                        .catch(function (e) {
+                           b.disabled = false;
+                           if (/Delete cancelled/i.test(e.message)) { b.textContent = "✕ Delete sign"; return; }
+                           b.textContent = "⚠ Not deleted – tap to retry"; b.title = "Sign not deleted: " + e.message;
+                        })
+                        .then(function () { signing = false; });
+                  }
+                  function status(t, color) {
+                     if (!el.ctl) return;
+                     var s = el.ctl.querySelector(".peff-appr-st");
+                     if (!s) { s = document.createElement("div"); s.className = "peff-appr-st"; s.style.marginTop = "2px"; el.ctl.appendChild(s); }
+                     s.textContent = t || ""; s.style.color = color || "#4b5563";
+                  }
+                  // 28-Nov-2026 — a failed status request (e.g. the API's first table check right
+                  // after a restart, waiting on a lock) used to HIDE both sign boxes.  Now what is
+                  // drawn stays; with nothing drawn yet the empty boxes show (the shift's normal
+                  // look), and the status is asked again after 5, 15 and 45 s.
+                  var drawnFor = "", drawnSig = "", drawnStatus = "", pollT = null;
+                  function ctxKey(c) { return c.line + "|" + c.date + "|" + c.shift; }
+                  function refresh() { loadAppr(asked, 0); }
+                  // 1-Dec-2026 (operator): the leader's sign shows as soon as Shift Allocation names
+                  // one — while the sheet is not sent yet, ask again every minute (a light GET);
+                  // the boxes are redrawn only when the answer changed.
+                  function armPoll(c) {
+                     clearTimeout(pollT);
+                     if (HIST || drawnStatus !== "OPEN") return;
+                     var my = ctxKey(c);
+                     pollT = setTimeout(function () { if (cur && my === ctxKey(cur)) loadAppr(c, 3); }, 60000);
+                  }
+                  function loadAppr(c, n) {
+                     if (!c || !c.line || !c.date || !/^[AB]$/.test(c.shift)) { drawnFor = ""; clearTimeout(pollT); draw(null); return; }
+                     cur = c;
+                     var my = ctxKey(c);
+                     api("/api/peff-approval?line_id=" + encodeURIComponent(c.line) + "&date=" + encodeURIComponent(c.date) +
+                         "&shift=" + encodeURIComponent(c.shift))
+                        .then(function (j) {
+                           if (!cur || my !== ctxKey(cur)) return;
+                           var sig = JSON.stringify(Object.assign({}, j, { send_in_s: 0 }));
+                           if (n < 3 || drawnFor !== my || sig !== drawnSig) draw(j);   // a minute poll redraws only on a change
+                           drawnFor = my; drawnSig = sig; drawnStatus = (j && j.status) || "";
+                           armPoll(c);
+                        })
+                        .catch(function () {
+                           if (!cur || my !== ctxKey(cur)) return;
+                           if (HIST) { draw(null); return; }               // saved copy: as saved
+                           if (drawnFor !== my) draw(c.date >= "2026-11-16" ? { status: "OPEN" } : null);
+                           if (n < 3) setTimeout(function () { if (cur && my === ctxKey(cur)) loadAppr(c, n + 1); }, [5000, 15000, 45000][n]);
+                           else armPoll(c);
+                        });
+                  }
+                  window.peffApprRefresh = refresh;
+                  // 28-Nov-2026 (operator) — the MES page's Refresh button calls this: only the
+                  // sheet's data is reloaded (same line / shift / date; typed entries are saved
+                  // first and put back), not the whole page.
+                  window.peffReloadData = function () {
+                     var last = window.__peffLast;
+                     return last ? window.loadPeffData("", { lineId: last.lineId, shift: last.shift })
+                                 : window.loadPeffData("");
+                  };
+               })();
+            </script>
+            <script>
+               // 2026-11-20 — SAVED COPY mode (see the <head>): open the saved line,
+               // date and shift, and keep every redraw (Fit, resize) on them.
+               (function () {
+                  var H = window.PEFF_HIST;
+                  if (!H) return;
+                  var orig = window.loadPeffData;
+                  if (typeof orig === "function")
+                     window.loadPeffData = function (wc) {
+                        return Promise.resolve(orig(wc, { lineId: H.line, shift: H.shift })).then(function () {
+                           // no code at all (line has none yet): "—", never the picker's "--Select WC--"
+                           var s = document.getElementById("wcSelect"), b = document.getElementById("wcBtn");
+                           if (s && b && !s.value) b.textContent = "—";
+                        });
+                     };
+                  var di = document.getElementById("dateInput");
+                  if (di) di.value = H.date;
+                  var wb = document.getElementById("wcBtn");   // shown, but no picking by keyboard either
+                  if (wb) wb.tabIndex = -1;
+                  document.addEventListener("DOMContentLoaded", function () {
+                     if (di) di.value = H.date;
+                     setTimeout(function () { if (window.loadPeffData) window.loadPeffData(""); }, 50);
+                  });
+               })();
+            </script>
+            <script>
+               // 2026-11-25 (operator): "Hourly sheet me product name wale inputs me drop-down laga de,
+               // model master se (maintenance panel), aur sirf usi line ke model jo select hai."
+               // The PRODUCT NAME cells of the product table (#Sno-Table, the 201 px column) open a list
+               // of the selected line's models from Maintenance Panel → Model Master
+               // (GET /api/model-master/line/{id}).  The input itself is unchanged: typing still works,
+               // a pick is saved like a typed entry (window.peffSaveTyped) and the PDF is the same.  The
+               // list lives outside .page-01 (typed entries are keyed by input position — no new input
+               // may go inside it), on <html> so the fit-to-width zoom of <body> does not move it, and
+               // it is screen-only.  The saved copy (?hist=1 without edit) gets no list.
+               (function () {
+                  var Q = new URLSearchParams(location.search);
+                  if (Q.get("hist") && !Q.get("edit")) return;
+                  var lineNow = Q.get("line_id") || null, cache = {}, box = null, cur = null, hi = -1, items = [];
+                  var realFetch = window.fetch;
+                  window.fetch = function (input) {
+                     try {
+                        var u = new URL(typeof input === "string" ? input : input.url, location.href);
+                        if (u.pathname === "/api/peff/data" && u.searchParams.get("line_id")) {
+                           var l = u.searchParams.get("line_id");
+                           if (l !== lineNow) { lineNow = l; close(); }
+                        }
+                     } catch (e) { }
+                     return realFetch.apply(this, arguments);
+                  };
+                  function tok() {
+                     try { if (window.parent && window.parent !== window) { var t = window.parent.sessionStorage.getItem("mes_token"); if (t) return t; } } catch (e) { }
+                     try { var o = JSON.parse(localStorage.getItem("mes_auth_persist") || "{}"); if (o && o.mes_token) return o.mes_token; } catch (e) { }
+                     try { return sessionStorage.getItem("mes_token") || ""; } catch (e) { return ""; }
+                  }
+                  function isName(el) {
+                     if (!el || el.tagName !== "INPUT" || !el.closest) return false;
+                     var td = el.closest("#Sno-Table td");
+                     return !!td && td.style.width === "201px";
+                  }
+                  function models(line) {
+                     if (!line) return Promise.resolve({ err: "Select the line first" });
+                     if (cache[line]) return Promise.resolve(cache[line]);
+                     return realFetch("/api/model-master/line/" + encodeURIComponent(line), { headers: { Authorization: "Bearer " + tok() } })
+                        .then(function (r) { return r.ok ? r.json() : Promise.reject(r.status); })
+                        .then(function (j) {
+                           var seen = {}, list = [];
+                           (j.rows || []).slice().sort(function (a, b) { return a.model_value - b.model_value; }).forEach(function (r) {
+                              var n = String(r.model_name || "").trim(), pno = String(r.product_no || "").trim();
+                              if (n && !seen[n]) { seen[n] = { name: n, value: r.model_value, pno: pno }; list.push(seen[n]); }
+                              else if (n && !seen[n].pno && pno) seen[n].pno = pno;     // same name: the first part code given
+                           });
+                           cache[line] = { line: j.line_name || "", list: list };
+                           return cache[line];
+                        })
+                        .catch(function () { return { err: "Could not load the models of this line" }; });
+                  }
+                  function css() {
+                     if (document.getElementById("peffPnCss")) return;
+                     var st = document.createElement("style"); st.id = "peffPnCss";
+                     st.textContent =
+                        "#peffPnBox{position:fixed;z-index:2147483000;background:#fff;border:1px solid #94a3b8;border-radius:8px;" +
+                        "box-shadow:0 10px 28px rgba(15,23,42,.25);font:13px Arial,Helvetica,sans-serif;color:#0f172a;overflow:hidden;min-width:240px}" +
+                        "#peffPnBox .h{padding:6px 10px;font-size:11px;font-weight:700;color:#475569;background:#f1f5f9;border-bottom:1px solid #e2e8f0;" +
+                        "text-transform:uppercase;letter-spacing:.04em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}" +
+                        "#peffPnBox .l{max-height:260px;overflow-y:auto}" +
+                        "#peffPnBox .i{display:flex;gap:10px;justify-content:space-between;align-items:center;padding:8px 10px;cursor:pointer;" +
+                        "border-bottom:1px solid #f1f5f9;white-space:nowrap}" +
+                        "#peffPnBox .i.on,#peffPnBox .i:hover{background:#dbeafe}" +
+                        "#peffPnBox .i.cur{font-weight:700}" +
+                        "#peffPnBox .v{font-size:11px;color:#64748b}" +
+                        "#peffPnBox .e{padding:10px;font-size:12px;color:#64748b;white-space:normal;max-width:300px}" +
+                        "#Sno-Table td[style*='201px'] input:not([readonly]):hover,#Sno-Table td[style*='201px'] input:not([readonly]):focus{cursor:pointer;" +
+                        "background:rgba(219,234,254,.55) url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M0 0l5 6 5-6z' fill='%23334155'/%3E%3C/svg%3E\") no-repeat right 3px center}";
+                     document.head.appendChild(st);
+                  }
+                  function close() { if (box) { box.remove(); box = null; } cur = null; hi = -1; items = []; }
+                  function place() {
+                     if (!box || !cur) return;
+                     var r = cur.getBoundingClientRect();
+                     var w = Math.max(r.width, 260), vh = window.innerHeight, vw = window.innerWidth;
+                     box.style.width = Math.min(w, vw - 8) + "px";
+                     box.style.left = Math.max(4, Math.min(r.left, vw - Math.min(w, vw - 8) - 4)) + "px";
+                     var below = vh - r.bottom, h = box.offsetHeight || 300;
+                     if (below < Math.min(h, 220) + 6 && r.top > below) { box.style.top = ""; box.style.bottom = (vh - r.top + 2) + "px"; }
+                     else { box.style.bottom = ""; box.style.top = (r.bottom + 2) + "px"; }
+                  }
+                  function fit(el) {                       // same rule as the sheet's fitCell (13 px → 7 px, height pinned)
+                     el.style.fontSize = ""; el.style.height = ""; el.style.lineHeight = "";
+                     var natural = el.clientHeight;
+                     if (natural) { el.style.height = natural + "px"; el.style.lineHeight = natural + "px"; }
+                     var s = 13; el.style.fontSize = s + "px";
+                     while (el.value && s > 7 && el.scrollWidth > el.clientWidth + 1) { s -= 0.5; el.style.fontSize = s + "px"; }
+                     if (s < 13) el.style.fontSize = (s - 0.5) + "px";   // PDF headroom, as the sheet does
+                  }
+                  function pick(name) {
+                     var el = cur;
+                     if (!el) return;
+                     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(el, name);
+                     el.title = name;
+                     try { el.dispatchEvent(new Event("input", { bubbles: true })); el.dispatchEvent(new Event("change", { bubbles: true })); } catch (e) { }
+                     if (window.peffSaveTyped) window.peffSaveTyped(el);
+                     fit(el);
+                     // 1-Dec-2026: the same row's PRODUCT NO. takes the picked model's part code (saved like a typed entry)
+                     try {
+                        var d = cache[lineNow], m = d && d.list ? d.list.filter(function (x) { return x.name === name; })[0] : null;
+                        var td = el.closest("td"), pEl = td && td.nextElementSibling ? td.nextElementSibling.querySelector("input") : null;
+                        if (m && pEl && !pEl.readOnly && !pEl.disabled && pEl.value !== (m.pno || "")) {
+                           Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(pEl, m.pno || "");
+                           pEl.title = m.pno || "";
+                           try { pEl.dispatchEvent(new Event("input", { bubbles: true })); pEl.dispatchEvent(new Event("change", { bubbles: true })); } catch (e) { }
+                           if (window.peffSaveTyped) window.peffSaveTyped(pEl);
+                           fit(pEl);
+                        }
+                     } catch (e) { }
+                     close();
+                  }
+                  function render(data, filter) {
+                     if (!box) return;
+                     var f = String(filter || "").trim().toUpperCase();
+                     var all = (data && data.list) || [];
+                     items = f ? all.filter(function (m) { return m.name.indexOf(f) >= 0; }) : all;
+                     if (f && !items.length) items = all;            // nothing matches: show them all
+                     var head = '<div class="h">Model Master' + (data && data.line ? " · " + data.line : "") + "</div>";
+                     if (data && data.err) { box.innerHTML = head + '<div class="e">' + data.err + "</div>"; place(); return; }
+                     if (!all.length) {
+                        box.innerHTML = head + '<div class="e">No models in Model Master for this line (Maintenance Panel → Model Master).</div>';
+                        place(); return;
+                     }
+                     var v = cur ? String(cur.value || "").trim().toUpperCase() : "";
+                     box.innerHTML = head + '<div class="l">' + items.map(function (m, i) {
+                        return '<div class="i' + (m.name === v ? " cur" : "") + (i === hi ? " on" : "") + '" data-i="' + i + '"><span>' +
+                               m.name.replace(/&/g, "&amp;").replace(/</g, "&lt;") + '</span><span class="v">' +
+                               (m.pno ? m.pno.replace(/&/g, "&amp;").replace(/</g, "&lt;") + " · " : "") + m.value + "</span></div>";
+                     }).join("") + "</div>";
+                     place();
+                  }
+                  function open(el) {
+                     if (el.readOnly || el.disabled) return;
+                     css();
+                     if (cur !== el) close();
+                     cur = el;
+                     if (!box) {
+                        box = document.createElement("div"); box.id = "peffPnBox";
+                        box.addEventListener("mousedown", function (e) { e.preventDefault(); });   // keep the input focused
+                        box.addEventListener("click", function (e) {
+                           var it = e.target.closest ? e.target.closest(".i") : null;
+                           if (it && items[+it.dataset.i]) pick(items[+it.dataset.i].name);
+                        });
+                        document.documentElement.appendChild(box);
+                     }
+                     box.innerHTML = '<div class="h">Model Master</div><div class="e">Loading…</div>'; place();
+                     var mine = el;
+                     models(lineNow).then(function (d) { if (cur === mine) render(d, ""); });
+                  }
+                  document.addEventListener("focusin", function (e) { if (isName(e.target)) open(e.target); else if (box && e.target !== cur) close(); }, true);
+                  document.addEventListener("click", function (e) {
+                     if (isName(e.target)) { if (!box || cur !== e.target) open(e.target); return; }
+                     if (box && !box.contains(e.target)) close();
+                  }, true);
+                  document.addEventListener("input", function (e) {
+                     if (e.isTrusted && box && e.target === cur) { hi = -1; models(lineNow).then(function (d) { if (cur === e.target) render(d, e.target.value); }); }
+                  }, true);
+                  document.addEventListener("keydown", function (e) {
+                     if (!box || e.target !== cur) return;
+                     if (e.key === "Escape") { close(); return; }
+                     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                        e.preventDefault();
+                        if (!items.length) return;
+                        hi = (hi + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length;
+                        models(lineNow).then(function (d) { render(d, cur && cur.value !== (items[hi] || {}).name ? cur.value : ""); var on = box && box.querySelector(".i.on"); if (on) on.scrollIntoView({ block: "nearest" }); });
+                        return;
+                     }
+                     if (e.key === "Enter" && hi >= 0 && items[hi]) { e.preventDefault(); pick(items[hi].name); }
+                  }, true);
+                  document.addEventListener("focusout", function (e) { if (e.target === cur) setTimeout(function () { if (cur && document.activeElement !== cur) close(); }, 150); }, true);
+                  window.addEventListener("resize", place);
+                  window.addEventListener("scroll", place, true);
+               })();
+            </script>
+            <script>
+               // 2026-11-25 (operator: "format number … appear karwa de aur future me jo bhi
+               // number add karoon wo apne aap appear hone chahiye") — the FORMAT NO. line at
+               // the bottom of the sheet comes from Admin → Standard Data → Format Number
+               // ("Hourly Sheet", GET /api/standard-data/format-no, any login).  While none is
+               // saved there the sheet keeps its own printed line (text578 + text580 and the
+               // short line under it, "TBDI / PROD. / F / 001 …").  A saved one is drawn in
+               // their place: same font and size, centred on the page as the printed line is,
+               // so it is in Save PDF too.  Read on load and every 5 minutes.
+               (function () {
+                  var KEY = "hourly-sheet", NS = "http://www.w3.org/2000/svg", cur = null;
+                  function tok() {
+                     try { if (window.parent && window.parent !== window) { var t = window.parent.sessionStorage.getItem("mes_token"); if (t) return t; } } catch (e) { }
+                     try { var o = JSON.parse(localStorage.getItem("mes_auth_persist") || "{}"); if (o && o.mes_token) return o.mes_token; } catch (e) { }
+                     try { return sessionStorage.getItem("mes_token") || ""; } catch (e) { return ""; }
+                  }
+                  function apply(v) {
+                     v = String(v == null ? "" : v).replace(/\s+/g, " ").trim().slice(0, 200);
+                     if (v === cur) return;
+                     var own = ["text578", "text580", "path580"].map(function (id) { return document.getElementById(id); });
+                     if (!own[0] || !own[0].parentNode) return;
+                     cur = v;
+                     var mine = document.getElementById("peffFmtNo");
+                     if (!v) {                                   // none saved: the sheet's own line
+                        own.forEach(function (e) { if (e) e.style.display = ""; });
+                        if (mine) mine.parentNode.removeChild(mine);
+                        return;
+                     }
+                     if (!mine) {
+                        mine = document.createElementNS(NS, "text");
+                        mine.setAttribute("id", "peffFmtNo");
+                        mine.setAttribute("x", "793.68");          // page centre (1587.36 / 2), as the printed line
+                        mine.setAttribute("y", "1103.36");         // the printed line's baseline
+                        mine.setAttribute("text-anchor", "middle");
+                        mine.setAttribute("style", "font-family:Arial;font-size:9.6px;font-weight:normal;fill:#000000;fill-opacity:1;stroke:none");
+                        own[0].parentNode.appendChild(mine);
+                     }
+                     mine.textContent = v;
+                     own.forEach(function (e) { if (e) e.style.display = "none"; });
+                  }
+                  function pull() {
+                     var t = tok();
+                     if (!t) return;
+                     fetch("/api/standard-data/format-no", { headers: { Authorization: "Bearer " + t } })
+                        .then(function (r) { return r.ok ? r.json() : null; })
+                        .then(function (j) {
+                           if (!j || !Array.isArray(j.rows)) return;           // not answered: leave the line as it is
+                           var row = j.rows.filter(function (x) { return x && x.key === KEY; })[0];
+                           apply(row ? row.format_no : "");
+                        })
+                        .catch(function () { });
+                  }
+                  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", pull);
+                  else pull();
+                  setInterval(pull, 300000);
+               })();
+            </script>
+<style id="peff-lock-style">
+   /* 4-Dec-2026 (operator) — fields MES fills cannot be typed into, except by admin (peffLockMark) */
+   .peff-locked { pointer-events: none !important; caret-color: transparent !important; }
+</style>
+<script>
+   // 4-Dec-2026 (operator: "red colour se highlight kiya hai usko manual filling rahne de, baki jagah
+   // jahaan auto data fill ho rha hai usko editable feature band karna hai"; "only admin can edit").
+   // Typeable for everyone: the PRODUCT block (S.No … Remarks, TOTAL row) and the Model S. N. row,
+   // plus the date / work-centre pickers.  Every other field on the sheet - and the last hour's
+   // ACTUAL box - is read-only unless the login is admin.  Values MES or a saved entry put in are
+   // unchanged; only typing, pasting, dropping and ticking are stopped.
+   (function () {
+      function role() {
+         try { if (window.parent && window.parent !== window) { var r = window.parent.sessionStorage.getItem("user_role"); if (r) return r; } } catch (e) { }
+         try { var o = JSON.parse(localStorage.getItem("mes_auth_persist") || "{}"); if (o && o.user_role) return o.user_role; } catch (e) { }
+         try { return sessionStorage.getItem("user_role") || ""; } catch (e) { return ""; }
+      }
+      var ADMIN = role() === "admin";
+      window.peffIsAdmin = function () { return ADMIN; };
+      var OPEN = "#Sno-Table, #modelSn";
+      var NAV = { dateInput: 1, wcSelect: 1, wcList: 1, zoneSelect: 1, lineSelect: 1, shiftSelect: 1, wcBtn: 1 };
+      function field(t) {
+         if (!t) return null;
+         if (t.nodeType !== 1) t = t.parentElement;
+         if (!t) return null;
+         var ml = t.closest ? t.closest(".peff-ml") : null;
+         return ml || t;
+      }
+      function locked(el) {
+         if (ADMIN || !el || el.nodeType !== 1) return false;
+         if (el.id === "peffLastAct") return true;
+         if (!el.closest || !el.closest(".page-01")) return false;
+         if (NAV[el.id] || el.closest(OPEN)) return false;
+         var tag = el.tagName;
+         return tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA" || el.classList.contains("peff-ml");
+      }
+      window.peffFieldLocked = function (el) { return locked(field(el)); };
+      function mark(el) {
+         if (!locked(el)) return;
+         el.classList.add("peff-locked");
+         el.tabIndex = -1;
+         // the loss text keeps contenteditable: the sheet writes it as an editable box (isEd);
+         // no tap (CSS), no keyboard focus (tabIndex, focusin) and no typing (beforeinput) instead
+         if (el.classList.contains("peff-ml")) return;
+         if (el.tagName === "SELECT" || el.type === "checkbox" || el.type === "radio") el.setAttribute("aria-disabled", "true");
+         else el.readOnly = true;
+      }
+      window.peffLockMark = function (el) {
+         if (el) { mark(el); return; }
+         Array.prototype.forEach.call(document.querySelectorAll(".page-01 input, .page-01 select, .page-01 textarea, .page-01 .peff-ml, #peffLastAct"), mark);
+      };
+      if (ADMIN) return;
+      function stop(e) { if (locked(field(e.target))) { e.preventDefault(); e.stopImmediatePropagation(); } }
+      ["beforeinput", "paste", "drop", "cut"].forEach(function (t) { document.addEventListener(t, stop, true); });
+      document.addEventListener("click", function (e) {
+         var t = field(e.target);
+         if (t && (t.type === "checkbox" || t.type === "radio" || t.tagName === "SELECT") && locked(t)) { e.preventDefault(); e.stopImmediatePropagation(); }
+      }, true);
+      document.addEventListener("keydown", function (e) {
+         var t = field(e.target);
+         if (t && locked(t) && !(e.key === "Tab" || e.ctrlKey || e.metaKey)) e.preventDefault();
+      }, true);
+      document.addEventListener("focusin", function (e) { var t = field(e.target); if (t && locked(t) && t.blur) t.blur(); }, true);
+      window.peffLockMark();
+      var orig = window.loadPeffData;
+      if (typeof orig === "function")
+         window.loadPeffData = function () {
+            return Promise.resolve(orig.apply(this, arguments)).then(function (r) { window.peffLockMark(); return r; });
+         };
+   })();
+</script>
+<style id="dmy-date-style">
+   /* 1-Dec-2026 (operator): dates as day-month-year everywhere — see the script below */
+   .dmy-wrap { position: relative; display: inline-block; width: 141px; vertical-align: middle; }
+   .dmy-wrap .dmy-label { display: block; width: 100%; text-align: center; line-height: 18px; white-space: nowrap; pointer-events: none; }
+   .dmy-wrap #dateInput { position: absolute !important; left: 0 !important; top: 0 !important; width: 100% !important;
+                          height: 100% !important; margin: 0 !important; opacity: 0 !important; cursor: pointer; }
+</style>
+<script>
+   // 1-Dec-2026 (operator: "MES me jahaan bhi date hai wahaan sab jagah format day, month, year").
+   // The browser's date box showed MM/DD/YYYY on English-US panels and PCs.  It now shows
+   // DD-MM-YYYY: a label shows the date, the real date box lies on top of it, see-through,
+   // so a tap still opens the calendar and every script reads / sets #dateInput as before
+   // (value stays YYYY-MM-DD).  The label follows every change, typed or set by a script.
+   (function () {
+      var di = document.getElementById("dateInput");
+      if (!di || di.__dmy) return;
+      di.__dmy = 1;
+      var cs = getComputedStyle(di);
+      var wrap = document.createElement("span"), lab = document.createElement("span");
+      wrap.className = "dmy-wrap"; lab.className = "dmy-label";
+      lab.style.font = cs.font; lab.style.color = cs.color;
+      di.parentNode.insertBefore(wrap, di); wrap.appendChild(lab); wrap.appendChild(di);
+      function paint() {
+         var v = di.value, m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v || "");
+         lab.textContent = m ? m[3] + "-" + m[2] + "-" + m[1] : (v || "dd-mm-yyyy");
+         lab.style.opacity = m ? "1" : ".5";
+      }
+      var d = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value");
+      try {
+         Object.defineProperty(di, "value", { configurable: true,
+            get: function () { return d.get.call(this); },
+            set: function (v) { d.set.call(this, v); paint(); } });
+      } catch (e) { /* old browser: the events below still repaint */ }
+      di.addEventListener("input", paint);
+      di.addEventListener("change", paint);
+      di.addEventListener("click", function () { try { if (di.showPicker) di.showPicker(); } catch (e) { /* its own icon opens it */ } });
+      paint();
+   })();
+</script>
 </body>
 
 </html>

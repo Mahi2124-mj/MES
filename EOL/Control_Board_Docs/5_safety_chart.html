@@ -257,9 +257,12 @@
             font-style: italic;
             font-size: 13.5px;
             color: #000;
-            text-align: left;
+            text-align: center;
+            width: 150px;            /* 5-Dec: centred across the cross bar */
+            box-sizing: border-box;
+            white-space: nowrap;
             line-height: 1.25;
-            padding: 2px 6px;
+            padding: 2px 4px;
             outline: none;
             cursor: text;
         }
@@ -425,7 +428,7 @@
                             '<div class="green-cross-shape">' +
                             '<div class="cross-vert"></div>' +
                             '<div class="cross-horiz"></div>' +
-                            '<div class="cross-text" contenteditable="true" spellcheck="false">~SAFETY IS<br>OUR FIRST PRIORITY~</div>' +
+                            '<div class="cross-text" contenteditable="true" spellcheck="false">~SAFETY IS OUR<br>FIRST PRIORITY~</div>' +
                             '</div>' +
                             '</div></td>';
                     } else {

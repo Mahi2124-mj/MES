@@ -1468,7 +1468,7 @@ def _process_edge(payload, edge_dt, plc_ip, bit):
         b_plc_id = str(b.get("plc_id", "")).strip()
         if (b_ip and b_ip == plc_ip) or (legacy_plc_id and b_plc_id == legacy_plc_id):
             try:
-                plc_monitor._trigger_binding(b, edge_dt=edge_dt)
+                plc_monitor._trigger_binding(b, edge_dt=edge_dt, end_bit=bit)
             except Exception as exc:
                 print(f"[EDGE-WORKER] _trigger_binding failed for {b.get('id')}: {exc}")
     state_key = f"{legacy_plc_id or ('ip:' + plc_ip)}|{bit}"
@@ -2269,6 +2269,13 @@ def _retention_hours(cfg=None):
 def _retention_seconds(cfg=None):
     return _retention_hours(cfg) * 3600
 
+# 2026-12-06 — clip retention by kind (OK / over target / NG / idle) + storage calculator,
+# Admin → Storage & Retention.  Stores the decision only (see clip_retention.py).
+import clip_retention as _clip_retention
+_clip_retention.register(app, require_auth=require_auth, require_role=require_role,
+                         json_ok=_json_ok, json_err=_json_err, load_cfg=_load_video_cfg,
+                         save_cfg=_save_video_cfg, base_dir=BASE_DIR)
+
 def _video_enabled(cfg=None):
     """Master VIDEO ON/OFF switch (default ON).  When False the admin has turned
     recording OFF (Storage page toggle) to shed PC load — plc_monitor stops the
@@ -2755,6 +2762,7 @@ def _run_video_cleanup(reason: str = "manual") -> dict:
     # clips OLDER than the cutoff are wiped (replaces the old "wipe-all every
     # shift").  Hours-granular so e.g. a 12 h retention is honoured.
     cutoff = time.time() - _retention_seconds()
+    _copy_since = float(_load_video_cfg().get("clip_copy_mode_since") or 0)   # 2026-12-06
 
     # TS files currently in use by live recorders — don't delete these.
     live_ts: set = set()
@@ -2788,6 +2796,9 @@ def _run_video_cleanup(reason: str = "manual") -> dict:
             ap  = os.path.abspath(p)
             try:
                 if low.endswith(".mp4"):
+                    if _copy_since and os.path.getmtime(p) >= _copy_since:
+                        kept_mp4 += 1          # copy-mode clip — kept by its per-type days
+                        continue
                     if os.path.getmtime(p) >= cutoff:
                         kept_mp4 += 1          # within retention window — keep
                         continue
@@ -2838,6 +2849,13 @@ def _run_video_cleanup(reason: str = "manual") -> dict:
     except Exception as _exc:
         print(f"[VIDEO-CLEAN] disk guard skipped: {_exc}")
     # Prune empty sub-directories so the folder tree stays tidy.
+    # 2026-12-06 — copy-mode clips: delete by their per-type days (OK / over / NG / idle)
+    try:
+        _kr = _clip_retention.apply_retention(BASE_DIR, _load_video_cfg())
+        deleted_mp4 += _kr.get("deleted", 0)
+        freed += _kr.get("freed", 0)
+    except Exception as _kexc:
+        print(f"[VIDEO-CLEAN] per-type retention skipped: {_kexc}")
     for root, dirs, files in os.walk(videos_root, topdown=False):
         if root == videos_root:
             continue

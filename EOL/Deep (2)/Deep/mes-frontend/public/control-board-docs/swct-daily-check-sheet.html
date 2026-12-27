@@ -1,0 +1,1114 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Standard Work Daily Check Sheet</title>
+    <style>
+        * {
+            box-sizing: border-box;
+            font-family: "Arial", sans-serif;
+        }
+
+        body {
+            background: #f4f4f4;
+            margin: 0;
+            padding: 15px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+
+        .toolbar {
+            width: 100%;
+            max-width: 1300px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            background: #fff;
+            padding: 12px 20px;
+            border: 1px solid #ccc;
+            margin-bottom: 15px;
+            box-shadow: 0 2px 5px rgba(0, 0, 0, 0.1);
+        }
+
+        .toolbar button {
+            padding: 6px 16px;
+            font-weight: bold;
+            cursor: pointer;
+            border: 1px solid #333;
+            margin-left: 8px;
+        }
+
+        .process-selector {
+            font-size: 14px;
+            font-weight: bold;
+            padding: 5px;
+            cursor: pointer;
+            width: 350px;
+        }
+
+        .page-container {
+            width: 1300px;
+            background: #fff;
+            padding: 10px;
+            border: 2px solid #000;
+            box-shadow: 0 4px 10px rgba(0, 0, 0, 0.15);
+            font-size: 11px;
+        }
+
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            border: 2px solid #000;
+            table-layout: fixed;
+        }
+
+        th,
+        td {
+            border: 1px solid #000;
+            padding: 2px 4px;
+            vertical-align: middle;
+            text-align: center;
+        }
+
+        /* Column alignments */
+        .desc-col {
+            text-align: left;
+            padding-left: 5px;
+            font-weight: normal;
+        }
+
+        /* Row Heights */
+        tr {
+            height: 20px;
+        }
+
+        .header-row {
+            height: 35px;
+            font-weight: bold;
+        }
+
+        /* Inputs */
+        .inp-trans {
+            width: 100%;
+            height: 100%;
+            border: none;
+            outline: none;
+            background: transparent;
+            font-size: 11px;
+            font-family: inherit;
+            text-align: center;
+        }
+
+        .inp-left {
+            text-align: left;
+            padding-left: 5px;
+        }
+
+        .inp-trans:focus {
+            background-color: #fff9c4;
+        }
+
+        .bold {
+            font-weight: bold;
+        }
+
+        /* Checkbox styling */
+        .check-box {
+            font-weight: bold;
+            cursor: pointer;
+            user-select: none;
+            font-size: 14px;
+        }
+
+        .check-box.cb-x {
+            color: #d32f2f;
+        }
+
+        .check-box:hover {
+            background-color: #eee;
+        }
+
+        @media print {
+            body {
+                padding: 0;
+                background: #fff;
+            }
+
+            .toolbar {
+                display: none;
+            }
+
+            .page-container {
+                border: none;
+                box-shadow: none;
+                padding: 0;
+                width: 100%;
+                max-width: 100%;
+                margin-top: -10px;
+            }
+
+            @page {
+                size: A4 landscape;
+                margin: 5mm;
+            }
+        }
+    </style>
+</head>
+
+<body>
+
+    <div class="toolbar">
+        <div>
+            <label class="bold" style="margin-right:10px;">Select Process: </label>
+            <select class="process-selector" id="processDropdown" onchange="loadProcess()">
+                <option value="p1">UPPER RAIL GREASING & LOCK MECH</option>
+                <option value="p2">LOWER RAIL GREASING & SEMI AUTO</option>
+                <option value="p3">SEAT TRACK</option>
+                <option value="p4">AD. BENDING & LIGHT EJECTOR ASSY</option>
+                <option value="p5">RR LIGHT EJECTOR ASSY (YHB)</option>
+                <option value="p6">FR LIGHTER EJECTOR ASSY & MANUAL MOVEMENT</option>
+                <option value="p7">FR LIGHTER EJECTOR ASSY & UPR END CAP FITMENT</option>
+                <option value="p8">HARNESS BKT STACKING & FINAL INSPECTION</option>
+                <option value="p9">FINAL INSPECTION</option>
+            </select>
+        </div>
+        <div>
+            
+            <button class="cb-pdf-btn" onclick="cbSavePdf()" style="background:#0056b3; color:#fff;">Save PDF</button><button onclick="window.print()">Print</button>
+        </div>
+    </div>
+
+    <div class="page-container">
+        <table>
+            <colgroup>
+                <col style="width: 3%;"> <!-- Process No -->
+                <col style="width: 25%;"> <!-- Process Description -->
+                <col style="width: 4%;"> <!-- Manual Time -->
+                <col style="width: 4%;"> <!-- Auto Time -->
+                <col style="width: 4%;"> <!-- Walk Time -->
+                <!-- 31 columns for days (approx 1.93% each) -->
+                <script>
+                    for (let i = 1; i <= 31; i++) document.write(`<col style="width: 1.93%;">`);
+                </script>
+            </colgroup>
+
+            <thead>
+                <!-- Top Title Bar -->
+                <tr class="header-row">
+                    <td colspan="5" class="bold" style="font-size: 14px; text-align: left; padding-left: 10px;">
+                        <div style="display:flex; align-items:center;">
+                            <span>LINE:- </span> <input type="text" class="inp-trans inp-left" style="font-size:13px;">
+                        </div>
+                    </td>
+                    <td colspan="23" class="bold"
+                        style="font-size: 16px; text-decoration: underline; text-underline-offset: 4px;">
+                        STANDARD WORK DAILY CHECK SHEET
+                    </td>
+                    <td colspan="8" class="bold" style="font-size: 13px;">
+                        <div style="display:flex; align-items:center;">
+                            <span>MONTH:- </span> <input type="text" class="inp-trans inp-left" style="font-size:13px;">
+                        </div>
+                    </td>
+                </tr>
+
+                <!-- Process Name Bar -->
+                <tr class="header-row">
+                    <td colspan="36" class="bold"
+                        style="font-size: 14px; text-align: left; padding-left: 10px; background:#f4f4f4;">
+                        PROCESS :- <span id="processTitleDisplay">UPPER RAIL GREASING & LOCK MECH.</span>
+                    </td>
+                </tr>
+
+                <!-- Headers -->
+                <tr class="header-row" style="background:#f9f9f9;">
+                    <td rowspan="2">Process No</td>
+                    <td rowspan="2">Process description<br>( As per SWCT )</td>
+                    <td colspan="3">Time in Sec</td>
+                    <td colspan="31">DATE</td>
+                </tr>
+                <tr class="bold" style="background:#f9f9f9; height:25px;">
+                    <td>MANUAL</td>
+                    <td>AUTO</td>
+                    <td>WALK</td>
+                    <!-- 1 to 31 dates -->
+                    <script>
+                        for (let i = 1; i <= 31; i++) document.write(`<td>${i}</td>`);
+                    </script>
+                </tr>
+            </thead>
+
+            <tbody id="taskTableBody">
+                <!-- Data will be loaded via JS here -->
+            </tbody>
+
+            <tfoot>
+                <!-- Total Time Row -->
+                <tr style="height: 25px; font-weight: bold; background:#f4f4f4;">
+                    <td colspan="2" style="text-align: right; padding-right: 15px;">TOTAL</td>
+                    <td><input type="text" id="totalManual" class="inp-trans bold"></td>
+                    <td><input type="text" id="totalAuto" class="inp-trans bold"></td>
+                    <td><input type="text" id="totalWalk" class="inp-trans bold"></td>
+                    <!-- 31 columns for Total row (keeping them as inputs if time needs to be summed) -->
+                    <script>
+                        for (let i = 1; i <= 31; i++) document.write(`<td><input type="text" class="inp-trans"></td>`);
+                    </script>
+                </tr>
+
+                <!-- Footer Signatures with 31 individual day columns -->
+                <tr style="height: 80px;">
+                    <td colspan="5" class="bold" style="text-align:center;">
+                        OPERATOR NAME :-
+                    </td>
+                    <script>
+                        for (let i = 1; i <= 31; i++) document.write(`<td><input type="text" class="inp-trans"></td>`);
+                    </script>
+                </tr>
+                <tr style="height: 35px;">
+                    <td colspan="5" class="bold" style="text-align:center;">
+                        VERIFIED BY :-
+                    </td>
+                    <script>
+                        for (let i = 1; i <= 31; i++) document.write(`<td><input type="text" class="inp-trans"></td>`);
+                    </script>
+                </tr>
+                <tr style="height: 25px;">
+                    <td colspan="36" class="bold" style="text-align:left; padding-left:10px; font-size:12px;">
+                        Note :- If found abnormal ( X ) then mention in OITS .
+                    </td>
+                </tr>
+            </tfoot>
+        </table>
+    </div>
+
+    <script>
+        // Complete Process Data Dictionary
+        const processData = {
+            p1: {
+                title: "UPPER RAIL GREASING & LOCK MECH.",
+                totals: { manual: "12.7", auto: "23.3", walk: "2.0" },
+                tasks: [
+                    { no: "1", desc: "PICK THE HANDLE SUPPORT FROM RH HAND & SPRING SUPPORT FROM LH HAND , SET IN FIXTURE FOR GREASING", m: "1.3", a: "", w: "" },
+                    { no: "2", desc: "WALK", m: "", a: "", w: "1" },
+                    { no: "3", desc: "PICK THE INPUT PART UPR RAIL  BY RH HAND & VISUAL CHECK  FOR BOLT THREAD,SET IN M/C FIXTURE & TOUCH PUSH BUTTON", m: "2.4", a: "7.8", w: "" },
+                    { no: "4", desc: "WALK", m: "", a: "", w: "1" },
+                    { no: "5", desc: "PICK SPRING SUPPORT BY RH HAND , HANDLE SUPPORT BY LH HAND  FROM GREASING M/C FIXTURE", m: "1.0", a: "", w: "" },
+                    { no: "6", desc: "DO SUB ASSY & INSERT THE SUB ASSY IN UPPER RAIL BY BOTH HAND", m: "2.4", a: "", w: "" },
+                    { no: "7", desc: "PICK THE LOCK BAR BY RH HAND & SET IN SUB ASSY BY BOTH HAND.", m: "3.2", a: "", w: "" },
+                    { no: "8", desc: "PUT THE PART LOCK MECH. M/C  & TOUCH THE START BUTTON BY LH HAND", m: "2.4", a: "15.5", w: "" },
+                    { no: "9", desc: "MARU-A LOGO WILL HAS BEEN CHECK DURING STANDARDIZED WORK AUDIT", m: "", a: "", w: "" }
+                ]
+            },
+            p2: {
+                title: "LOWER RAIL GREASING &  SEMI AUTO",
+                totals: { manual: "12.4", auto: "31.0", walk: "3.7" },
+                tasks: [
+                    { no: "1", desc: "Loading the Sub Assy m/c Fixture & Touch The Start Button By LH Hand", m: "1.6", a: "16.5", w: "" },
+                    { no: "2", desc: "Pick the Input part By RH Hand from Bin Rack RH Side", m: "1.1", a: "", w: "" },
+                    { no: "3", desc: "Walk", m: "", a: "", w: "1.9" },
+                    { no: "4", desc: "Before the Lwr rail QR Code Check by Visual After Loading the Lwr Rail m/c Fixture  & Touch The Start Button By RH Hand", m: "2.1", a: "14.5", w: "" },
+                    { no: "5", desc: "Unload The Part From Machine By RH Hand", m: "1.0", a: "", w: "" },
+                    { no: "6", desc: "Part Visual Check For Greasing Status", m: "1.2", a: "", w: "" },
+                    { no: "7", desc: "Lwr Rail Insert in Upr Rail From Lock Mech. Machine By RH Hand", m: "1.7", a: "", w: "" },
+                    { no: "8", desc: "Unloaded The Part From Lock Mech. Machine By RH Hand & Put The Part Stand By RH Hand", m: "1.2", a: "", w: "" },
+                    { no: "9", desc: "Returned Walk For Loading The Part", m: "", a: "", w: "1.8" },
+                    { no: "10", desc: "Pick the Input part By LH Hand from Stand  LH Side", m: "1.0", a: "", w: "" },
+                    { no: "11", desc: "Wait For Complete The Process in Lwr Rail Greasing M/c", m: "1.5", a: "", w: "" }
+                ]
+            },
+            p3: {
+                title: "SEAT TRACK",
+                totals: { manual: "26.2", auto: "34.0", walk: "2.8" },
+                tasks: [
+                    { no: "1", desc: "Pick the Input part By LH Hand from Stand LH Side", m: "1.0", a: "", w: "" },
+                    { no: "2", desc: "Unloaded The Part From Seat Track-1 By rh hand & Put The WIP Stand", m: "1.0", a: "", w: "" },
+                    { no: "3", desc: "Loading the Sub Assy.part m/c fixture By Both Hand", m: "1.4", a: "", w: "" },
+                    { no: "4", desc: "Pick the Ball Guide,Place on block By Both Hand", m: "5.3", a: "", w: "" },
+                    { no: "5", desc: "Touch The Start Button By RH Hand", m: "1.0", a: "17.0", w: "" },
+                    { no: "6", desc: "Pick The Part From WIP Stand & Part Visual Check For Ball Guide Damage Both Hand", m: "1.4", a: "", w: "" },
+                    { no: "7", desc: "PICK THE New PART FROM STAND BY LH HAND", m: "1.1", a: "", w: "" },
+                    { no: "8", desc: "Walk For Seat Track-2", m: "", a: "", w: "1.3" },
+                    { no: "9", desc: "Put The New Part From  WIP Stand By  LH Hand", m: "1.0", a: "", w: "" },
+                    { no: "10", desc: "Put The Stand  Unloaded  Part Seat Track-1 By RH Hand", m: "1.0", a: "", w: "" },
+                    { no: "11", desc: "Unloaded The Part From Seat Track-2 By rh hand", m: "1.0", a: "", w: "" },
+                    { no: "12", desc: "Part Visual Check For Ball Guide Damage By Both Hand", m: "2.1", a: "", w: "" },
+                    { no: "13", desc: "Put The Stand  Unloaded  Part By RH Hand", m: "1.0", a: "", w: "" },
+                    { no: "14", desc: "Pick The New Part From WIP Stand By RH Hand & Loading the Sub Assy.part m/c fixture By Both Hand", m: "2.1", a: "", w: "" },
+                    { no: "15", desc: "Pick The Ball Guide , Place on Block By Both Hand.", m: "4.8", a: "", w: "" },
+                    { no: "16", desc: "Touch The Push Button By RH Hand & Walk Move To Next Cycle.", m: "1.0", a: "17.0", w: "1.5" },
+                    { no: "17", desc: "NEAR MISS CHECK DURING STANDARDIZED WORK AUDIT", m: "", a: "", w: "" }
+                ]
+            },
+            p4: {
+                title: "AD. BENDING & LIGHT EJECTOR ASSY",
+                totals: { manual: "15.2", auto: "9.0", walk: "0" },
+                tasks: [
+                    { no: "1", desc: "PICK THE INPUT PART FROM M/C RACK BY RH HAND RH SIDE &  TURN THE PART BY LH  FOR OPERATION", m: "1.5", a: "", w: "" },
+                    { no: "2", desc: "LOADING THE SUB ASSY. PART M/C FIXTURE & TOUCH THE PUSH BUTTON BY RH HAND & PICK THE SUB ASSY. FROM M/C FIXTURE BY LH HAND", m: "1.7", a: "9.0", w: "" },
+                    { no: "3", desc: "PICK THE LOWER PROTACTOR & SET IN RR SIDE OF PART BY RH HAND", m: "2.4", a: "", w: "" },
+                    { no: "4", desc: "PICK THE LIGHTER EJECTOR & SET IN PART BY RH HAND", m: "2.3", a: "", w: "" },
+                    { no: "5", desc: "PICK THE E- RING TOOL & TAKE E - RING BY RH HAND & SET IN PART", m: "3.0", a: "", w: "" },
+                    { no: "6", desc: "TURN THE LEVER RH SIDE BY RH HAND FOR LOCK THE PART & SHIFT THE LWR RAIL POSITION FOR FR.SIDE BY LH HAND", m: "3.3", a: "", w: "" },
+                    { no: "7", desc: "PICK THE PART FROM FIXTURE BY LH HAND & PUT THE PART WIP STAND BY LH HAND & WALK MOVE TO NEXT CYCLE", m: "1.0", a: "", w: "" }
+                ]
+            },
+            p5: {
+                title: "RR LIGHT EJECTOR ASSY(YHB)",
+                totals: { manual: "13.0", auto: "0", walk: "0" },
+                tasks: [
+                    { no: "1", desc: "PICK THE INPUT PART FROM M/C RACK BY RH HAND RH SIDE &  TURN THE PART BY LH  FOR OPERATION", m: "1.5", a: "", w: "" },
+                    { no: "2", desc: "PICK THE LOWER PROTACTOR & SET IN RR SIDE OF PART BY RH HAND", m: "2.4", a: "", w: "" },
+                    { no: "3", desc: "PICK THE LIGHTER EJECTOR & SET IN PART BY RH HAND", m: "2.3", a: "", w: "" },
+                    { no: "4", desc: "PICK THE E- RING TOOL & TAKE E - RING BY RH HAND & SET IN PART", m: "2.5", a: "", w: "" },
+                    { no: "5", desc: "TURN THE LEVER RH SIDE BY RH HAND FOR LOCK THE PART & SHIFT THE LWR RAIL POSITION FOR FR.SIDE BY LH HAND", m: "3.3", a: "", w: "" },
+                    { no: "6", desc: "PICK THE PART FROM FIXTURE BY LH HAND & PUT THE PART WIP STAND BY LH HAND & MOVE TO NEXT CYCLE", m: "1.0", a: "", w: "" }
+                ]
+            },
+            p6: {
+                title: "FR LIGHTER EJECTOR ASSY.& FR  LWR/UPR PROTACTOR FITMENT & MANUAL MOVEMENT OPERATION",
+                totals: { manual: "16.4", auto: "0", walk: "0" },
+                tasks: [
+                    { no: "1", desc: "PICK THE INPUT PART FROM FIXTURE BY RH HAND & TURN THE PART BY LH HAND", m: "1.1", a: "", w: "" },
+                    { no: "2", desc: "PICK THE FR LIGHTER EJECTOR,SET IN FR SIDE OF PART BY RH HAND & PICK THE E- RING TOOL & TAKE E - RING BY RH HAND & SET IN PART", m: "3.9", a: "", w: "" },
+                    { no: "3", desc: "PICK THE LOWER PROTACTOR & SET IN FR SIDE OF PART BY RH HAND", m: "2.1", a: "", w: "" },
+                    { no: "4", desc: "PART SET IN MOMENT FIXTURE , TOUCH THE START BUTTON BY BOTH HAND FOR  LOCK THE PART & E-RING FITMENT IN BOLT", m: "1.7", a: "", w: "" },
+                    { no: "5", desc: "SLIDE THE  PART LIFT THE LEVER (FOR NOISE) CHECK MOMENT BY BOTH HAND.(NO OF 1.5 CYCLE SLIDE) & SET PART ON SHIPPING POSITION , TOUCH BY BOTH HAND FOR UNLOCK  PART.", m: "4.6", a: "", w: "" },
+                    { no: "6", desc: "UNLOAD PART FROM FIXTURE BY LH HAND TRUN THE PART , PICK THE  UPPER PROTACTOR BY RH HAND & FIT IN PART & PUT THE PART ON WIP STAND BY LH HAND.", m: "3.0", a: "", w: "" }
+                ]
+            },
+            p7: {
+                title: "FR LIGHTER EJECTOR ASSY.& MANUAL MOVEMENT & UPR END CAP FITMENT",
+                totals: { manual: "15.2", auto: "0", walk: "0" },
+                tasks: [
+                    { no: "1", desc: "PICK THE INPUT PART FROM FIXTURE BY RH HAND & TURN THE PART BY LH HAND", m: "1.1", a: "", w: "" },
+                    { no: "2", desc: "PICK THE FR LIGHTER EJECTOR,SET IN FR SIDE OF PART BY RH HAND & PICK THE E- RING TOOL & TAKE E - RING BY RH HAND & SET IN PART", m: "3.9", a: "", w: "" },
+                    { no: "3", desc: "PICK THE LOWER PROTACTOR & SET IN FR SIDE OF PART BY RH HAND", m: "2.1", a: "", w: "" },
+                    { no: "4", desc: "PART SET IN MOMENT FIXTURE , TOUCH THE START BUTTON BY BOTH HAND FOR  LOCK THE PART & E-RING FITMENT IN BOLT", m: "1.7", a: "", w: "" },
+                    { no: "5", desc: "SLIDE THE  PART LIFT THE LEVER (FOR NOISE) CHECK MOMENT BY BOTH HAND.(NO OF 1.5 CYCLE SLIDE) & SET PART ON SHIPPING POSITION , TOUCH BY BOTH HAND FOR UNLOCK  PART.", m: "4.6", a: "", w: "" },
+                    { no: "6", desc: "UNLOAD PART FROM FIXTURE BY LH HAND & PUT THE PART ON WIP STAND BY LH HAND.", m: "1.8", a: "", w: "" }
+                ]
+            },
+            p8: {
+                title: "HARNESS BKT STACKING & FINAL INSPECTION",
+                totals: { manual: "13.5", auto: "10.0", walk: "1.0" },
+                tasks: [
+                    { no: "1", desc: "PICK THE HARNESS BKT. BY RH HAND & SET THE FIXTURE BY LH HAND.", m: "1.0", a: "", w: "" },
+                    { no: "2", desc: "PICK THE GUN BY RH HAND , HOLD BKT BY LH , DO FRIST RIVET STACKING , DURING STACKING PICK THE POP RIVET BY LH HAND .", m: "2.0", a: "", w: "" },
+                    { no: "3", desc: "INSERT THE RIVET , DO THE SECOND STACKING , TAKE POP RIVET & INSERT IN GUN", m: "2.0", a: "", w: "" },
+                    { no: "4", desc: "PICK RIVETED PART & ONE STEP WALK FOR NEXT PROCESS", m: "1.0", a: "", w: "" },
+                    { no: "5", desc: "PART LOAD BY LH HAND & TOUCH THE BUTTON BY RH HAND", m: "2.0", a: "10.0", w: "" },
+                    { no: "6", desc: "PICK THE UNLODED PART BY LH HAND & VISUAL CHECK , DO THE MARKING ON PART & PART  PUT ON FG BIN & WALK MOVE TO NEXT CYCLE", m: "5.5", a: "", w: "" },
+                    { no: "7", desc: "INSPECTION (I) LOGO WILL HAS BEEN CHECK DURING STANDARDIZED WORK AUDIT", m: "", a: "", w: "" }
+                ]
+            },
+            p9: {
+                title: "FINAL INSPECTION",
+                totals: { manual: "12.5", auto: "10.0", walk: "0.5" },
+                tasks: [
+                    { no: "1", desc: "PICK THE INPUT PART FROM WIP STAND BY LH HAND", m: "1.0", a: "", w: "" },
+                    { no: "2", desc: "PICK THE  UPPER PROTACTOR BY RH HAND & SET IN PART", m: "4.0", a: "", w: "" },
+                    { no: "3", desc: "PART LOAD FROM M/C FIXTURE BY LH HAND & TOUCH THE BUTTON BY RH HAND", m: "2.0", a: "10.0", w: "" },
+                    { no: "4", desc: "PICK THE UNLODED PART BY LH HAND & VISUAL CHECK , DO THE MARKING ON PART & PART  PUT ON FG BIN & WALK MOVE TO NEXT CYCLE", m: "5.5", a: "", w: "" },
+                    { no: "5", desc: "INSPECTION (I) LOGO WILL HAS BEEN CHECK DURING STANDARDIZED WORK AUDIT", m: "", a: "", w: "" }
+                ]
+            }
+        };
+
+        // Function to toggle ✓ and ✗ marks
+        // MES: blank → ✓ → ✗ (red) → blank
+        function toggleCheck(el) {
+            var t = el.textContent;
+            el.textContent = t === '' ? '✓' : (t === '✓' ? '✗' : '');
+            el.classList.toggle('cb-x', el.textContent === '✗');
+            el.style.color = '';
+        }
+
+        function loadProcess() {
+            const selector = document.getElementById('processDropdown').value;
+            const data = processData[selector];
+
+            // Update Title
+            document.getElementById('processTitleDisplay').innerText = data.title;
+
+            // Update Totals
+            document.getElementById('totalManual').value = data.totals.manual;
+            document.getElementById('totalAuto').value = data.totals.auto;
+            document.getElementById('totalWalk').value = data.totals.walk;
+
+            // Generate Task Rows
+            const tbody = document.getElementById('taskTableBody');
+            tbody.innerHTML = '';
+
+            for (let i = 0; i < 18; i++) {
+                let tr = document.createElement('tr');
+                if (i < data.tasks.length && data.tasks[i].desc !== "") {
+                    let task = data.tasks[i];
+
+                    let html = `
+          <td class="bold">${task.no}</td>
+          <td class="desc-col">${task.desc}</td>
+          <td><input type="text" class="inp-trans" value="${task.m}"></td>
+          <td><input type="text" class="inp-trans" value="${task.a}"></td>
+          <td><input type="text" class="inp-trans" value="${task.w}"></td>
+        `;
+                    // 31 empty date cells with clickable tick/cross
+                    for (let d = 1; d <= 31; d++) {
+                        html += `<td class="check-box" onclick="toggleCheck(this)"></td>`;
+                    }
+                    tr.innerHTML = html;
+                } else {
+                    // Empty placeholder rows to maintain height
+                    let html = `<td></td><td></td><td></td><td></td><td></td>`;
+                    for (let d = 1; d <= 31; d++) {
+                        html += `<td class="check-box" onclick="toggleCheck(this)"></td>`;
+                    }
+                    tr.innerHTML = html;
+                }
+                tbody.appendChild(tr);
+            }
+        }
+
+        // Load default on start
+        window.onload = function () { loadProcess(); };
+    </script>
+
+
+<script src="cb-pdf.js?v=1a9152d0"></script>
+
+<script>
+/* MES Control Board: fit-to-width zoom requested by the page around this frame. */
+(function () {
+  var ok = window.CSS && CSS.supports && CSS.supports("zoom", "0.5");
+  window.addEventListener("message", function (e) {
+    if (e.source !== window.parent || !e.data || e.data.type !== "cb-zoom" || !ok) return;
+    var z = Number(e.data.zoom) || 1;
+    document.documentElement.style.zoom = (z === 1) ? "" : String(z);
+    try { window.parent.postMessage({ type: "cb-zoom-ok", zoom: z }, "*"); } catch (x) {}
+  });
+})();
+</script>
+
+<script>
+/* MES Control Board: line / month dropdowns (lines posted in by the Control Board). */
+(function () {
+  var CFG = {"title": "Standard Work Daily Check Sheet", "four": false};
+  var MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+  function norm(t) { return String(t || "").replace(/\s+/g, " ").trim().toUpperCase(); }
+  function field(re) {
+    var tds = document.querySelectorAll("td");
+    for (var i = 0; i < tds.length; i++) {
+      if (!re.test(norm(tds[i].textContent))) continue;
+      var nx = tds[i].nextElementSibling;
+      return tds[i].querySelector("input") || (nx && nx.querySelector("input")) || null;
+    }
+    return null;
+  }
+  var f = {};
+  if (CFG.four) {
+    var hi = document.querySelectorAll("#tbody4M tr:nth-child(2) input.header-input");
+    f = { line: hi[0], month: hi[1], year: hi[2] };
+  } else {
+    f = { line: field(/^LINE( NAME)? ?:-?$/), month: field(/^MONTH ?:-?$/) };
+  }
+  if (!f.line && !f.month) return;
+  var css = document.createElement("style");
+  css.textContent = "select.cb-sel{background:transparent;cursor:pointer;outline:none;padding:0 15px 0 6px;box-sizing:border-box;" +
+    "max-width:100%;-webkit-appearance:none;-moz-appearance:none;appearance:none;background-image:url(data:image/svg+xml;base64,PHN2ZyB4bWxucz0naHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmcnIHdpZHRoPScxMCcgaGVpZ2h0PSc2JyB2aWV3Qm94PScwIDAgMTAgNic+PHBhdGggZD0nTTEgMWw0IDQgNC00JyBmaWxsPSdub25lJyBzdHJva2U9JyMxMTEnIHN0cm9rZS13aWR0aD0nMS42JyBzdHJva2UtbGluZWNhcD0ncm91bmQnIHN0cm9rZS1saW5lam9pbj0ncm91bmQnLz48L3N2Zz4=);background-repeat:no-repeat;background-position:right 3px center;background-size:10px 6px}select.cb-sel:focus{background-color:#fff9c4}select.cb-sel::-ms-expand{display:none}" +
+    "@media print{select.cb-sel{background-image:none}}";
+  document.head.appendChild(css);
+  // a dropdown in place of the text box: same font, as wide as the cell allows
+  function toSelect(input) {
+    if (!input) return null;
+    var cs = getComputedStyle(input), td = input.parentNode, sel = document.createElement("select");
+    var room = td.getBoundingClientRect().right - input.getBoundingClientRect().left - 6;
+    sel.className = "cb-sel";
+    sel.style.cssText = "font-family:" + cs.fontFamily + ";font-size:" + cs.fontSize + ";font-weight:" + cs.fontWeight +
+      ";color:" + cs.color + ";width:" + Math.max(input.offsetWidth, Math.floor(room)) + "px;height:" +
+      Math.max(22, input.offsetHeight) + "px;border:none;border-bottom:" + cs.borderBottomWidth + " " +
+      cs.borderBottomStyle + " " + cs.borderBottomColor + ";text-align:" + cs.textAlign + ";text-align-last:" + cs.textAlign;
+    td.replaceChild(sel, input);
+    return sel;
+  }
+  var lineSel = toSelect(f.line), monthSel = toSelect(f.month), yearSel = toSelect(f.year);
+  var now = new Date(), Y = now.getFullYear(), M = now.getMonth();
+  function two(n) { return (n < 10 ? "0" : "") + n; }
+  if (monthSel && yearSel) {
+    monthSel.innerHTML = MONTHS.map(function (m, i) { return '<option value="' + two(i + 1) + '">' + m + "</option>"; }).join("");
+    yearSel.innerHTML = [Y, Y - 1].map(function (y) { return '<option value="' + y + '">' + y + "</option>"; }).join("");
+    monthSel.value = two(M + 1); yearSel.value = String(Y);
+  } else if (monthSel) {
+    var h = "";
+    for (var yy = Y; yy >= Y - 1; yy--) for (var mm = 11; mm >= 0; mm--)
+      h += '<option value="' + yy + "-" + two(mm + 1) + '">' + MONTHS[mm] + " " + yy + "</option>";
+    monthSel.innerHTML = h; monthSel.value = Y + "-" + two(M + 1);
+  }
+  if (lineSel) lineSel.innerHTML = '<option value="">Select line</option>';
+  function month() {
+    if (monthSel && yearSel) return yearSel.value + "-" + monthSel.value;
+    return monthSel ? monthSel.value : "";
+  }
+  function setMonth(ym) {
+    if (!ym || !/^\d{4}-\d{2}$/.test(ym)) return;
+    if (monthSel && yearSel) {
+      if (![].some.call(yearSel.options, function (o) { return o.value === ym.slice(0, 4); }))
+        yearSel.insertAdjacentHTML("beforeend", '<option value="' + ym.slice(0, 4) + '">' + ym.slice(0, 4) + "</option>");
+      yearSel.value = ym.slice(0, 4); monthSel.value = ym.slice(5, 7);
+    } else if (monthSel) {
+      if (![].some.call(monthSel.options, function (o) { return o.value === ym; }))
+        monthSel.insertAdjacentHTML("beforeend", '<option value="' + ym + '">' + MONTHS[+ym.slice(5, 7) - 1] + " " + ym.slice(0, 4) + "</option>");
+      monthSel.value = ym;
+    }
+  }
+  function sel() { return { line_id: lineSel ? lineSel.value : "", month: month() }; }
+  function tell() { try { window.parent.postMessage({ type: "cb-select", line_id: sel().line_id, month: sel().month }, "*"); } catch (x) {} }
+  // 2026-11-26: a name longer than its box (e.g. TWO_UA_GEAR_LIFT) is drawn a little smaller
+  // (down to 65 %) so it is never cut off; the PDF copies the size.
+  var selFitBox = document.createElement("span");
+  selFitBox.style.cssText = "position:absolute;left:-9999px;top:0;visibility:hidden;white-space:pre";
+  function selFit(s) {
+    if (!s) return;
+    if (!s.getAttribute("data-fs")) s.setAttribute("data-fs", getComputedStyle(s).fontSize);
+    var base = parseFloat(s.getAttribute("data-fs")) || 14, o = s.options[s.selectedIndex];
+    s.style.fontSize = base + "px";
+    if (!o || !o.text || !s.parentNode) return;
+    var cs = getComputedStyle(s);
+    selFitBox.style.fontFamily = cs.fontFamily; selFitBox.style.fontWeight = cs.fontWeight; selFitBox.style.fontSize = base + "px";
+    selFitBox.style.letterSpacing = cs.letterSpacing; selFitBox.textContent = o.text;
+    s.parentNode.appendChild(selFitBox);
+    var w = selFitBox.offsetWidth, room = s.clientWidth - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0) - 2;
+    s.parentNode.removeChild(selFitBox);
+    if (w > room && room > 20) s.style.fontSize = Math.max(Math.round(base * 0.65), Math.floor(base * room / w)) + "px";
+  }
+  function fitAll() { [lineSel, monthSel, yearSel].forEach(selFit); }
+  [lineSel, monthSel, yearSel].forEach(function (s) { if (s) s.addEventListener("change", function () { selFit(s); tell(); }); });
+  function buildLine(lines, pick) {
+    if (!lineSel) return;
+    var keep = pick != null ? String(pick) : lineSel.value, zone = null;
+    var html = '<option value="">Select line</option>';
+    lines.forEach(function (l) {
+      var z = l.zone_name || "No zone";
+      if (z !== zone) { html += (zone === null ? "" : "</optgroup>") + '<optgroup label="' + z.replace(/"/g, "&quot;") + '">'; zone = z; }
+      html += '<option value="' + l.line_id + '">' + String(l.line_name || "").replace(/</g, "&lt;") + "</option>";
+    });
+    lineSel.innerHTML = html + (zone === null ? "" : "</optgroup>");
+    lineSel.value = keep;
+    if (lineSel.value !== keep) lineSel.value = "";
+  }
+  // status note in the toolbar (screen only, like the toolbar)
+  var bar = document.querySelector(".toolbar > div"), note = document.createElement("span");
+  note.style.cssText = "margin-left:14px;font-size:12px;font-weight:600;color:#475569";
+  if (bar) bar.appendChild(note);
+  window.cbNote = function (t) { note.textContent = t || ""; };
+  window.addEventListener("message", function (e) {
+    if (e.source !== window.parent || !e.data || e.data.type !== "cb-data") return;
+    buildLine(Array.isArray(e.data.lines) ? e.data.lines : [], e.data.line_id);
+    setMonth(e.data.month);
+    fitAll();
+    if (typeof window.cbOnData === "function") window.cbOnData(e.data, sel());
+  });
+  // Save PDF file name: "<sheet> - <line> - <Mon YYYY>"
+  window.cbPdfName = function () {
+    var ln = lineSel && lineSel.value ? lineSel.options[lineSel.selectedIndex].text : "";
+    var m = month(), mo = /^\d{4}-\d{2}$/.test(m) ? MONTHS[+m.slice(5, 7) - 1] + " " + m.slice(0, 4) : "";
+    return [CFG.title, window.cbTitleExtra || "", ln, mo].filter(Boolean).join(" - ");
+  };
+})();
+</script>
+
+<script>
+/* MES Control Board: Standard Work Daily Check Sheet — one process at a time.
+   Each process keeps its own entries: the rows, TOTAL, OPERATOR NAME and
+   VERIFIED BY boxes get ids with the process in them (saved by id), and a
+   change of process asks for the saved entries again. */
+(function () {
+  var orig = window.loadProcess, dd = document.getElementById("processDropdown");
+  if (typeof orig !== "function" || !dd) return;
+  var TOT = ["totalManual", "totalAuto", "totalWalk"], MAW = "maw";
+  var tot = TOT.map(function (id) { return document.getElementById(id); });
+  window.loadProcess = function () {
+    if (typeof window.cbCellsFlush === "function") window.cbCellsFlush();
+    tot.forEach(function (el, i) { if (el) el.id = TOT[i]; });
+    orig();
+    var p = dd.value;
+    [].forEach.call(document.querySelectorAll("#taskTableBody tr"), function (tr, r) {
+      var c = tr.children;
+      for (var j = 0; j < c.length; j++) {
+        if (j >= 2 && j <= 4) { var inp = c[j].querySelector("input"); if (inp) inp.id = p + "-r" + r + "-" + MAW[j - 2]; }
+        else if (j >= 5) c[j].id = p + "-r" + r + "-d" + (j - 4);
+      }
+    });
+    tot.forEach(function (el, i) { if (el) el.id = p + "-tot-" + MAW[i]; });
+    var rows = document.querySelectorAll("tfoot tr");
+    ["tot", "op", "vf"].forEach(function (nm, ri) {
+      var tr = rows[ri];
+      if (!tr) return;
+      var ins = tr.querySelectorAll("input"), off = ri === 0 ? 3 : 0;
+      for (var k = off; k < ins.length; k++) { ins[k].value = ""; ins[k].id = p + "-" + nm + "-d" + (k - off + 1); }
+    });
+    window.cbTitleExtra = dd.options[dd.selectedIndex] ? dd.options[dd.selectedIndex].text : "";
+    if (typeof window.cbCellsReapply === "function") window.cbCellsReapply();
+  };
+})();
+</script>
+
+<script>
+/* MES Control Board: auto-save what the user types or clicks (2026-11-12).
+   Every input / text box / editable text / click mark of the sheet is keyed (its
+   id, else its position) and, a moment after the user changes it, posted to the
+   Control Board ("cb-cells-save"), which saves it for the sheet's line and
+   period.  Saved entries come back as "cb-cells" and are put in again after
+   every MES fill.  Values MES fills itself (read-only boxes) are never sent, and
+   only the box the user changed is saved (no formula or MES values).
+   2026-11-13 (operator): only TODAY can be entered.  The Control Board sends the
+   line's production day ("today"), the day each saved value was entered ("set")
+   and the period; the sheet says which day a box belongs to (window.cbDateOf:
+   "YYYY-MM-DD", "W:<from>:<to>" for a weekly box, "" for the whole period,
+   "X" never).  Everything else is locked (read-only, clicks blocked); today's
+   boxes get an orange frame on screen (not in the PDF). */
+(function () {
+  if (window.__cbCells) return;
+  window.__cbCells = true;
+  var SKIP = ".toolbar, .no-print, .cb-hov, .cb-tip, .cb-xrow, .cb-mesadm";   // 2026-12-21: + Defect sheet extra rows, Track Record admin boxes
+  var applying = false, canSave = false, scope = "", dirty = {}, timer = null, seq = 0, pend = {}, retry = {};
+  var base = {}, init = null, applied = {};
+  var mine = {};                            // 2026-12-07: {key: {v, t}} our own last saved value, kept 90 s
+  var curInfo = null;                       // 2026-12-07: the info MES sent with the cells (5S, Q Chart)
+  var today = "", setOn = {}, open = true, P = {}, noteAt = 0, admin = false;
+  var reopen = [];                          // 2026-11-28: rejected weeks [[from, to]], open again
+  // 2026-12-01 (operator): Safety Chart - today's box opens 5 min before the night shift (or its OT)
+  // ends.  opensAt = local time (ms) it opens, from the Control Board; 0 = no hold.
+  var opensAt = 0, opensWhy = "", openTimer = null;
+  function skip(el) { return !!(el.closest && el.closest(SKIP)); }
+  function isForm(el) { return /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName); }
+  function isEdit(el) {
+    if (el.hasAttribute && el.hasAttribute("data-cb-ce")) return true;      // ours, locked for now
+    var a = el.getAttribute && el.getAttribute("contenteditable");
+    if (a === "" || a === "true") { el.setAttribute("data-cb-ce", "1"); return true; }
+    return false;
+  }
+  var lcss = document.createElement("style");
+  lcss.textContent = "[data-cb-lock]{cursor:not-allowed!important}" +
+    "[data-cb-lock]:focus{background:transparent!important;outline:none!important}" +
+    ".cb-today.cb-screen{outline:2px solid #f59e0b!important;outline-offset:-2px}";
+  document.head.appendChild(lcss);
+  function two(n) { return (n < 10 ? "0" : "") + n; }
+  window.cbYmd = function (y, m, d) { return y + "-" + two(m) + "-" + two(d); };
+  function dmy(iso) { return iso ? iso.slice(8, 10) + "-" + iso.slice(5, 7) + "-" + iso.slice(0, 4) : ""; }
+  function pinfo(period, kind) {
+    var p = String(period || "");
+    if (kind === "year" && /^\d{4}$/.test(p)) return { kind: kind, y: +p };
+    if (kind === "fy" && /^\d{4}-\d{2}$/.test(p)) return { kind: kind, y0: +p.slice(0, 4) };
+    if (/^\d{4}-\d{2}$/.test(p)) return { kind: "month", y: +p.slice(0, 4), m: +p.slice(5, 7) };
+    return {};
+  }
+  function dateOf(el) {
+    try { return typeof window.cbDateOf === "function" ? String(window.cbDateOf(el, P) || "") : ""; }
+    catch (err) { return "X"; }
+  }
+  function why(k, el) {                     // "" = may be changed, else the reason
+    if (!today) return "";                  // older API without the day rule: as before
+    if (!canSave) return scope ? "Saved copy: read-only" : "Pick a line in the Control Board filter to enter data";
+    var dk = dateOf(el), w = /^W:(.{10}):(.{10})$/.exec(dk);
+    if (dk === "X") return "This box cannot be filled";
+    // 2026-11-14 (operator): a future day is never filled, admin included
+    if ((/^\d{4}-\d{2}-\d{2}$/.test(dk) && dk > today) || (w && w[1] > today)) return "Future dates cannot be filled";
+    if (admin) return "";                   // admin: any earlier day too
+    // 2026-11-28 (operator): a weekly sheet rejected by the section in-charge goes back to the line
+    // leader — that week's day boxes open again until it is sent for approval again
+    if (/^\d{4}-\d{2}-\d{2}$/.test(dk) && reopen.some(function (r) { return r && r[0] <= dk && dk <= r[1]; })) return "";
+    if (!open) return "Only today's entries (" + dmy(today) + ") can be made: this sheet is for another period";
+    if (/^\d{4}-\d{2}-\d{2}$/.test(dk) && dk !== today) return "Only today's column (" + dmy(today) + ") can be changed";
+    if (opensAt && dk === today && Date.now() < opensAt) return opensWhy || "Not open yet";
+    if (w && !(w[1] <= today && today <= w[2])) return "Only the current week's box can be signed";
+    if (setOn[k] && setOn[k] < today) return "Entered on " + dmy(setOn[k]) + ": it cannot be changed";
+    return "";
+  }
+  function setLock(el, reason) {
+    var lock = !!reason;
+    if (isForm(el)) {
+      if (lock) {
+        if (!el.readOnly || el.hasAttribute("data-cb-lock")) { el.readOnly = true; el.setAttribute("data-cb-lock", reason); }
+      } else if (el.hasAttribute("data-cb-lock")) { el.removeAttribute("data-cb-lock"); el.readOnly = false; }
+      if (el.tagName === "SELECT" || /^(checkbox|radio)$/i.test(el.type || "")) el.disabled = el.hasAttribute("data-cb-lock");
+    } else if (el.hasAttribute("data-cb-ce")) {
+      el.setAttribute("contenteditable", lock ? "false" : "true");
+      if (lock) el.setAttribute("data-cb-lock", reason); else el.removeAttribute("data-cb-lock");
+    } else if (lock) el.setAttribute("data-cb-lock", reason);
+    else el.removeAttribute("data-cb-lock");
+  }
+  function lockAll() {
+    var m = keyed();
+    for (var k in m) {
+      var el = m[k], r = why(k, el), mine = !r && !!today && dateOf(el) === today && !(isForm(el) && el.readOnly);
+      setLock(el, r);
+      el.classList.toggle("cb-today", mine);
+      if (mine) el.classList.add("cb-screen");
+    }
+  }
+  function lockNote(el, text) {
+    var t = Date.now();
+    if (t - noteAt < 1500) return;
+    noteAt = t;
+    status(text || el.getAttribute("data-cb-lock") || "Locked", "error");
+  }
+  // a locked click mark does nothing; a locked box says why
+  document.addEventListener("click", function (e) {
+    var t = e.target, el = t && t.closest ? t.closest("[data-cb-lock]") : null;
+    if (!el && t && isForm(t) && t.readOnly && today && !skip(t) && !t.classList.contains("cb-rj-link")) {
+      lockNote(t, "Filled automatically: it cannot be changed");      // MES value / formula
+      return;
+    }
+    if (!el || skip(el)) return;
+    if (!isForm(el) && !el.hasAttribute("data-cb-ce")) { e.stopPropagation(); e.preventDefault(); }
+    lockNote(el);
+  }, true);
+  function keyed() {
+    var m = {}, n = 0;
+    [].forEach.call(document.querySelectorAll("input, textarea, select"), function (el) {
+      if (skip(el) || el.classList.contains("cb-sel")) return;
+      if (/^(button|submit|reset|file|hidden|image)$/i.test(el.type || "")) return;
+      if (el.id) m["#" + el.id] = el; else m["f" + (n++)] = el;
+    });
+    var e = 0;
+    [].forEach.call(document.querySelectorAll("[contenteditable]"), function (el) { if (!skip(el) && isEdit(el)) m["e" + (e++)] = el; });
+    var k = 0;
+    [].forEach.call(document.querySelectorAll("[onclick]"), function (el) {
+      if (skip(el) || /^(BUTTON|A|INPUT|SELECT|TEXTAREA)$/.test(el.tagName) || (el.closest && el.closest("button"))) return;
+      m[el.id ? "#" + el.id : "k" + (k++)] = el;
+    });
+    return m;
+  }
+  function read(el) {
+    if (isForm(el)) return /^(checkbox|radio)$/i.test(el.type || "") ? (el.checked ? "1" : "") : String(el.value == null ? "" : el.value);
+    if (isEdit(el)) return el.innerText;
+    // our screen-only marks (today's frame) are not part of the saved value
+    var c = String(el.className || "").replace(/(^|\s)cb-(today|screen)(?=\s|$)/g, " ").replace(/\s+/g, " ").trim();
+    return JSON.stringify({ c: c, s: el.getAttribute("data-state"), t: el.children.length ? null : el.textContent });
+  }
+  function write(el, v) {
+    if (isForm(el)) {
+      if (/^(checkbox|radio)$/i.test(el.type || "")) el.checked = v === "1"; else el.value = v;
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+      el.dispatchEvent(new Event("change", { bubbles: true }));
+    } else if (isEdit(el)) {
+      el.innerText = v;
+    } else {
+      try {
+        var o = JSON.parse(v);
+        el.className = o.c || "";
+        if (o.s == null) el.removeAttribute("data-state"); else el.setAttribute("data-state", o.s);
+        if (o.t != null && !el.children.length) el.textContent = o.t;
+      } catch (err) { /* not a mark */ }
+    }
+  }
+  function snap(m) { var b = {}; for (var k in m) b[k] = read(m[k]); return b; }
+  function status(text, state) {
+    try { parent.postMessage({ type: "cb-cells-status", text: text, state: state || "" }, "*"); } catch (e) { /* no parent */ }
+  }
+  function apply(cells, sc) {
+    var m = keyed();
+    if (!init) init = snap(m);
+    // 2026-12-07 (5S, operator: "kuchh right tick apne aap remove ho jate hai"): a change the user made that
+    // is not saved yet (waiting for its 600 ms save, or on its way) keeps its value AND its "before", and a
+    // copy older than the user's own last save is not put back over it.  Before, every incoming copy (the
+    // echo after each save, the minute refresh) reset "before" to what was on screen, so a tick made within
+    // ~1 s after another save looked saved and was never sent: 8-10 of 20 ticks lost at a reading pace.
+    var same = sc === scope, now = Date.now(), held = {};
+    if (same) {
+      for (var kd in dirty) held[kd] = 1;
+      for (var sq in pend) if (pend[sq]) for (var kq in pend[sq]) held[kq] = 1;
+    }
+    var shown = {};
+    applying = true;
+    try {
+      if (sc !== scope) {                  // another line / period: its typed entries go
+        for (var k0 in applied) if (!(k0 in cells) && m[k0] && init[k0] != null) {
+          if (!(isForm(m[k0]) && m[k0].readOnly && !m[k0].hasAttribute("data-cb-lock"))) write(m[k0], init[k0]);
+        }
+        dirty = {};
+      }
+      for (var k in cells) {
+        var el = m[k];
+        shown[k] = cells[k];
+        // MES has a value there (read-only, not by our lock): MES wins
+        if (!el || (isForm(el) && el.readOnly && !el.hasAttribute("data-cb-lock"))) continue;
+        if (held[k]) { shown[k] = read(el); continue; }                    // the user's change, still being saved
+        var my = same ? mine[k] : null;
+        if (my && now - my.t < 90000 && cells[k] !== my.v) { shown[k] = my.v; continue; }   // older than our save
+        if (read(el) !== cells[k]) write(el, cells[k]);
+      }
+      // 2026-12-07: a sheet may give a click mark with NOTHING saved a default (window.cbDefaults: Q Chart green
+      // on working days).  Applied here, before the "before" snapshot, so a default never counts as a change
+      // (a toolbar click would otherwise try to save every default) — only the user's own change is saved.
+      if (typeof window.cbDefaults === "function") {
+        for (var kd2 in m) {
+          if (kd2.charAt(0) !== "k" || (kd2 in cells) || held[kd2]) continue;
+          try { window.cbDefaults(m[kd2], curInfo, P); } catch (err) { /* a default never breaks the sheet */ }
+        }
+      }
+    } finally { applying = false; }
+    if (!same) mine = {};
+    scope = sc; applied = shown;
+    var before = base;
+    base = snap(keyed());
+    if (same) for (var kh in dirty) { if (kh in before) base[kh] = before[kh]; else delete base[kh]; }
+  }
+  // 2026-11-19 (SWCT sheets): after a sheet rebuilds its rows (another process)
+  window.cbCellsReapply = function () {
+    var m = keyed();
+    for (var k in m) {
+      var v = read(m[k]);
+      if (init && !(k in init)) init[k] = v;
+      if (!(k in base)) base[k] = v;
+    }
+    if (scope) { apply(applied, scope); lockAll(); }
+  };
+  // ... and sends what was typed a moment ago before it rebuilds them
+  window.cbCellsFlush = function () { clearTimeout(timer); flush(); };
+  function mark(el) {
+    if (applying || !el) return;
+    var m = keyed();
+    for (var k in m) if (m[k] === el) { dirty[k] = el; break; }
+    clearTimeout(timer); timer = setTimeout(flush, 600);
+  }
+  function markAllMarks() {                // a button changed many marks at once (all safe / reset)
+    if (applying) return;
+    var m = keyed();
+    for (var k in m) if (k.charAt(0) === "k" && read(m[k]) !== base[k]) dirty[k] = m[k];
+    clearTimeout(timer); timer = setTimeout(flush, 600);
+  }
+  // 2026-12-14 (operator, Skill Matrix: "sheet par ek save button bhi laga de"): a sheet's Save button sends every box
+  // that differs from what was last saved / loaded (a change the auto-save did not see is saved too).  Returns how many.
+  window.cbSaveAll = function () {
+    if (applying) return 0;
+    var m = keyed(), n = 0;
+    for (var k in m) {
+      var el = m[k];
+      if (!el.isConnected || (isForm(el) && el.readOnly)) continue;
+      if (read(el) !== base[k]) { dirty[k] = el; n++; }
+    }
+    clearTimeout(timer);
+    if (!n) {
+      if (canSave) status("All saved", "done");
+      else status(scope ? "Not saved: read-only" : "Not saved: pick a line in the Control Board filter", "error");
+      return 0;
+    }
+    flush();
+    return n;
+  };
+  function flush() {
+    var ch = {}, any = false;
+    for (var k in dirty) {
+      var el = dirty[k];
+      if (!el.isConnected || (isForm(el) && el.readOnly)) continue;
+      var v = read(el);
+      if (v !== base[k]) { ch[k] = v; any = true; }
+    }
+    dirty = {};
+    if (!any) return;
+    if (!canSave) { status(scope ? "Not saved: read-only" : "Not saved: pick a line in the Control Board filter", "error"); return; }
+    var s = ++seq, m2 = keyed(), dts = {};
+    for (var k3 in ch) dts[k3] = m2[k3] ? dateOf(m2[k3]) : "";
+    pend[s] = ch;
+    status("Saving…", "busy");
+    parent.postMessage({ type: "cb-cells-save", seq: s, changes: ch, dates: dts, scope: scope }, "*");
+  }
+  document.addEventListener("input", function (e) {
+    var t = e.target;
+    if (!t || skip(t)) return;
+    if (isForm(t)) mark(t);
+    else { var ce = t.closest && t.closest("[contenteditable]"); if (ce && isEdit(ce)) mark(ce); }
+  }, true);
+  document.addEventListener("change", function (e) { var t = e.target; if (t && isForm(t) && !skip(t) && !t.classList.contains("cb-sel")) mark(t); }, true);
+  document.addEventListener("click", function (e) {      // bubble phase: after the sheet's own onclick
+    var t = e.target, el = t && t.closest ? t.closest("[onclick]") : null;
+    // 2026-12-14 (operator, Skill Matrix: "auto me data save nahi ho raha hai"): the sheet's own onclick may redraw the
+    // box it is on (Skill Matrix circle: innerHTML) - the tapped node is then out of the page with no box above it, and
+    // the tap was never saved (only taps on the cell's edge were).  The box is found on the path the click took.
+    if (!el && t && t.isConnected === false && e.composedPath) {
+      var pth = e.composedPath();
+      for (var pi = 0; pi < pth.length; pi++) {
+        var pe = pth[pi];
+        if (pe && pe.nodeType === 1 && pe.hasAttribute("onclick")) { if (pe.isConnected) el = pe; break; }
+      }
+    }
+    if (!el) return;
+    // a button (toolbar too: "Mark all safe", reset) may change many marks at once
+    if (/^(BUTTON|A)$/.test(el.tagName) || el.closest("button")) { setTimeout(markAllMarks, 0); return; }
+    if (skip(el)) return;
+    mark(el);
+  });
+  // the sheet's own Clear button (removed 2026-11-13; the server refuses a clear now)
+  if (false && typeof window.clearSheet === "function") {
+    var clear0 = window.clearSheet;
+    window.clearSheet = function () {
+      var conf0 = window.confirm, said = false;
+      window.confirm = function (msg) { said = conf0.call(window, msg); return said; };
+      try { clear0.apply(this, arguments); } finally { window.confirm = conf0; }
+      if (said && canSave) {
+        var s = ++seq;
+        pend[s] = null;
+        status("Clearing…", "busy");
+        parent.postMessage({ type: "cb-cells-save", seq: s, changes: {}, clear: true, scope: scope }, "*");
+      }
+    };
+  }
+  window.addEventListener("message", function (e) {
+    var d = e.data;
+    if (!d || e.source !== window.parent) return;
+    if (d.type === "cb-cells") {
+      canSave = !!d.canSave;
+      today = /^\d{4}-\d{2}-\d{2}$/.test(d.today || "") ? d.today : "";
+      setOn = d.set || {};
+      open = d.open !== false;
+      admin = !!d.admin;
+      reopen = Array.isArray(d.reopen) ? d.reopen : [];
+      opensAt = +d.opensAt || 0;
+      opensWhy = String(d.opensWhy || "");
+      clearTimeout(openTimer);
+      if (opensAt > Date.now()) openTimer = setTimeout(lockAll, Math.min(opensAt - Date.now() + 500, 86400000));
+      P = pinfo(d.period, d.pkind);
+      curInfo = d.info || null;
+      apply(d.cells || {}, String(d.scope || ""));
+      lockAll();
+    } else if (d.type === "cb-cells-ack") {
+      var ch = pend[d.seq];
+      delete pend[d.seq];
+      if (d.ok) {
+        if (ch) for (var k in ch) { base[k] = ch[k]; applied[k] = ch[k]; if (today && String(ch[k]).trim()) setOn[k] = setOn[k] || today; mine[k] = { v: ch[k], t: Date.now() }; }
+        status("Saved", "done");
+      } else if (d.locked) {                  // the day rule said no: put the saved value back
+        status("Not saved: " + (d.error || "locked"), "error");
+        if (ch) {
+          var m1 = keyed();
+          applying = true;
+          try { for (var k1 in ch) if (m1[k1] && base[k1] != null) write(m1[k1], base[k1]); }
+          finally { applying = false; }
+          lockAll();
+        }
+      } else {
+        status("Not saved: " + (d.error || "error"), "error");
+        if (ch) {                             // try again once after 5 s
+          var m = keyed();
+          for (var k2 in ch) if (m[k2] && !retry[k2]) { retry[k2] = 1; dirty[k2] = m[k2]; }
+          clearTimeout(timer); timer = setTimeout(function () { flush(); retry = {}; }, 5000);
+        }
+      }
+    }
+  });
+})();
+</script>
+
+<script>
+(function () {
+  // tbody: No, description, MANUAL / AUTO / WALK, 31 days; TOTAL: label, 3 times,
+  // 31 days; OPERATOR NAME / VERIFIED BY: label + 31 days
+  window.cbDateOf = function (el, P) {
+    if (!P.y || !P.m) return "";
+    var dim = new Date(P.y, P.m, 0).getDate();
+    var td = el.tagName === "TD" ? el : (el.closest && el.closest("td")), tr = td && td.parentNode;
+    if (!tr || !tr.parentNode) return "";
+    // cells only: the format's own <script> tags sit inside some rows
+    var tds = [].filter.call(tr.children, function (c) { return c.tagName === "TD"; });
+    var n = tds.length, i = tds.indexOf(td), sec = tr.parentNode.tagName, d = 0;
+    if (sec === "TBODY" && i >= 5) d = i - 4;
+    else if (sec === "TFOOT" && n === 35 && i >= 4) d = i - 3;
+    else if (sec === "TFOOT" && n === 32 && i >= 1) d = i;
+    if (!d) return "";
+    return d <= dim ? cbYmd(P.y, P.m, d) : "X";
+  };
+})();
+</script>
+
+<style>
+.cb-sw-mes{display:flex;align-items:center;justify-content:center;gap:1px;width:100%;height:100%;min-height:30px;overflow:hidden}
+.cb-sw-op{display:block;writing-mode:vertical-rl;transform:rotate(180deg);font-size:8px;line-height:1;font-weight:700;white-space:nowrap;color:#0b3d91}
+.cb-sw-sign{display:block;max-width:100%;max-height:30px;margin:0 auto;object-fit:contain}
+.cb-sw-lead{display:block;font-size:7px;line-height:1.05;text-align:center;word-break:break-word}
+</style>
+<script>
+(function () {
+  var dd = document.getElementById("processDropdown");
+  if (!dd) return;
+  var info = null, orig = {};
+  [].forEach.call(dd.options, function (o) { orig[o.value] = o.text; });
+  function relabel() {
+    var lb = (info && info.labels) || {};
+    [].forEach.call(dd.options, function (o, i) {
+      var t = lb[o.value], want = t ? (i + 1) + ". " + t : orig[o.value];
+      if (o.text !== want) o.text = want;
+    });
+    window.cbTitleExtra = dd.options[dd.selectedIndex] ? dd.options[dd.selectedIndex].text : "";
+  }
+  function footRow(re) {
+    var rows = document.querySelectorAll("tfoot tr");
+    for (var i = 0; i < rows.length; i++) {
+      var c = rows[i].children[0];
+      if (c && re.test(c.textContent || "")) return rows[i];
+    }
+    return null;
+  }
+  function paint() {
+    var p = dd.value, days = (info && info.days && info.days[p]) || {}, sg = (info && info.signs) || {};
+    [[footRow(/^\s*OPERATOR NAME/i), "op"], [footRow(/^\s*VERIFIED BY/i), "vf"]].forEach(function (x) {
+      var tr = x[0];
+      if (!tr) return;
+      var ins = tr.querySelectorAll("input");
+      for (var d = 1; d <= 31; d++) {
+        var inp = ins[ins.length - 31 + d - 1];
+        if (!inp) continue;
+        var td = inp.parentNode, old = td.querySelector(".cb-sw-mes");
+        if (old) old.remove();
+        var e = days[String(d)], box = null, s;
+        if (e && x[1] === "op" && e.op) {
+          // the first name, written upwards (the day box is narrow); the full name(s) on hover
+          box = document.createElement("span");
+          String(e.op).split(" / ").forEach(function (nm) {
+            var t = document.createElement("span");
+            t.className = "cb-sw-op"; t.textContent = nm.split(" ")[0];
+            box.appendChild(t);
+          });
+          box.title = e.op + " (Shift Allocation, " + e.sh + " shift)";
+        } else if (e && x[1] === "vf" && e.lid && (s = sg[e.lid]) && (s.image || s.name)) {
+          box = document.createElement("span");
+          box.title = (s.name || "") + " (line leader, " + e.sh + " shift)";
+          if (s.image) {
+            var img = document.createElement("img");
+            img.className = "cb-sw-sign"; img.alt = s.name || ""; img.src = s.image;
+            box.appendChild(img);
+          } else {
+            var n = document.createElement("span");
+            n.className = "cb-sw-lead"; n.textContent = s.name;
+            box.appendChild(n);
+          }
+        }
+        if (box) {
+          box.className = "cb-sw-mes"; box.setAttribute("data-cb-mes", "1");
+          td.appendChild(box); inp.style.display = "none";
+          [].forEach.call(box.querySelectorAll(".cb-sw-op"), function (t) {      // a long name: smaller, down to 5 px
+            var h = td.clientHeight - 4, fs = 8;
+            while (h > 0 && fs > 5 && t.getBoundingClientRect().height > h * (td.getBoundingClientRect().height / td.clientHeight || 1)) {
+              fs -= 0.5; t.style.fontSize = fs + "px";
+            }
+          });
+        } else inp.style.display = "";
+      }
+    });
+  }
+  var prev = window.loadProcess;
+  if (typeof prev === "function") {
+    window.loadProcess = function () { var r = prev.apply(this, arguments); relabel(); paint(); return r; };
+  }
+  window.addEventListener("message", function (e) {
+    var d = e.data;
+    if (!d || e.source !== window.parent || d.type !== "cb-cells") return;
+    info = (d.info && d.info.swct) || null;
+    relabel(); paint();
+  });
+})();
+</script>
+</body>
+
+</html>

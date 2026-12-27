@@ -7,7 +7,8 @@
 #   (2026-07-22 ~06:30) left the code+data disks unmounted, the ARP
 #   pin gone, and the DB "unreachable".  This script fixes all of
 #   that at every boot, BEFORE any login:
-#     1. mount BOTH disks by UUID at their usual /run/media paths
+#     1. mount the code, data and spare disks by UUID at their usual
+#        /run/media paths (spare = Bin Filling recordings, 2026-11-20)
 #     2. pin ARP for the DB host to the REAL DB's MAC (beats the
 #        192.168.30.10 impostor conflict)
 #     3. wait for the DB, then launch the full stack as 'server'
@@ -22,6 +23,13 @@ CODE_UUID="5b4e6f01-4c04-4bc3-b34e-b0df376c067f"
 DATA_UUID="3ad0fece-b7bc-48b1-8f24-d21bb5153735"
 CODE_MNT="/run/media/server/$CODE_UUID"
 DATA_MNT="/run/media/server/$DATA_UUID"
+# 2026-11-20 — third 24 TB disk (sdb).  Bin Filling recordings live on it
+# (station/logs/recordings and yca/logs/recordings are links into
+# $SPARE_MNT/bin-filling).  It was only ever mounted by hand, so it is mounted
+# here at every boot like the other two.
+SPARE_UUID="3d64f83c-4b58-4a71-ba79-a662b90d027a"
+SPARE_MNT="/run/media/server/$SPARE_UUID"
+BF_DIR="/home/server/Bin-Filling"
 # 2026-07-25 — derive the NIC holding the box's 192.168.30.x IP (the DB-subnet
 # link) at RUNTIME.  The interface name has drifted across boots
 # (ens2f3 -> eno1np0 -> ens2f1) and eno1np0 is currently DOWN (no carrier),
@@ -39,8 +47,8 @@ log(){ echo "[$(date '+%F %T')] $*" | tee -a "$LOG" 2>/dev/null; }
 
 log "=== eol_boot start ==="
 
-# 1. Mount both disks by UUID (idempotent) ----------------------
-for pair in "$CODE_UUID|$CODE_MNT" "$DATA_UUID|$DATA_MNT"; do
+# 1. Mount the disks by UUID (idempotent) -----------------------
+for pair in "$CODE_UUID|$CODE_MNT" "$DATA_UUID|$DATA_MNT" "$SPARE_UUID|$SPARE_MNT"; do
   uuid="${pair%%|*}"; mnt="${pair#*|}"
   if mountpoint -q "$mnt"; then
     log "already mounted: $mnt"
@@ -50,6 +58,28 @@ for pair in "$CODE_UUID|$CODE_MNT" "$DATA_UUID|$DATA_MNT"; do
     else log "[WARN] mount failed for UUID=$uuid"; fi
   fi
 done
+
+# 1b. Bin Filling must never lose its recording to a missing disk ---------
+# If the spare disk did not mount, a recordings link would point nowhere and
+# the recorder could not write.  Put the link aside and give the recorder a
+# local folder instead, so counting carries on; the files already on the
+# spare disk are not touched (merge them back by hand once it mounts).
+bf_recordings_fallback(){
+  local d L
+  mountpoint -q "$SPARE_MNT" && return 0
+  for d in station yca; do
+    L="$BF_DIR/$d/logs/recordings"
+    if [[ -L "$L" && ! -d "$L/" ]]; then
+      if mv -T "$L" "$L.spare-offline-$(date +%Y%m%d_%H%M%S)" \
+         && install -d -o "$RUN_USER" -g "$RUN_USER" "$L"; then
+        log "[WARN] spare disk not mounted — Bin Filling $d recordings go to the local folder $L for now"
+      else
+        log "[WARN] spare disk not mounted and the local fallback for $L failed"
+      fi
+    fi
+  done
+}
+bf_recordings_fallback
 
 # 2. Wait for the factory NIC to carry its IP (netplan) ---------
 for i in $(seq 1 30); do

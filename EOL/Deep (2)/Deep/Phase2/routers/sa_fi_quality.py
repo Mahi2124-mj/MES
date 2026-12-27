@@ -134,7 +134,8 @@ def _seat_slider_lines(cur, line_id: Optional[int] = None) -> List[Dict[str, Any
                sa.sa_ok_bit, sa.sa_ng_bit,
                sa.sa_enabled
           FROM mes_lines l
-          JOIN mes_zones z ON z.id = l.zone_id
+          -- 2026-11-25: feature zone (YWD_SS sits in zone YWD, still a Seat Slider line)
+          JOIN mes_zones z ON z.id = COALESCE(l.feature_zone_id, l.zone_id)
           LEFT JOIN LATERAL (
                SELECT p.* FROM mes_plc_configs p
                 WHERE p.line_id = l.id AND p.parent_plc_id IS NULL

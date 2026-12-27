@@ -35,6 +35,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
 from database import get_conn, dict_cursor
+import maint_master
 
 
 router = APIRouter(prefix="/api/cms-sync", tags=["cms-sync"])
@@ -171,7 +172,11 @@ def upsert_machine(body: MachineUpsert, request: Request):
             raise HTTPException(404, f"Line {body.line_id} not found")
 
         if body.id is None:
-            # ── INSERT ────────────────────────────────────────────────
+            # 16-Nov-2026: machines are added in MES Admin, picked from the
+            # maintenance machine master (zone → line → machine no.).
+            raise HTTPException(422, "Add the machine in MES Admin → Lines → Machines: it is picked "
+                                     "from the maintenance machine master.")
+            # ── INSERT (no longer reached) ─────────────────────────────
             cur.execute("""
                 INSERT INTO mes_plc_configs
                     (line_id, machine_name, plc_ip, plc_port, protocol,
@@ -197,6 +202,10 @@ def upsert_machine(body: MachineUpsert, request: Request):
         cur.execute("SELECT id FROM mes_plc_configs WHERE id = %s", (body.id,))
         if not cur.fetchone():
             raise HTTPException(404, f"Machine {body.id} not found")
+        # 16-Nov-2026: the name follows the maintenance-master machine no.; a
+        # name typed in the CMS is ignored (and a move to another line must
+        # match the number's master line).
+        _no, _tag, m_name = maint_master.machine_identity(cur, body.line_id, None, None, body.id)
         conn.cursor().execute("""
             UPDATE mes_plc_configs SET
                 line_id             = %s,
@@ -219,7 +228,7 @@ def upsert_machine(body: MachineUpsert, request: Request):
                 machine_seq         = %s,
                 updated_at          = NOW()
              WHERE id = %s
-        """, (body.line_id, body.machine_name, body.plc_ip, body.plc_port,
+        """, (body.line_id, m_name, body.plc_ip, body.plc_port,
               body.protocol, body.ok_bit_address, body.ng_bit_address,
               body.status_address, body.model_address,
               body.sensor_ok_address, body.process_seq_address,

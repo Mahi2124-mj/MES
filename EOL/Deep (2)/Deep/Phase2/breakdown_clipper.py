@@ -180,7 +180,8 @@ def load_cameras(mconn, econn):
     mc.execute("SELECT column_name FROM information_schema.columns "
                "WHERE table_name = 'maintenance_machines' AND column_name IN ('plc_ip', 'ip')")
     _ipc = "plc_ip" if "plc_ip" in {r[0] for r in mc.fetchall()} else "ip"
-    mc.execute(f"SELECT machine_no, line_name, machine_name, {_ipc} FROM maintenance_machines "
+    import maint_compat                   # 25-Nov-2026: zone_name / line_name -> zone / line
+    mc.execute(f"SELECT machine_no, line_name, machine_name, {_ipc} FROM {maint_compat.src(mconn, 'maintenance_machines')} "
                "WHERE is_active IS NOT FALSE")
     machines = mc.fetchall()
     ec = econn.cursor()

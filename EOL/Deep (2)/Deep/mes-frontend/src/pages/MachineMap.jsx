@@ -11,6 +11,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useAuth } from "../context/AuthContext";
 import { api } from "../api/client";
 import PageTopbar from "../components/PageTopbar";
+import ZoneSelect from "../components/ZoneSelect";   // 25-Dec-2026: one zone = picked + fixed
 
 const STATUS = {
   "Matched":       { c: "#15803d", cd: "#4ade80", bg: "#dcfce7", tip: "Same PLC IP, same name" },
@@ -168,7 +169,7 @@ export default function MachineMap() {
         <input value={q} onChange={e => setQ(e.target.value)}
                placeholder="Search name, machine no., line, IP"
                style={{ ...inp, minWidth: 240, flex: "1 1 240px", maxWidth: 380 }} />
-        <select value={zone} onChange={e => setZone(e.target.value)} style={inp}>
+        <ZoneSelect value={zone} onChange={e => setZone(e.target.value)} style={inp}>
           <option value="">All zones</option>
           <optgroup label="MES zones">
             {zones.mes.map(z => <option key={"mes" + z} value={"mes:" + z}>{z}</option>)}
@@ -176,11 +177,11 @@ export default function MachineMap() {
           <optgroup label="Maintenance zones">
             {zones.mm.map(z => <option key={"mm" + z} value={"mm:" + z}>{z}</option>)}
           </optgroup>
-        </select>
+        </ZoneSelect>
         <button onClick={load} disabled={busy} style={{ ...inp, cursor: "pointer", fontWeight: 700 }}>
           {busy ? "Loading…" : "Refresh"}
         </button>
-        <button onClick={exportCsv} disabled={!shown.length} style={{ ...inp, cursor: "pointer", fontWeight: 700 }}>
+        <button data-export onClick={exportCsv} disabled={!shown.length} style={{ ...inp, cursor: "pointer", fontWeight: 700 }}>
           Export CSV
         </button>
         <span style={{ marginLeft: "auto", fontSize: 12.5, color: sub }}>{shown.length} rows</span>

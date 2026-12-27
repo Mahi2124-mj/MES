@@ -185,7 +185,7 @@ def pm_status_for_line(
         line_name = (lrow or {}).get("line_name") or "Unknown line"
 
         cur.execute(
-            "SELECT id, machine_name, machine_seq FROM mes_plc_configs "
+            "SELECT id, machine_name, machine_seq, NULLIF(TRIM(machine_no), '') AS machine_no FROM mes_plc_configs "
             "WHERE line_id = %s ORDER BY COALESCE(machine_seq, 9999), id",
             (line_id,))
         machines = [dict(r) for r in (cur.fetchall() or [])]
@@ -209,7 +209,15 @@ def pm_status_for_line(
     for p in plan_rows:
         p["_tok"] = _tokens(p.get("machine_name"))
 
-    def _match(machine_name: str):
+    # 16-Nov-2026: the plan's machine_code is the maintenance machine no., which
+    # every MES machine now carries — that match comes first, names after.
+    by_code = {}
+    for p in plan_rows:
+        by_code.setdefault((p.get("machine_code") or "").strip().upper(), p)
+
+    def _match(machine_name: str, machine_no=None):
+        if machine_no and machine_no.strip().upper() in by_code:
+            return by_code[machine_no.strip().upper()]
         """Best plan row for a MES machine name.
 
         Exact/prefix first (cheap and unambiguous), then token overlap for the
@@ -234,7 +242,7 @@ def pm_status_for_line(
 
     out = []
     for m in machines:
-        p = _match(m["machine_name"])
+        p = _match(m["machine_name"], m.get("machine_no"))
         if not p:
             out.append({
                 "machine_id":   m["id"],

@@ -29,6 +29,7 @@ from datetime import date, datetime, timedelta, time as _time
 from typing import Optional
 import re
 import io
+from time import monotonic as _mono
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
@@ -63,6 +64,60 @@ def _ensure_table() -> None:
             )
         """)
         conn.commit()
+
+
+# ── SHIFT CLOSED status for the boards (2026-11-30) ────────────────────
+# Operator: "shift gap me isko Shift Closed show kar agar shift compile page se
+# shift close ki hai, agar nahi ki toh running hi dikhe".  Between shifts the
+# boards keep showing the shift that just ended (wallboard.
+# _hold_last_production_shift); once that shift is closed here, its status reads
+# SHIFT CLOSED instead of the last live status.  Read-only, cached briefly
+# because the boards poll every few seconds.
+SHIFT_CLOSED_STATUS = "SHIFT CLOSED"
+_CLOSED_TTL_S = 15.0
+_closed_cache: dict = {}
+
+
+def shift_closed_info(conn, line_id, record_date, shift_name):
+    """{closed_at, closed_by} when this production shift (or its OT) was closed
+    on Shift Compile, else None.  Never raises, never aborts the caller's
+    transaction (savepoint)."""
+    sn = str(shift_name or "").strip().upper()
+    if not line_id or not record_date or not sn or sn.startswith(("GAP", "UNKNOWN")):
+        return None
+    rd = str(record_date)[:10]
+    key = (int(line_id), rd, sn)
+    now = _mono()
+    hit = _closed_cache.get(key)
+    if hit and now - hit[0] < _CLOSED_TTL_S:
+        return hit[1]
+    info = None
+    cur = conn.cursor()
+    try:
+        cur.execute("SAVEPOINT _sc_closed")
+        cur.execute("""SELECT closed_at, closed_by FROM mes_shift_compile
+                        WHERE line_id = %s AND record_date = %s AND shift_name = ANY(%s)
+                        ORDER BY closed_at LIMIT 1""",
+                    (int(line_id), rd, [sn, sn + "_OT"]))
+        row = cur.fetchone()
+        cur.execute("RELEASE SAVEPOINT _sc_closed")
+        if row:
+            row = list(row.values()) if isinstance(row, dict) else row
+            info = {"closed_at": row[0].isoformat() if row[0] else None,
+                    "closed_by": row[1]}
+    except Exception:
+        try:
+            cur.execute("ROLLBACK TO SAVEPOINT _sc_closed")
+            cur.execute("RELEASE SAVEPOINT _sc_closed")
+        except Exception:
+            pass
+        return None                      # a failed read is not cached
+    finally:
+        cur.close()
+    if len(_closed_cache) > 2000:
+        _closed_cache.clear()
+    _closed_cache[key] = (now, info)
+    return info
 
 
 # ── helpers ────────────────────────────────────────────────────────────
@@ -117,8 +172,15 @@ def _four_m_pending(cur, line_id: int, rec_date: date, shift_name: str) -> list:
     Each rule follows its switch in Admin → Alarm Permission."""
     try:
         from routers.control_board_4m import pending_4m, pending_ops
-        return ([dict(p, sheet=p.get("sheet") or "4m-change") for p in pending_4m(cur, line_id, rec_date, shift_name)]
-                + pending_ops(cur, line_id, rec_date, shift_name))
+        out = ([dict(p, sheet=p.get("sheet") or "4m-change") for p in pending_4m(cur, line_id, rec_date, shift_name)]
+               + pending_ops(cur, line_id, rec_date, shift_name))
+        # 2026-11-17: Change Information Note (new / training / other-line operator), Part A open
+        try:
+            from routers.control_board_cin import pending_cin
+            out += pending_cin(cur, line_id, rec_date, shift_name)
+        except Exception as e:
+            print(f"[shift-compile] CIN check skipped: {str(e)[:120]}", flush=True)
+        return out
     except Exception as e:
         print(f"[shift-compile] 4M check skipped: {str(e)[:120]}", flush=True)
         return []
@@ -431,6 +493,15 @@ def detail(line_id: int = Query(...),
         except Exception:
             pass
 
+        _run_info = None
+        if sh_type != "ot":
+            try:
+                from routers.shift_runs import context_safe as _sr_context
+                _rcx = _sr_context(cur, line_id, rec_date, base_shift)
+                _run_info = _rcx.summary() if _rcx is not None else None
+            except Exception as _rix:
+                print(f"[shift-compile] run info skipped: {_rix}")
+
         # hourly breakdown with per-slot losses + operator comments — reuse the
         # Hourly Report engine so the numbers match that report exactly.
         hourly = []
@@ -487,6 +558,13 @@ def detail(line_id: int = Query(...),
                 "current_model_name": prod.get("current_model_name"),
             }
 
+        # 2026-12-01: the shift's plan covers the run time only when the line stopped part of it
+        if _run_info and prod.get("shift_plan"):
+            _rm, _sm = float(_run_info.get("run_minutes") or 0), float(_run_info.get("stopped_minutes") or 0)
+            if _rm + _sm > 0:
+                prod["shift_plan_full"] = prod["shift_plan"]
+                prod["shift_plan"] = int(round(float(prod["shift_plan"]) * _rm / (_rm + _sm)))
+
         # ── Losses summary — the shift's loss totals by category (minutes) ──
         losses = {}
         try:
@@ -508,7 +586,8 @@ def detail(line_id: int = Query(...),
                           "material":  _mn("loss_material_seconds"),
                           "setup":     _mn("loss_setup_seconds"),
                           "change_over": _mn("loss_change_over_seconds"),
-                          "others":    _mn("loss_others_seconds")}
+                          "others":    _mn("loss_others_seconds"),
+                          "power":     0.0}          # 3-Dec: plant power cut (from the breakup below)
                 # same buckets as the Dashboard (andon + parts-based speed),
                 # taken from the OEE step above when it ran
                 if _disp and _disp.get("losses"):
@@ -521,7 +600,7 @@ def detail(line_id: int = Query(...),
                 # andon button's time (2026-10-06 — same rule as the Dashboard).
                 else:
                   try:
-                    from routers.andon import (andon_line_set, andon_loss_detail,
+                    from routers.andon import (andon_line_set, andon_loss_detail, ANDON_NONBD,
                                                SHIFT_START_SETUP_S, _norm as _an)
                     if _an(ln["line_name"]) in andon_line_set():
                         cur.execute("""SELECT start_time, end_time,
@@ -540,7 +619,7 @@ def detail(line_id: int = Query(...),
                                 setup_until=_ws + timedelta(seconds=SHIFT_START_SETUP_S))
                             losses["breakdown"] = round(_al["breakdown"] / 60.0, 1)
                             losses["speed"] = round(max(0.0, losses["speed"] - _moved / 60.0), 1)
-                            for _k in ("quality", "setup", "material", "others"):
+                            for _k in ANDON_NONBD:         # 2026-12-12: + change over (Model Setup)
                                 losses[_k] = round(losses[_k] + _al[_k] / 60.0, 1)
                   except Exception:
                     pass
@@ -674,11 +753,23 @@ def detail(line_id: int = Query(...),
         try:
             _ctlog3 = (ln.get("db_table_name") or "") + "_ct_log"
             if ct_buckets and _TABLE_RE.match(_ctlog3):
+                # 2026-12-07 — judge each cycle against the CT of the model that made it, as the
+                # dashboard does (YWD-SS INNER 23 s / OUTER 14.4 s, routers/model_timeline.py);
+                # the line's one CT turned every INNER cycle into "over target".  Lines without
+                # a model timeline keep target_ct.
+                _thr, _tp = "%s", [target_ct]
+                try:
+                    from routers.model_timeline import has_timeline as _has_tl, ideal_expr as _ideal_expr
+                    if _has_tl(cur, line_id):
+                        _thr, _tp = _ideal_expr("t.ts", int(line_id), float(target_ct)), []
+                except Exception:
+                    _thr, _tp = "%s", [target_ct]
+                from routers.model_timeline import over_sql as _over_sql   # 2026-12-18: + 0.1 s from 18-12
                 cur.execute(f"""SELECT COUNT(*) AS n
-                                  FROM {_ctlog3}
-                                 WHERE record_date=%s AND shift_name=%s
-                                   AND ct_value IS NOT NULL AND ct_value > %s""",
-                            (rec_date, base_shift, target_ct))
+                                  FROM {_ctlog3} t
+                                 WHERE t.record_date=%s AND t.shift_name=%s
+                                   AND t.ct_value IS NOT NULL AND {_over_sql('t.ct_value', _thr, 't.record_date')}""",
+                            [rec_date, base_shift] + _tp)
                 over_target = int((cur.fetchone() or {}).get("n") or 0)
         except Exception as _ote:
             print(f"[shift-compile] over-target count failed: {_ote}")
@@ -694,6 +785,8 @@ def detail(line_id: int = Query(...),
             "target_ct": target_ct,
             "hourly": hourly,
             "losses": losses,
+            # 2026-12-01: stopped periods + run time (routers/shift_runs); None = ran in full
+            "run": _run_info,
             "breakdowns": breakdowns,
             "alarms": alarms,
             "alarm_summary": alarm_summary,
@@ -789,6 +882,18 @@ def close_shift(body: CloseBody, user=Depends(get_current_user)):
             (body.line_id, rec_date, body.shift_name,
              user.get("username"), sched_end, on_time, body.note))
         row = cur.fetchone()
+        # 2026-12-01 (operator): a close while the shift is still running = the line STOPPED
+        # there (routers/shift_runs) — calculations use the run time; parts again reopen it.
+        stopped = False
+        if row:
+            try:
+                cur.execute("SAVEPOINT _sr_stop")
+                from routers.shift_runs import record_stop
+                stopped = record_stop(cur, body.line_id, rec_date, _sn, row["closed_at"], user.get("username"))
+                cur.execute("RELEASE SAVEPOINT _sr_stop")
+            except Exception as _sx:
+                cur.execute("ROLLBACK TO SAVEPOINT _sr_stop")
+                print(f"[shift-compile] stop not recorded: {str(_sx)[:160]}", flush=True)
         conn.commit()
         # 2026-09-15 — on a NEW successful close, drop a "Shift compile successful"
         # notification into the line team's Inbox (/my-escalations).
@@ -819,7 +924,8 @@ def close_shift(body: CloseBody, user=Depends(get_current_user)):
     return {"ok": True, "already": False,
             "closed_by": row["closed_by"],
             "closed_at": row["closed_at"].isoformat(),
-            "on_time": row["on_time"]}
+            "on_time": row["on_time"],
+            "stopped": stopped}
 
 
 class ReopenBody(BaseModel):
@@ -841,6 +947,15 @@ def reopen_shift(body: ReopenBody, user=Depends(get_current_user)):
                         WHERE line_id=%s AND record_date=%s AND shift_name=%s""",
                     (body.line_id, rec_date, body.shift_name))
         n = cur.rowcount
+        # 2026-12-01: undoing the close also undoes its stop (it was never a real stop)
+        try:
+            cur.execute("SAVEPOINT _sr_void")
+            from routers.shift_runs import void_open
+            void_open(cur, body.line_id, rec_date, body.shift_name, user.get("username"))
+            cur.execute("RELEASE SAVEPOINT _sr_void")
+        except Exception as _vx:
+            cur.execute("ROLLBACK TO SAVEPOINT _sr_void")
+            print(f"[shift-compile] stop not voided: {str(_vx)[:160]}", flush=True)
         conn.commit()
     return {"ok": True, "reopened": n}
 
@@ -875,10 +990,12 @@ def toggle_line_ot(body: OTBody, user=Depends(get_current_user)):
             raise HTTPException(400, "OT applies only to a production shift")
         if body.enable:
             cur.execute("""UPDATE mes_shift_configs
-                              SET ot_enabled=true, ot_end_time=%s,
+                              SET ot_enabled=true, ot_end_time=COALESCE(%s, ot_end_time),
                                   ot_plan=COALESCE(%s, ot_plan)
                             WHERE line_id=%s AND shift_name=%s""",
                         (body.ot_end_time or None, body.ot_plan, body.line_id, base))
+            # 2026-12-10: an empty end time keeps the set OT end (06:20 / 18:20) - it was wiped to NULL and the
+            # collector fell back to a 1-hour OT (YRA_RC 2-Dec B: OT parts after 04:15 filed as GAP)
             cur.execute("UPDATE mes_lines SET ot_active_shift=%s, updated_at=NOW() "
                         "WHERE id=%s", (base, body.line_id))
         else:
@@ -1250,7 +1367,8 @@ _ZONE_LOSSES = (("breakdown", "Breakdown", "loss_breakdown_seconds"),
 # row, which would hide the biggest loss of the day — so it is charged its
 # planned working minutes (pro-rated while that shift is still running).
 _NOT_RUN = ("not_run", "Planned, not run")
-_ZONE_LOSS_LABEL = dict([(k, lab) for k, lab, _c in _ZONE_LOSSES] + [_NOT_RUN])
+_ZONE_LOSS_LABEL = dict([(k, lab) for k, lab, _c in _ZONE_LOSSES] + [_NOT_RUN]
+                        + [("power", "Power cut")])     # 2026-12-03: from the breakup, no row column
 
 
 def _andon_intervals_by_line(norm_names, start_dt, end_dt):
@@ -1268,11 +1386,12 @@ def _andon_intervals_by_line(norm_names, start_dt, end_dt):
         norm_sql = "UPPER(REGEXP_REPLACE(COALESCE(line,''),'[^A-Za-z0-9]','','g'))"
         norm_names = _expand_keys(norm_names)   # + andon spellings (LOOPPIPE1 …)
         out = {}
+        import maint_compat               # 25-Nov-2026: andon_history lost zone / line
         with _maint_conn() as mconn:
             mcur = mconn.cursor()
             mcur.execute(f"""
                 SELECT {norm_sql}, started_at, COALESCE(ended_at, LOCALTIMESTAMP)
-                  FROM andon_history
+                  FROM {maint_compat.src(mconn, "andon_history")}
                  WHERE display_name = ANY(%s) AND {norm_sql} = ANY(%s)
                    AND started_at < %s AND COALESCE(ended_at, LOCALTIMESTAMP) > %s
                 UNION ALL
@@ -1284,7 +1403,9 @@ def _andon_intervals_by_line(norm_names, start_dt, end_dt):
                  BREAKDOWN_CALL_TYPES, list(norm_names), end_dt))
             for n, a, b in mcur.fetchall():
                 if a and b and b > a:
-                    out.setdefault(ANDON_LINE_ALIAS.get(n, n), []).append((a, b))
+                    # under the box name (= MES name since 16-Nov) and the old alias
+                    for k in {n, ANDON_LINE_ALIAS.get(n, n)}:
+                        out.setdefault(k, []).append((a, b))
         return out
     except Exception as exc:
         print(f"[shift-compile] zone summary andon read failed: {exc}")
@@ -1441,6 +1562,8 @@ def _zone_summary(cur, user, d0, d1, shift, zone_only, zone_id, lids):
                 if _d and _d.get("losses"):
                     for k, _lab, col in _ZONE_LOSSES:
                         loss[k] = loss.get(k, 0.0) + float(_d["losses"].get(k, r[col]) or 0)
+                    if _d["losses"].get("power"):                   # 3-Dec: plant power cut
+                        loss["power"] = loss.get("power", 0.0) + float(_d["losses"]["power"] or 0)
                     continue
                 for k, _lab, col in _ZONE_LOSSES:
                     loss[k] = loss.get(k, 0.0) + float(r[col] or 0)

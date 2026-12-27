@@ -11,6 +11,7 @@
 import { useEffect, useState } from "react";
 import { api } from "../api/client";
 import { useAuth } from "../context/AuthContext";
+import { fmtDateTime } from "../utils/dateFmt";
 
 const card = { background: "#fff", border: "1px solid #e2e8f0", borderRadius: 14, padding: "18px 20px", marginBottom: 16, boxShadow: "0 1px 3px rgba(0,0,0,.04)" };
 const lbl  = { fontSize: 12.5, fontWeight: 700, color: "#334155", marginBottom: 4 };
@@ -119,7 +120,7 @@ export default function TimerConfigPage({ toast, readOnly = false }) {
           {saving ? "Saving…" : "Save settings"}
         </button>
       )}
-      {cfg.updated_by && <div style={{ ...hint, marginTop: 10 }}>Last saved by {cfg.updated_by}{cfg.updated_at ? ` · ${new Date(cfg.updated_at).toLocaleString()}` : ""}</div>}
+      {cfg.updated_by && <div style={{ ...hint, marginTop: 10 }}>Last saved by {cfg.updated_by}{cfg.updated_at ? ` · ${fmtDateTime(cfg.updated_at, { sec: true })}` : ""}</div>}
     </div>
   );
 }

@@ -89,6 +89,16 @@
         });
       }).then(function (cv) {
         cv = trim(cv, Math.round(3 * scale));
+        // 2026-12-21 (operator): a sheet marked <html data-cb-page="a3-landscape"> (Defect Recording)
+        // is printed on a real A3 landscape page: fitted inside 5 mm margins, centred
+        if (doc.documentElement.getAttribute("data-cb-page") === "a3-landscape") {
+          var M = 5, s3 = Math.min((A3.w - 2 * M) / cv.width, (A3.h - 2 * M) / cv.height);
+          var iw = cv.width * s3, ih = cv.height * s3;
+          var pdf3 = new window.jspdf.jsPDF({ orientation: "landscape", unit: "mm", format: "a3", compress: true });
+          pdf3.setProperties({ title: title || "Control Board", creator: "TBDI MES Control Board" });
+          pdf3.addImage(cv.toDataURL("image/jpeg", 0.92), "JPEG", (A3.w - iw) / 2, (A3.h - ih) / 2, iw, ih);
+          return pdf3.output("arraybuffer");
+        }
         var fitL = Math.min(A3.w / cv.width, A3.h / cv.height);     // mm per px, landscape A3
         var fitP = Math.min(A3.h / cv.width, A3.w / cv.height);     // portrait A3
         var s = Math.max(fitL, fitP);

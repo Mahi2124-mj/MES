@@ -1,7 +1,9 @@
+import TrashIcon from "../components/TrashIcon";
 import { useState, useEffect } from "react";
 import { useAuth } from "../context/AuthContext";
 import { api } from "../api/client";
 import AIAssistant from "../components/AIAssistant";
+import { LanRefreshSlot } from "../components/LanRefresh";
 
 function PasswordStrength({ password }) {
   const checks = [
@@ -106,8 +108,126 @@ function Toast({ msg, type, onClose }) {
   );
 }
 
+// ── 2026-11-20 (operator): "koi bhi file ya sheet delete karne par password
+// mangna chahiye and password setting option setting page me de dena" ────────
+// One delete password for every delete in the MES (routers/delete_guard.py).
+// Admin only; their own login password confirms a change.
+// 2026-11-26 (operator): "Standard data tab me enter hone ke liye password laga de
+// aur setting me uska password option rakh dena" — the same card, second config:
+// the Standard Data page password (routers/page_lock.py).
+const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+const DELETE_PW = {
+  base: "/api/delete-guard", noun: "delete password", title: "Delete Password",
+  icon: <span data-delete="icon" style={{ fontSize: 18, display: "inline-flex" }}><TrashIcon /></span>,
+  note: "Every delete in the MES (any file, sheet or record, for every login) asks for this password. Removing an operator from the Shift Allocation pool does not.",
+  setTail: "every delete now asks for it", offAsk: "Turn the delete password off? Deletes will no longer ask for it.",
+  offChip: "OFF · deletes do not ask",
+};
+const STD_DATA_PW = {
+  base: "/api/page-lock/standard-data", noun: "Standard Data password", title: "Standard Data Password",
+  icon: <span aria-hidden="true" style={{ fontSize: 18 }}>🔒</span>,
+  note: "Opening Admin → Production Panel → Standard Data asks for this password, every time, for every login (admin too). Saving or deleting there needs it as well.",
+  setTail: "the Standard Data tab now asks for it", offAsk: "Turn the Standard Data password off? The tab will open without it.",
+  offChip: "OFF · the tab opens without a password",
+};
+// 2026-12-03 (operator): HRMS Attendance is password-protected too; a 3-character password is allowed.
+const HRMS_PW = {
+  base: "/api/page-lock/hrms-attendance", noun: "HRMS Attendance password", title: "HRMS Attendance Password",
+  icon: <span aria-hidden="true" style={{ fontSize: 18 }}>🔒</span>, minLen: 3,
+  note: "Opening Production → HRMS Attendance asks for this password, every time, for every login (admin too). Until it is set, only admins can open the page.",
+  setTail: "HRMS Attendance now asks for it", offAsk: "Turn the HRMS Attendance password off? Only admins will be able to open the page.",
+  offChip: "OFF · only admins can open the page",
+};
+function PasswordSettingCard({ token, theme, showToast, cfg }) {
+  const [st, setSt] = useState(null);
+  const [login, setLogin] = useState("");
+  const [nw, setNw] = useState("");
+  const [con, setCon] = useState("");
+  const [busy, setBusy] = useState(false);
+  const load = () => api.get(`${cfg.base}/status`, token)
+    .then(setSt).catch(() => setSt({ error: true }));
+  useEffect(() => { load(); }, []);   // eslint-disable-line react-hooks/exhaustive-deps
+  const when = (iso) => {
+    if (!iso) return "";
+    const d = new Date(iso);
+    const p = (n) => String(n).padStart(2, "0");
+    return `${p(d.getDate())}-${p(d.getMonth() + 1)}-${d.getFullYear()} ${p(d.getHours())}:${p(d.getMinutes())}`;
+  };
+  const minLen = cfg.minLen || 4;
+  const can = login && nw.length >= minLen && nw === con && !busy;
+  const save = async () => {
+    if (!can) return;
+    setBusy(true);
+    try {
+      await api.put(`${cfg.base}/password`, { login_password: login, new_password: nw }, token);
+      showToast(st && st.enabled ? `${cap(cfg.noun)} changed ✓` : `${cap(cfg.noun)} set ✓ — ${cfg.setTail}`);
+      setLogin(""); setNw(""); setCon(""); load();
+    } catch (e) { showToast(e.message || "Could not save", "err"); }
+    finally { setBusy(false); }
+  };
+  const off = async () => {
+    if (!login) return showToast("Enter your login password first", "err");
+    if (!window.confirm(cfg.offAsk)) return;
+    setBusy(true);
+    try {
+      await api.post(`${cfg.base}/off`, { login_password: login }, token);
+      showToast(`${cap(cfg.noun)} turned off`);
+      setLogin(""); setNw(""); setCon(""); load();
+    } catch (e) { showToast(e.message || "Could not turn it off", "err"); }
+    finally { setBusy(false); }
+  };
+  const on = st && st.enabled;
+  return (
+    <div style={{ background: "#fff", border: "1px solid #e2e8f0", borderRadius: 14, padding: 28,
+                  boxShadow: "0 1px 3px rgba(0,0,0,0.05)", marginTop: 20 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 20, paddingBottom: 16,
+                    borderBottom: "1px solid #f1f5f9", flexWrap: "wrap" }}>
+        {cfg.icon}
+        <div style={{ flex: "1 1 260px" }}>
+          <div style={{ fontSize: 15, fontWeight: 700, color: "#0f172a" }}>{cfg.title}</div>
+          <div style={{ fontSize: 12, color: "#94a3b8", marginTop: 2 }}>{cfg.note}</div>
+        </div>
+        <span style={{ fontSize: 12, fontWeight: 700, borderRadius: 99, padding: "4px 12px",
+                       background: on ? "rgba(22,163,74,0.08)" : "rgba(217,119,6,0.08)",
+                       border: `1px solid ${on ? "rgba(22,163,74,0.25)" : "rgba(217,119,6,0.25)"}`,
+                       color: on ? "#16a34a" : "#d97706" }}>
+          {!st ? "…" : st.error ? "Status not available" : on ? `ON · set by ${st.set_by || "admin"} ${when(st.set_at)}` : cfg.offChip}
+        </span>
+      </div>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: "0 16px" }}>
+        <Field label="Your login password" type="password" value={login} onChange={setLogin} placeholder="Confirms it is you" />
+        <Field label={on ? `New ${cfg.noun}` : cap(cfg.noun)} type="password" value={nw} onChange={setNw} placeholder={`At least ${minLen} characters`} />
+        <Field label={`Confirm ${cfg.noun}`} type="password" value={con} onChange={setCon} placeholder="Type it again" />
+      </div>
+      {nw && con && nw !== con && (
+        <div style={{ marginBottom: 14, fontSize: 12, fontWeight: 600, color: "#dc2626" }}>✗ The two {cfg.noun}s do not match</div>
+      )}
+      <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+        <button onClick={save} disabled={!can}
+                style={{ padding: "11px 22px", border: "none", borderRadius: 10, fontSize: 14, fontWeight: 700,
+                         fontFamily: "'Barlow', sans-serif", cursor: can ? "pointer" : "not-allowed",
+                         background: can ? `linear-gradient(135deg, ${theme.accentDark}, ${theme.accent})` : "#f1f5f9",
+                         color: can ? "#fff" : "#94a3b8" }}>
+          {busy ? "Saving…" : on ? `Change ${cfg.noun}` : `Set ${cfg.noun}`}
+        </button>
+        {on && (
+          <button onClick={off} disabled={busy}
+                  style={{ padding: "11px 18px", borderRadius: 10, fontSize: 14, fontWeight: 700,
+                           fontFamily: "'Barlow', sans-serif", cursor: busy ? "not-allowed" : "pointer",
+                           background: "#fff", color: "#b91c1c", border: "1px solid #fecaca" }}>
+            Turn off
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// 2026-11-27 (operator): "theme ka button setting se bahar nikal kar main menu me inbox ke neeche rakh
+// de" — Theme is now in the menu under Inbox (components/SlideNav.jsx → ThemePopup.jsx).
+
 export default function Settings() {
-  
+
   const { token, user, theme } = useAuth();
   const username = user?.username || "User";
   const role     = user?.role     || "operator";
@@ -184,6 +304,10 @@ export default function Settings() {
             pointerEvents:"none",
             }}>
             Account <span style={{ color: theme.accent }}>Settings</span>
+          </div>
+          {/* 2026-11-22 — LAN app: Refresh here, in the header (renders nothing on the website), right-aligned in the bar */}
+          <div style={{ marginLeft: "auto", display: "flex", alignItems: "center", position: "relative", zIndex: 1 }}>
+            <LanRefreshSlot />
           </div>
         </div>
 
@@ -355,6 +479,13 @@ export default function Settings() {
               </div>
             </div>
           </div>
+          {(role === "admin" || role === "plant_head") && (
+            <>
+              <PasswordSettingCard token={token} theme={theme} showToast={showToast} cfg={DELETE_PW} />
+              <PasswordSettingCard token={token} theme={theme} showToast={showToast} cfg={STD_DATA_PW} />
+              <PasswordSettingCard token={token} theme={theme} showToast={showToast} cfg={HRMS_PW} />
+            </>
+          )}
         </div>
       </div>
 

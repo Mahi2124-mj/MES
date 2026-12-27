@@ -6,15 +6,26 @@ import VideoProgressBar from "../components/VideoProgressBar";
 import PartTrace from "./PartTrace";
 import PeffDetails from "../components/PeffDetails";
 import CycleTimeStudy from "../components/CycleTimeStudy";
+import OldBreakdownSlipTab from "../components/OldBreakdownSlip";   // 2026-12-22 — old paper slip, view only
 import BreakdownSlipView from "../components/BreakdownSlipPaper";
 import { downloadSlipPdf, MAINT_SRC } from "../components/breakdownSlipPdf";
 import { useAuth } from "../context/AuthContext";
 import { LanRefreshSlot } from "../components/LanRefresh";
 import LineSelect from "../components/LineSelect";
+import DateInput from "../components/DateInput";
+import TrashIcon from "../components/TrashIcon";
+import { isOverCt, ctLimit } from "../utils/ctTolerance";   // 2026-12-18: over target = CT above ideal + 0.1 s
+import ZoneSelect from "../components/ZoneSelect";   // 25-Dec-2026: one zone = picked + fixed
 // 2026-11-12 — saved Control Board sheets (monthly) + Line Rejection (daily);
 // loaded only when one of those tabs opens (it pulls in the Control Board).
 const BoardSheetHistory = lazy(() => import("./HistoricalBoard").then(m => ({ default: m.BoardSheetHistory })));
 const RejectionHistory = lazy(() => import("./HistoricalBoard").then(m => ({ default: m.RejectionHistory })));
+const CellSheetHistory = lazy(() => import("./HistoricalBoard").then(m => ({ default: m.CellSheetHistory })));
+const SkillMatrixHistory = lazy(() => import("./HistoricalBoard").then(m => ({ default: m.SkillMatrixHistory })));   // 12-Dec
+const RobotTeachLog = lazy(() => import("../components/RobotTeachLog"));   // 12-Dec: robot teach count + biometric
+const CinHistory = lazy(() => import("./HistoricalBoard").then(m => ({ default: m.CinHistory })));
+const OjtHistory = lazy(() => import("./HistoricalBoard").then(m => ({ default: m.OjtHistory })));
+const HourlySheetHistory = lazy(() => import("./HistoricalBoard").then(m => ({ default: m.HourlySheetHistory })));
 
 const api = axios.create({ baseURL: "" });
 api.interceptors.request.use(cfg => {
@@ -60,6 +71,7 @@ const LOSS_CATS = [
   { key:"change_over", label:"C/O",       color:"#06b6d4" },
   { key:"speed",       label:"Speed",     color:"#3b82f6" },
   { key:"others",      label:"Others",    color:"#8b5cf6" },
+  { key:"power",       label:"Power cut", color:"#ec4899" },   // 2026-12-03: plant power cut
 ];
 
 // ── Process History Panel ───────────────────────────────────
@@ -129,7 +141,7 @@ function ProcessHistoryPanel({ row }) {
                       <td style={{ ...cellMono, padding:"2px 6px", color:"#64748b", width:50 }}>#{s.cycle_seq}</td>
                       <td style={{ ...cellMono, padding:"2px 6px", color:"#0f172a" }}>{fmt(s.ts_start)} → {fmt(s.ts_end)}</td>
                       <td style={{ ...cellMono, padding:"2px 6px", fontWeight:800,
-                                   color: s.ct_seconds > (row.ideal_ct || 15) ? "#dc2626" : "#16a34a",
+                                   color: isOverCt(s.ct_seconds, row.ideal_ct || 15, s.record_date || row.record_date) ? "#dc2626" : "#16a34a",
                                    textAlign:"right" }}>
                         {Number(s.ct_seconds).toFixed(2)}s
                       </td>
@@ -274,7 +286,8 @@ function PartSearch({ zones: zonesProp }) {
 
   const playVideo = async (row) => {
     const jwt = sessionStorage.getItem("mes_token") || "";
-    const cycQs = `date=${row.record_date}&shift=${encodeURIComponent(row.shift_name)}&cycle_seq=${row.cycle_seq}&token=${encodeURIComponent(jwt)}`;
+    const cycQs = `date=${row.record_date}&shift=${encodeURIComponent(row.shift_name)}&cycle_seq=${row.cycle_seq}` +
+      (row.ts ? `&ts=${encodeURIComponent(row.ts)}` : "") + `&token=${encodeURIComponent(jwt)}`;
     // 2026-06-01 — Per-cycle ARCHIVE clip FIRST.  The standalone archiver
     // saves a tight per-cycle MP4 (D:\VideoArchive) that survives the
     // shift-boundary TS wipe, so YESTERDAY's exact cycle still plays —
@@ -310,7 +323,7 @@ function PartSearch({ zones: zonesProp }) {
     <>
       {/* Search controls */}
       <div className="filter-card">
-        <div className="filter-grid" style={{gridTemplateColumns:"1fr 1fr 1fr 1fr 1fr"}}>
+        <div className="filter-grid fg-fixed" style={{gridTemplateColumns:"repeat(5, minmax(0, 1fr))"}}>
           <div className="ff" style={{gridColumn:"1/-1"}}>
             <label>Part ID</label>
             <input value={code} onChange={e=>setCode(e.target.value)}
@@ -327,11 +340,11 @@ function PartSearch({ zones: zonesProp }) {
           </div>
           <div className="ff">
             <label>From</label>
-            <input type="date" value={dateFrom} onChange={e=>setDateFrom(e.target.value)}/>
+            <DateInput value={dateFrom} onChange={e=>setDateFrom(e.target.value)}/>
           </div>
           <div className="ff">
             <label>To</label>
-            <input type="date" value={dateTo} onChange={e=>setDateTo(e.target.value)}
+            <DateInput value={dateTo} onChange={e=>setDateTo(e.target.value)}
               max={new Date().toISOString().slice(0,10)}/>
           </div>
           <div className="ff" style={{justifyContent:"flex-end"}}>
@@ -369,7 +382,7 @@ function PartSearch({ zones: zonesProp }) {
                   </tr></thead>
                   <tbody>
                     {results.map((r,i) => {
-                      const over = r.ct_value > r.ideal_ct;
+                      const over = r.ideal_ct != null && isOverCt(r.ct_value, r.ideal_ct, r.record_date);
                       const isOpen = expandedIdx.has(i);
                       const subN = (r.sub_cycles || []).length;
                       const pyN  = (r.py_events  || []).length;
@@ -508,6 +521,8 @@ function LossesTab() {
   const [data, setData]   = useState(null);
   const [busy, setBusy]   = useState(false);
   const [err, setErr]     = useState("");
+  // 2026-12-10 (operator) — a clicked loss figure: {line_id, line, date, shift, kind} -> LossDetailModal
+  const [detail, setDetail] = useState(null);
 
   const hms = (s) => {
     s = Math.max(0, Math.round(s || 0));
@@ -562,21 +577,22 @@ function LossesTab() {
     <div style={{ display: "grid", gap: 14 }}>
       <div style={{ display: "flex", gap: 10, alignItems: "flex-end", flexWrap: "wrap" }}>
         <label style={{ fontSize: 12, color: "#475569" }}>From<br />
-          <input type="date" value={from} onChange={e => setFrom(e.target.value)} style={inp} /></label>
+          <DateInput value={from} onChange={e => setFrom(e.target.value)} style={inp} /></label>
         <label style={{ fontSize: 12, color: "#475569" }}>To<br />
-          <input type="date" value={to} onChange={e => setTo(e.target.value)} style={inp} /></label>
+          <DateInput value={to} onChange={e => setTo(e.target.value)} style={inp} /></label>
         <label style={{ fontSize: 12, color: "#475569" }}>Shift<br />
           <select value={shift} onChange={e => setShift(e.target.value)} style={inp}>
             <option value="ALL">All shifts</option><option value="A">A</option><option value="B">B</option>
           </select></label>
         <label style={{ fontSize: 12, color: "#475569" }}>Zone<br />
-          <select value={zone} onChange={e => { setZone(e.target.value); setLineId(""); }} style={inp}>
+          <ZoneSelect allValue="ALL" value={zone} onChange={e => { setZone(e.target.value); setLineId(""); }} style={inp}>
             <option value="ALL">All zones</option>
             {(data?.zones || []).map(z => <option key={z} value={z}>{z}</option>)}
-          </select></label>
+          </ZoneSelect></label>
         <label style={{ fontSize: 12, color: "#475569" }}>Line<br />
-          <select value={lineId} onChange={e => setLineId(e.target.value)} style={inp}>
-            <option value="">All lines</option>
+          <select value={lineId} onChange={e => setLineId(e.target.value)} style={inp}
+                  disabled={zone === "ALL"} title={zone === "ALL" ? "Pick a zone first" : ""}>
+            <option value="">{zone === "ALL" ? "All lines (pick a zone)" : "All lines"}</option>
             {(data?.lines || [])
               .filter(l => zone === "ALL" || l.zone === zone)
               .map(l => <option key={l.id} value={l.id}>{l.line_name}</option>)}
@@ -584,7 +600,7 @@ function LossesTab() {
         <button onClick={load} disabled={busy}
                 style={{ ...inp, background: "#1e40af", color: "#fff", border: "none", fontWeight: 700,
                          cursor: busy ? "default" : "pointer" }}>{busy ? "Loading…" : "Show"}</button>
-        <button onClick={download} disabled={busy || !data?.rows?.length}
+        <button data-export onClick={download} disabled={busy || !data?.rows?.length}
                 style={{ ...inp, background: "#15803d", color: "#fff", border: "none", fontWeight: 700,
                          cursor: (busy || !data?.rows?.length) ? "default" : "pointer",
                          opacity: (busy || !data?.rows?.length) ? 0.5 : 1 }}>⬇ Excel</button>
@@ -628,7 +644,11 @@ function LossesTab() {
                   <td style={td}>{r.date}</td>
                   <td style={td}>{r.shift}</td>
                   {data.kinds.map(k => (
-                    <td key={k} style={{ ...tdR, color: r.losses[k] ? "#0f172a" : "#cbd5e1" }}>
+                    <td key={k}
+                        onClick={r.losses[k] ? () => setDetail({ line_id: r.line_id, line: r.line, date: r.date, shift: r.shift, kind: k }) : undefined}
+                        title={r.losses[k] ? `Click: every ${k.toLowerCase()} period of ${r.line} with its time and details` : ""}
+                        style={{ ...tdR, color: r.losses[k] ? "#1d4ed8" : "#cbd5e1",
+                                 ...(r.losses[k] ? { cursor: "pointer", textDecoration: "underline dotted", textUnderlineOffset: 3, fontWeight: 600 } : {}) }}>
                       {r.losses[k] ? hms(r.losses[k]) : "—"}</td>))}
                   <td style={{ ...tdR, fontWeight: 800 }}>{hms(r.total_seconds)}</td>
                 </tr>))}
@@ -636,6 +656,224 @@ function LossesTab() {
           </table>
         </div>
       </>)}
+      {detail && <LossDetailModal {...detail} onClose={() => setDetail(null)} />}
+    </div>);
+}
+
+// ── Loss detail (Losses tab → click a figure) ──────────────────
+// 2026-12-10 (operator: "historical data me losses par click karne par uski puri summary with time and other
+// details tabular format — kitne aur kis time ki slip bani hai, kiski nahi, aur other losses ka full detail").
+// GET /api/reports/loss-detail: the andon calls of that loss (window, open time, line lost, machine, slip or
+// why none), the PLC's own periods, and the hour-by-hour split (Speed: plan / OK / short per hour).  Read-only.
+function LossDetailModal({ line_id, line, date, shift, kind, onClose }) {
+  const [d, setD] = useState(null);
+  const [err, setErr] = useState("");
+  const [slip, setSlip] = useState(null);
+  useEffect(() => {
+    let stop = false;
+    const jwt = sessionStorage.getItem("mes_token") || "";
+    const qs = new URLSearchParams({ line_id: String(line_id), date, shift, kind });
+    fetch(`/api/reports/loss-detail?${qs}`, { headers: { Authorization: `Bearer ${jwt}` } })
+      .then(async r => { if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || `HTTP ${r.status}`); return r.json(); })
+      .then(x => { if (!stop) setD(x); })
+      .catch(e => { if (!stop) setErr(e.message || String(e)); });
+    return () => { stop = true; };
+  }, [line_id, date, shift, kind]);
+  useEffect(() => {
+    const k = e => { if (e.key === "Escape" && !slip) onClose(); };
+    window.addEventListener("keydown", k); return () => window.removeEventListener("keydown", k);
+  }, [onClose, slip]);
+  const dur = (s) => {
+    const t = Math.max(0, Math.round(s || 0)), h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), x = t % 60;
+    return h ? `${h}h ${String(m).padStart(2, "0")}m ${String(x).padStart(2, "0")}s` : m ? `${m}m ${String(x).padStart(2, "0")}s` : `${x}s`;
+  };
+  const clk = (iso) => (iso ? String(iso).slice(11, 19) : "");
+  const dmy = (iso) => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso || "")); return m ? `${m[3]}-${m[2]}-${m[1]}` : (iso || ""); };
+  const C = { breakdown: "#dc2626", quality: "#ea580c", setup: "#65a30d", material: "#ca8a04", change_over: "#0891b2", speed: "#2563eb", others: "#7c3aed" };
+  const DEPT = { MAINTENANCE: "#dc2626", TOOLROOM: "#db2777", QUALITY_ISSUE: "#ea580c", MODEL_SETUP: "#2563eb", MATERIAL_WAIT: "#ca8a04", OTHER_LOSS: "#7c3aed" };
+  const key = d?.key || "";
+  const col = C[key] || "#0f172a";
+  const calls = (d && d.calls && Array.isArray(d.calls.calls)) ? d.calls.calls : null;
+  const cs = (d && d.calls && d.calls.summary) || {};
+  const isBd = key === "breakdown";
+  const thr = (d && d.calls && d.calls.slip_threshold_min) || {};
+  const thrTxt = thr.Maintenance != null && thr.Toolroom != null && thr.Maintenance !== thr.Toolroom
+    ? `Maintenance ${thr.Maintenance} min, Toolroom ${thr.Toolroom} min` : `${thr.Maintenance ?? 5} min`;
+  const th = { padding: "7px 9px", textAlign: "left", fontSize: 11, fontWeight: 700, color: "#475569", whiteSpace: "nowrap",
+               borderBottom: "1px solid #e2e8f0", background: "#f8fafc", position: "sticky", top: 0, zIndex: 1 };
+  const thR = { ...th, textAlign: "right" };
+  const td = { padding: "7px 9px", fontSize: 12.5, borderBottom: "1px solid #f1f5f9", verticalAlign: "top" };
+  const tdR = { ...td, textAlign: "right", fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" };
+  const tot = { ...td, fontWeight: 800, background: "#f1f5f9" };
+  const chip = (label, val, color) => (
+    <div style={{ border: "1px solid #e2e8f0", borderRadius: 10, padding: "7px 12px", minWidth: 110 }}>
+      <div style={{ fontSize: 11, color: "#64748b", fontWeight: 600 }}>{label}</div>
+      <div style={{ fontSize: 17, fontWeight: 800, color: color || "#0f172a" }}>{val}</div>
+    </div>);
+  const sec = (title, sub) => (
+    <div style={{ margin: "14px 0 6px" }}>
+      <div style={{ fontSize: 13, fontWeight: 800, color: "#0f172a" }}>{title}</div>
+      {sub && <div style={{ fontSize: 11.5, color: "#64748b", marginTop: 2 }}>{sub}</div>}
+    </div>);
+  const slipCell = (c) => {
+    const s = c.slip;
+    if (c.slip_state === "yes" && s) return (
+      <div style={{ display: "flex", flexDirection: "column", gap: 3, alignItems: "flex-start" }}>
+        <span style={{ fontWeight: 800, color: "#15803d" }}>Yes · Slip #{s.id}</span>
+        <span style={{ fontSize: 11.5, fontWeight: 700, color: s.stage === "COMPLETED" ? "#15803d" : "#b45309" }}>{s.stage_label}</span>
+        <button onClick={() => setSlip({ src: s.src, id: s.id, stage: s.stage, stage_label: s.stage_label, dept: s.dept })}
+                style={{ padding: "2px 9px", fontSize: 11, fontWeight: 700, cursor: "pointer", background: "#1d4ed8", color: "#fff", border: "none", borderRadius: 5 }}>
+          View slip</button>
+      </div>);
+    if (c.slip_state === "open") return <span style={{ fontWeight: 700, color: "#1d4ed8" }}>Call still open</span>;
+    if (c.slip_state === "missing") return <span style={{ fontWeight: 700, color: "#b45309" }}>No slip found (open {dur(c.full_s)})</span>;
+    return <span style={{ fontWeight: 700, color: "#475569" }}>No<span style={{ fontWeight: 500, color: "#64748b" }}> — closed in {dur(c.full_s)} (under {c.slip_threshold_min} min)</span></span>;
+  };
+  const detailCell = (c) => {
+    const s = c.slip;
+    const rows = (s ? [["Problem", s.problem], ["Observed", s.observed], ["Action", s.action]] : [["Remark", c.remark], ["Action", c.action]])
+      .filter(([, v]) => (v || "").trim());
+    return rows.length ? rows.map(([k, v]) => <div key={k} style={{ lineHeight: 1.35 }}><span style={{ color: "#64748b", fontWeight: 700 }}>{k}: </span>{v}</div>)
+                       : <span style={{ color: "#cbd5e1" }}>—</span>;
+  };
+  const why = {
+    breakdown: `Breakdown = the andon Maintenance and Toolroom calls: the time the line made no parts while a call was open (breaks excluded, overlapping calls counted once). A breakdown slip is made only when a call stays open for ${thrTxt} or more (Maintenance Slip Threshold).`,
+    quality: "Quality = the PLC's own quality-stop periods + the andon Quality calls (time the line made no parts while the call was open).",
+    setup: "Setup = the PLC's own setup periods (the first 5 minutes of every shift).",
+    material: "Material = the PLC's own material-wait periods + the andon Material calls.",
+    others: "Others = the PLC's own other-loss periods + the andon Other Loss calls.",
+    change_over: "Change over = the PLC's model change-over periods + the andon Model Setup calls (time the line made no parts while the call was open).",
+    speed: "Speed loss of an hour = (plan − OK parts) × seconds per part − the hour's other losses. The plan of an hour = its planned parts.",
+  }[key] || "";
+  const hoursTot = (d?.hours || []).reduce((a, h) => a + (h.seconds || 0), 0);
+  return (
+    <div onClick={onClose} style={{ position: "fixed", inset: 0, zIndex: 3000, background: "rgba(15,23,42,.55)", display: "flex",
+                                     alignItems: "center", justifyContent: "center", padding: 16 }}>
+      <div onClick={e => e.stopPropagation()}
+           style={{ background: "#fff", borderRadius: 14, width: "min(1500px, 97vw)", maxHeight: "92vh", display: "flex",
+                    flexDirection: "column", boxShadow: "0 24px 70px rgba(0,0,0,.35)", overflow: "hidden" }}>
+        <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 12, padding: "14px 18px",
+                      borderBottom: "1px solid #e2e8f0" }}>
+          <div>
+            <div style={{ fontSize: 11, color: "#64748b", fontWeight: 700, letterSpacing: ".06em", textTransform: "uppercase" }}>Loss detail</div>
+            <div style={{ fontSize: 19, fontWeight: 800, color: col }}>{kind} · {line} · {dmy(date)} · Shift {shift}</div>
+          </div>
+          <button onClick={onClose} title="Close"
+                  style={{ border: "1px solid #cbd5e1", background: "#fff", borderRadius: 8, fontSize: 18, fontWeight: 700,
+                           padding: "3px 12px", cursor: "pointer", color: "#475569" }}>×</button>
+        </div>
+        <div style={{ overflow: "auto", padding: "12px 18px 18px" }}>
+          {err && <div style={{ color: "#dc2626", fontSize: 13 }}>Could not load the detail ({err}).</div>}
+          {!d && !err && <div style={{ color: "#64748b", fontSize: 13, padding: 24, textAlign: "center" }}>Loading…</div>}
+          {d && (<>
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+              {chip(`${kind} (Losses tab)`, dur(d.figure_seconds), col)}
+              {calls && chip("Andon calls", cs.calls ?? 0)}
+              {calls && chip("Lost to the calls", dur(cs.lost_s), col)}
+              {isBd && calls && chip("With slip", cs.with_slip ?? 0, "#15803d")}
+              {isBd && calls && chip("No slip", (cs.calls || 0) - (cs.with_slip || 0), (cs.calls || 0) - (cs.with_slip || 0) ? "#b45309" : "#475569")}
+              {(d.plc || []).length > 0 && chip("PLC periods", `${d.plc.length} · ${dur(d.plc_seconds)}`)}
+              {key === "speed" && chip("Short parts", (d.hours || []).reduce((a, h) => a + (h.short || 0), 0))}
+            </div>
+            {why && <div style={{ fontSize: 12, color: "#475569", marginTop: 8, lineHeight: 1.5 }}>{why}</div>}
+
+            {d.calls && d.calls.error && <div style={{ color: "#b45309", fontSize: 12.5, marginTop: 10 }}>Andon calls not available ({d.calls.error}).</div>}
+            {calls && (<>
+              {sec(`Andon calls (${calls.length})`, isBd ? "Each call with its time, how long it was open, the time the line lost to it, and its breakdown slip." : "Each call with its time, how long it was open and the time the line lost to it.")}
+              {calls.length === 0 ? <div style={{ fontSize: 12.5, color: "#64748b" }}>No andon call for this loss in the shift.</div> : (
+              <div style={{ overflow: "auto", border: "1px solid #e2e8f0", borderRadius: 10 }}>
+                <table style={{ width: "100%", borderCollapse: "collapse", minWidth: 980 }}>
+                  <thead><tr>
+                    <th style={th}>#</th><th style={th}>Hour</th><th style={th}>Call window</th><th style={thR}>Open for</th><th style={thR}>Line lost</th>
+                    <th style={th}>Department</th><th style={th}>Machine</th><th style={th}>Fault</th>
+                    {isBd && <th style={th}>Breakdown slip</th>}<th style={th}>Problem / remark / action</th><th style={th}>Attended by</th>
+                  </tr></thead>
+                  <tbody>
+                    {calls.map((c, i) => (
+                      <tr key={`${c.type}|${c.machine}|${c.start}`}>
+                        <td style={{ ...td, fontWeight: 700 }}>{i + 1}</td>
+                        <td style={{ ...td, whiteSpace: "nowrap" }}>{c.start_slot || "—"}</td>
+                        <td style={{ ...td, fontFamily: "monospace", whiteSpace: "nowrap" }}>{clk(c.start)} – {c.ongoing ? "open" : clk(c.end)}</td>
+                        <td style={tdR}>{dur(c.full_s)}</td>
+                        <td style={{ ...tdR, fontWeight: 800, color: c.lost_s ? col : "#94a3b8" }}>{dur(c.lost_s)}</td>
+                        <td style={{ ...td, whiteSpace: "nowrap", fontWeight: 700, color: DEPT[c.status] || "#0f172a" }}>{c.type}</td>
+                        <td style={{ ...td, whiteSpace: "nowrap" }}>{c.machine || "—"}
+                          {c.slip && c.slip.machine_no && c.slip.machine_no !== c.machine && <div style={{ fontSize: 11, color: "#64748b" }}>slip: {c.slip.machine_no}</div>}</td>
+                        <td style={{ ...td, color: c.fault ? "#0f172a" : "#cbd5e1" }}>{c.fault || "—"}</td>
+                        {isBd && <td style={{ ...td, minWidth: 170 }}>{slipCell(c)}</td>}
+                        <td style={{ ...td, minWidth: 200, maxWidth: 360 }}>{detailCell(c)}</td>
+                        <td style={{ ...td, whiteSpace: "nowrap" }}>{(c.slip && c.slip.attended_by) || c.attended_by || <span style={{ color: "#cbd5e1" }}>—</span>}</td>
+                      </tr>))}
+                    <tr>
+                      <td style={tot} colSpan={3}>TOTAL · {calls.length} call{calls.length === 1 ? "" : "s"}</td>
+                      <td style={{ ...tot, textAlign: "right" }}>{dur(cs.open_s)}</td>
+                      <td style={{ ...tot, textAlign: "right", color: col }}>{dur(cs.lost_s)}</td>
+                      <td style={tot} colSpan={isBd ? 3 : 5}></td>
+                      {isBd && <td style={tot} colSpan={3}><span style={{ color: "#15803d" }}>{cs.with_slip || 0} with slip</span> · <span style={{ color: "#b45309" }}>{(cs.calls || 0) - (cs.with_slip || 0)} without</span></td>}
+                    </tr>
+                  </tbody>
+                </table>
+              </div>)}
+            </>)}
+
+            {(d.plc || []).length > 0 && (<>
+              {sec(`PLC-recorded periods (${d.plc.length})`, "The machine's own status for this loss, from the PLC status log.")}
+              <div style={{ overflow: "auto", border: "1px solid #e2e8f0", borderRadius: 10 }}>
+                <table style={{ width: "100%", borderCollapse: "collapse" }}>
+                  <thead><tr><th style={th}>#</th><th style={th}>Hour</th><th style={th}>From</th><th style={th}>To</th><th style={thR}>Duration</th><th style={th}>PLC status</th></tr></thead>
+                  <tbody>
+                    {d.plc.map((p, i) => (
+                      <tr key={p.start + i}>
+                        <td style={{ ...td, fontWeight: 700 }}>{i + 1}</td><td style={td}>{p.slot || "—"}</td>
+                        <td style={{ ...td, fontFamily: "monospace" }}>{clk(p.start)}</td><td style={{ ...td, fontFamily: "monospace" }}>{clk(p.end)}</td>
+                        <td style={{ ...tdR, fontWeight: 700, color: col }}>{dur(p.seconds)}</td><td style={td}>{String(p.status || "").replace(/_/g, " ")}</td>
+                      </tr>))}
+                    <tr><td style={tot} colSpan={4}>TOTAL</td><td style={{ ...tot, textAlign: "right", color: col }}>{dur(d.plc_seconds)}</td><td style={tot}></td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </>)}
+
+            {!calls && !(d.plc || []).length && key !== "speed" && (
+              <div style={{ fontSize: 12.5, color: "#64748b", marginTop: 12 }}>No separate periods are recorded for this loss; the hour-by-hour split is below.</div>)}
+
+            {sec("Hour by hour", key === "speed" ? "The parts behind each hour's speed loss." : `How the ${kind.toLowerCase()} time falls in each hour of the shift.`)}
+            <div style={{ overflow: "auto", border: "1px solid #e2e8f0", borderRadius: 10 }}>
+              <table style={{ width: "100%", borderCollapse: "collapse" }}>
+                <thead><tr>
+                  <th style={th}>Hour</th>
+                  {key === "speed" && <><th style={thR}>Plan</th><th style={thR}>OK parts</th><th style={thR}>Short</th><th style={thR}>Sec / part</th><th style={thR}>Other losses</th></>}
+                  <th style={thR}>{kind}</th><th style={thR}>All losses in the hour</th>
+                </tr></thead>
+                <tbody>
+                  {(d.hours || []).map(h => (
+                    <tr key={h.slot}>
+                      <td style={{ ...td, whiteSpace: "nowrap" }}>{h.slot}</td>
+                      {key === "speed" && <><td style={tdR}>{h.plan ?? "—"}</td><td style={tdR}>{h.ok ?? "—"}</td>
+                        <td style={{ ...tdR, color: h.short ? "#b45309" : "#94a3b8" }}>{h.short ?? "—"}</td>
+                        <td style={tdR}>{h.sec_per_part ?? "—"}</td><td style={tdR}>{h.other_loss != null ? dur(h.other_loss) : "—"}</td></>}
+                      <td style={{ ...tdR, fontWeight: h.seconds ? 800 : 400, color: h.seconds ? col : "#cbd5e1" }}>{h.seconds ? dur(h.seconds) : "—"}</td>
+                      <td style={{ ...tdR, color: "#64748b" }}>{h.total_loss ? dur(h.total_loss) : "—"}</td>
+                    </tr>))}
+                  <tr>
+                    <td style={tot}>TOTAL</td>
+                    {key === "speed" && <><td style={{ ...tot, textAlign: "right" }}>{(d.hours || []).reduce((a, h) => a + (h.plan || 0), 0)}</td>
+                      <td style={{ ...tot, textAlign: "right" }}>{(d.hours || []).reduce((a, h) => a + (h.ok || 0), 0)}</td>
+                      <td style={{ ...tot, textAlign: "right" }}>{(d.hours || []).reduce((a, h) => a + (h.short || 0), 0)}</td><td style={tot}></td><td style={tot}></td></>}
+                    <td style={{ ...tot, textAlign: "right", color: col }}>{dur(hoursTot)}</td>
+                    <td style={{ ...tot, textAlign: "right" }}>{dur((d.hours || []).reduce((a, h) => a + (h.total_loss || 0), 0))}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            {Math.abs(hoursTot - (d.figure_seconds || 0)) > 60 && (
+              <div style={{ fontSize: 11.5, color: "#64748b", marginTop: 6 }}>
+                The hour split comes from the status log ({dur(hoursTot)}); the Losses figure from the shift record ({dur(d.figure_seconds)}).
+              </div>)}
+          </>)}
+        </div>
+      </div>
+      {slip && <div onClick={e => e.stopPropagation()}><BreakdownSlipView row={slip} showRetro onClose={() => setSlip(null)} /></div>}
     </div>);
 }
 
@@ -826,6 +1064,7 @@ function VideoArchiveTab({ zones: zonesProp }) {
   // ── part-ID mode ──────────────────────────────────────────
   const [code,      setCode]      = useState("");
   const [pLineId,   setPLineId]   = useState("");
+  const [pZone,     setPZone]     = useState("");   // 16-Nov-2026 — Zone → Line
   const [pFrom,     setPFrom]     = useState(() => {
     const d = new Date(); d.setDate(d.getDate() - 7);
     return d.toISOString().slice(0, 10);
@@ -858,7 +1097,7 @@ function VideoArchiveTab({ zones: zonesProp }) {
     const arch = `/api/clip-archive/video?${new URLSearchParams({
       date: row.record_date, line_id: row.line_id, shift: row.shift_name || "",
       machine: "main", cycle_seq: String(row.cycle_seq), ng: row.is_ng ? "true" : "false",
-      token: jwt,
+      ts: row.ts || "", token: jwt,
     })}`;
     const legacy = `/api/lines/${row.line_id}/archive-video?date=${row.record_date}` +
       `&shift=${encodeURIComponent(row.shift_name || "")}&cycle_seq=${row.cycle_seq}` +
@@ -881,6 +1120,7 @@ function VideoArchiveTab({ zones: zonesProp }) {
     if (pc) setVideoSrc({ src: `/cms-api/api/video/by-part?code=${encodeURIComponent(pc)}`, row });
     else setVideoSrc({ src: `/api/lines/${row.line_id}/cycle-video?date=${row.record_date}` +
       `&shift=${encodeURIComponent(row.shift_name || "")}&cycle_seq=${row.cycle_seq}` +
+      (row.ts ? `&ts=${encodeURIComponent(row.ts)}` : "") +
       `&token=${encodeURIComponent(jwt)}`, row });
   };
 
@@ -912,6 +1152,10 @@ function VideoArchiveTab({ zones: zonesProp }) {
   const [cmtMap,  setCmtMap]  = useState({});
   const [cmtFilter, setCmtFilter] = useState("all"); // "all" | "with" | "without"
   const [overOnly,  setOverOnly]  = useState(false);
+  // 2026-12-12 (operator: "commented video dekh rha hu to filter ka option dede mai comment wise bhi dekh saku") —
+  // pick one comment text (each with its clip count) and / or search a word in the comments or the name who wrote it.
+  const [cmtText, setCmtText] = useState("");   // "" = any comment
+  const [cmtQ,    setCmtQ]    = useState("");
   // 2026-09-21 — operator: zone always available; hour slot (from the zone's
   // own schedule) and a time window are optional.  Everything defaults to All,
   // and slot / time filter the loaded clips instantly — no new server call.
@@ -995,6 +1239,12 @@ function VideoArchiveTab({ zones: zonesProp }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [zoneSel]);
 
+  useEffect(() => {   // 16-Nov-2026 zone first: a line set without a zone (link / fallback) brings its zone
+    const z = lineId ? zoneOf[String(lineId)]?.id : null;
+    if (lineId && !zoneSel && z != null) setZoneSel(String(z));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lineId, allLines.length]);
+
   useEffect(() => {
     setSlotSel(""); setSlots([]);
     if (!slotZone || !shift || shift === "GAP") return;
@@ -1052,6 +1302,7 @@ function VideoArchiveTab({ zones: zonesProp }) {
       setTotal(tot);
       setCycTotal(cyc);
       setPage(1);
+      setCmtText("");                       // the comment list belongs to the old selection
       loadComments();
     } catch (e) {
       setError(e?.response?.data?.detail || "Could not load clips");
@@ -1085,7 +1336,7 @@ function VideoArchiveTab({ zones: zonesProp }) {
     const jwt = sessionStorage.getItem("mes_token") || "";
     const qs = new URLSearchParams({
       date: day, line_id: lineId, shift, machine,
-      cycle_seq: String(c.cycle_seq), ng: c.ng ? "true" : "false", token: jwt,
+      cycle_seq: String(c.cycle_seq), ng: c.ng ? "true" : "false", t: c.t || "", token: jwt,
     });
     setVideoSrc({ src: `/api/clip-archive/video?${qs}`, clip: c });
   };
@@ -1093,7 +1344,7 @@ function VideoArchiveTab({ zones: zonesProp }) {
   // Over target = slower than the selected LINE's ideal cycle time — the same
   // yardstick the Comments History "Over target" count uses.
   const idealCt = Number((allLines.find(l => String(l.id) === String(lineId)) || {}).ideal_cycle_time) || null;
-  const isOver = c => idealCt != null && c.ct != null && Number(c.ct) > idealCt;
+  const isOver = c => idealCt != null && isOverCt(c.ct, idealCt, day);
   const hasCmt = c => !!(cmtMap[clipKey(c)] || []).length;
   // Hour slot / time window on the clip's own timestamp.  A window whose end
   // is before its start crosses midnight (B shift), so it wraps.
@@ -1119,9 +1370,26 @@ function VideoArchiveTab({ zones: zonesProp }) {
     without: timeClips.filter(c => !hasCmt(c)).length,
     over: timeClips.filter(isOver).length,
   };
+  // comment-wise: the distinct texts of a clip's thread, and a word search over texts + names
+  const cmtTexts = c => [...new Set((cmtMap[clipKey(c)] || []).map(x => String(x.text || "").trim()).filter(Boolean))];
+  const cmtQN = cmtQ.trim().toUpperCase();
+  const cmtMatch = c => {
+    if (!cmtText && !cmtQN) return true;
+    const ts = cmtTexts(c);
+    if (cmtText && !ts.includes(cmtText)) return false;
+    if (cmtQN && !ts.some(t => t.toUpperCase().includes(cmtQN))
+        && !(cmtMap[clipKey(c)] || []).some(x => `${x.author || ""} ${x.leader_name || ""}`.toUpperCase().includes(cmtQN)))
+      return false;
+    return true;
+  };
+  const textCounts = (() => {                 // clips per comment text, most used first
+    const m = new Map();
+    for (const c of timeClips) for (const t of cmtTexts(c)) m.set(t, (m.get(t) || 0) + 1);
+    return [...m.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  })();
   const shown = timeClips.filter(c =>
     (cmtFilter === "all" || (cmtFilter === "with" ? hasCmt(c) : !hasCmt(c)))
-    && (!overOnly || isOver(c)));
+    && (!overOnly || isOver(c)) && cmtMatch(c));
   const pages = Math.max(1, Math.ceil(shown.length / PAGE));
   const pageClips = shown.slice((page - 1) * PAGE, page * PAGE);
   const machineName = machines.find(m => m.machine === machine)?.name || machine;
@@ -1171,7 +1439,7 @@ function VideoArchiveTab({ zones: zonesProp }) {
       {mode === "part" && (
         <>
           <div className="filter-card">
-            <div className="filter-grid" style={{ gridTemplateColumns: "1fr 1fr 1fr 1fr" }}>
+            <div className="filter-grid fg-fixed" style={{ gridTemplateColumns: "repeat(4, minmax(0, 1fr))" }}>
               <div className="ff" style={{ gridColumn: "1/-1" }}>
                 <label>Part ID</label>
                 <input value={code} onChange={e => setCode(e.target.value)}
@@ -1180,19 +1448,29 @@ function VideoArchiveTab({ zones: zonesProp }) {
                   style={{ fontFamily: "monospace", fontSize: 14, fontWeight: 700, letterSpacing: ".03em" }} />
               </div>
               <div className="ff">
+                <label>Zone (optional)</label>
+                <ZoneSelect value={pZone} onChange={e => { setPZone(e.target.value); setPLineId(""); }}>
+                  <option value="">All Zones</option>
+                  {[...new Map(allLines.filter(l => l.zone_id != null)
+                      .map(l => [String(l.zone_id), l.zone_name || `Zone ${l.zone_id}`])).entries()]
+                    .map(([id, nm]) => <option key={id} value={id}>{nm}</option>)}
+                </ZoneSelect>
+              </div>
+              <div className="ff">
                 <label>Line (optional)</label>
-                <LineSelect value={pLineId} onChange={e => setPLineId(e.target.value)}>
-                  <option value="">All Lines</option>
-                  {allLines.map(l => <option key={l.id} value={l.id}>{l.line_name}</option>)}
+                <LineSelect value={pLineId} onChange={e => setPLineId(e.target.value)} disabled={!pZone}>
+                  <option value="">{pZone ? "All Lines" : "All Lines (pick a zone)"}</option>
+                  {allLines.filter(l => !pZone || String(l.zone_id) === pZone)
+                    .map(l => <option key={l.id} value={l.id}>{l.line_name}</option>)}
                 </LineSelect>
               </div>
               <div className="ff">
                 <label>From</label>
-                <input type="date" value={pFrom} onChange={e => setPFrom(e.target.value)} />
+                <DateInput value={pFrom} onChange={e => setPFrom(e.target.value)} />
               </div>
               <div className="ff">
                 <label>To</label>
-                <input type="date" value={pTo} onChange={e => setPTo(e.target.value)}
+                <DateInput value={pTo} onChange={e => setPTo(e.target.value)}
                   max={new Date().toISOString().slice(0, 10)} />
               </div>
               <div className="ff" style={{ display: "flex", alignItems: "flex-end" }}>
@@ -1232,7 +1510,7 @@ function VideoArchiveTab({ zones: zonesProp }) {
                   <tbody>
                     {rows.map((r, i) => {
                       const isOpen = expanded.has(i);
-                      const slow = r.ideal_ct && r.ct_value > r.ideal_ct;
+                      const slow = r.ideal_ct && isOverCt(r.ct_value, r.ideal_ct, r.record_date);
                       return (
                         <Fragment key={i}>
                           <tr style={{
@@ -1288,7 +1566,7 @@ function VideoArchiveTab({ zones: zonesProp }) {
       {mode === "browse" && (
         <>
           <div className="filter-card">
-            <div className="filter-grid" style={{ gridTemplateColumns: "1fr 1fr 1fr 1fr" }}>
+            <div className="filter-grid fg-fixed" style={{ gridTemplateColumns: "repeat(4, minmax(0, 1fr))" }}>
               <div className="ff">
                 <label>Date (back days)</label>
                 <select value={day} onChange={e => setDay(e.target.value)}>
@@ -1298,15 +1576,15 @@ function VideoArchiveTab({ zones: zonesProp }) {
               </div>
               <div className="ff">
                 <label>Zone</label>
-                <select value={zoneSel} onChange={e => setZoneSel(e.target.value)}>
-                  <option value="">All zones</option>
+                <ZoneSelect value={zoneSel} onChange={e => setZoneSel(e.target.value)}>
+                  <option value="">Select zone</option>
                   {zoneOpts.map(z => <option key={z.id} value={z.id}>{z.name}</option>)}
-                </select>
+                </ZoneSelect>
               </div>
               <div className="ff">
                 <label>Line</label>
-                <select value={lineId} onChange={e => setLineId(e.target.value)}>
-                  <option value="">Select line</option>
+                <select value={lineId} onChange={e => setLineId(e.target.value)} disabled={!zoneSel}>
+                  <option value="">{zoneSel ? "Select line" : "Pick a zone first"}</option>
                   {zoneLines.map(l => <option key={l.line_id} value={l.line_id}>{l.name}</option>)}
                 </select>
               </div>
@@ -1389,7 +1667,7 @@ function VideoArchiveTab({ zones: zonesProp }) {
                 background: on ? tone : "#fff", color: on ? "#fff" : "#334155",
               }}>{label} <span style={{ opacity: on ? .85 : .6, fontWeight: 700 }}>{n}</span></button>
             );
-            const setC = v => { setCmtFilter(v); setPage(1); };
+            const setC = v => { setCmtFilter(v); if (v === "without") { setCmtText(""); setCmtQ(""); } setPage(1); };
             return (
               <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center",
                             margin: "4px 0 12px" }}>
@@ -1398,10 +1676,34 @@ function VideoArchiveTab({ zones: zonesProp }) {
                 {chip(cmtFilter === "without", "Not commented", counts.without, () => setC("without"), "#475569")}
                 <span style={{ width: 1, height: 22, background: "#cbd5e1", margin: "0 4px" }} />
                 {idealCt != null
-                  ? chip(overOnly, `Over target (> ${idealCt}s)`, counts.over,
+                  ? chip(overOnly, `Over target (> ${+ctLimit(idealCt, day).toFixed(2)}s)`, counts.over,
                          () => { setOverOnly(v => !v); setPage(1); }, "#b45309")
                   : <span style={{ fontSize: 12, color: "#94a3b8" }}>
                       Over target: this line has no ideal cycle time set</span>}
+                {counts.with > 0 && (
+                  <>
+                    <span style={{ width: 1, height: 22, background: "#cbd5e1", margin: "0 4px" }} />
+                    <select data-cmt-text value={cmtText}
+                            onChange={e => { setCmtText(e.target.value); if (e.target.value && cmtFilter === "without") setCmtFilter("with"); setPage(1); }}
+                            style={{ padding: "7px 10px", borderRadius: 999, fontSize: 13, fontWeight: 700, maxWidth: 320,
+                                     border: cmtText ? "none" : "1px solid #cbd5e1",
+                                     background: cmtText ? "#2563eb" : "#fff", color: cmtText ? "#fff" : "#334155" }}>
+                      <option value="">All comments ({textCounts.length})</option>
+                      {cmtText && !textCounts.some(([t]) => t === cmtText) && <option value={cmtText}>{cmtText} (0)</option>}
+                      {textCounts.map(([t, n]) => <option key={t} value={t}>{t} ({n})</option>)}
+                    </select>
+                    <span style={{ position: "relative", display: "inline-flex", alignItems: "center" }}>
+                      <input data-cmt-q value={cmtQ}
+                             onChange={e => { setCmtQ(e.target.value); if (e.target.value && cmtFilter === "without") setCmtFilter("with"); setPage(1); }}
+                             placeholder="Search comment / name…"
+                             style={{ padding: "7px 28px 7px 12px", borderRadius: 999, fontSize: 13, width: 210, maxWidth: "100%",
+                                      border: "1px solid #cbd5e1", background: "#fff", color: "#0f172a", boxSizing: "border-box" }} />
+                      {cmtQ && <button onClick={() => { setCmtQ(""); setPage(1); }} title="Clear"
+                                       style={{ position: "absolute", right: 8, border: "none", background: "none", color: "#94a3b8",
+                                                cursor: "pointer", fontSize: 15, lineHeight: 1 }}>×</button>}
+                    </span>
+                  </>
+                )}
               </div>
             );
           })()}
@@ -1453,7 +1755,7 @@ function VideoArchiveTab({ zones: zonesProp }) {
 
               <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill,minmax(190px,1fr))", gap: 10 }}>
                 {pageClips.map(c => { const cm = cmtMap[clipKey(c)] || []; const over = isOver(c); return (
-                  <button key={`${c.cycle_seq}-${c.ng}`} onClick={() => playClip(c)} style={{
+                  <button key={`${c.cycle_seq}-${c.t || ""}-${c.ng}`} onClick={() => playClip(c)} style={{
                     textAlign: "left", padding: "10px 12px", borderRadius: 10, cursor: "pointer",
                     border: `1px solid ${c.is_ng ? "#fecaca" : "#e2e8f0"}`,
                     background: c.is_ng ? "#fef2f2" : "#fff",
@@ -1592,7 +1894,7 @@ function BreakdownSlipsTab() {
   // actually click "View Slip".
   useEffect(() => {
     let alive = true;
-    import("./MaintenanceDashboard").then(m => {
+    import("../components/ClosureFormModal").then(m => {
       if (alive) setModal(() => m.ClosureFormModal);
     }).catch(() => {});
     return () => { alive = false; };
@@ -1672,11 +1974,11 @@ function BreakdownSlipsTab() {
         </div>
         <div className="ff" style={{flex:"0 0 auto",minWidth:140}}>
           <label>From</label>
-          <input type="date" value={fromDate} onChange={e=>setFromDate(e.target.value)}/>
+          <DateInput value={fromDate} onChange={e=>setFromDate(e.target.value)}/>
         </div>
         <div className="ff" style={{flex:"0 0 auto",minWidth:140}}>
           <label>To</label>
-          <input type="date" value={toDate} onChange={e=>setToDate(e.target.value)}/>
+          <DateInput value={toDate} onChange={e=>setToDate(e.target.value)}/>
         </div>
         <div className="ff" style={{flex:"0 0 auto",minWidth:140}}>
           <label>State</label>
@@ -1816,11 +2118,16 @@ const BD_STAGE_CLR = {
 };
 
 function BreakdownLogTab() {
-  const { theme } = useAuth();
+  const { theme, user, token } = useAuth();
+  // 2026-12-14 (operator: Delete on every Historical tab): admin, only the rows MES stores itself
+  // ("+ Add Breakdown" entries, old MES slips); the Maintenance slips are read-only in MES.
+  const canDel = (user && user.role) === "admin";
+  const [delBusy, setDelBusy] = useState("");
   const [master, setMaster]   = useState({ zones: [], depts: [], categories: [] });
   const [opts,   setOpts]     = useState([]);
   const [fZone,  setFZone]    = useState("");
   const [fLine,  setFLine]    = useState("");
+  const [fMach,  setFMach]    = useState("");      // machine_no (16-Nov-2026)
   const [fFrom,  setFFrom]    = useState("");
   const [fTo,    setFTo]      = useState("");
   const [fStage, setFStage]   = useState("");
@@ -1846,6 +2153,7 @@ function BreakdownLogTab() {
     const q = new URLSearchParams();
     if (fZone)      q.set("zone", fZone);
     if (fLine)      q.set("line", fLine);
+    if (fMach)      q.set("machine_no", fMach);
     if (fFrom)      q.set("date_from", fFrom);
     if (fTo)        q.set("date_to", fTo);
     if (fStage)     q.set("stage", fStage);
@@ -1860,9 +2168,50 @@ function BreakdownLogTab() {
                       : "Could not load breakdowns."); })
       .finally(() => setLoading(false));
   };
-  useEffect(() => { reload(); /* eslint-disable-next-line */ }, [fZone, fLine, fFrom, fTo, fStage, fSrc]);
+  useEffect(() => { reload(); /* eslint-disable-next-line */ }, [fZone, fLine, fMach, fFrom, fTo, fStage, fSrc]);
 
+  const delRow = async (r) => {
+    if (!window.confirm(`Delete this ${BD_SRC_LABEL[r.src] || r.src} of ${r.date || "?"} (${r.line || "—"}${r.problem ? ` · ${r.problem}` : ""})?\n\n`
+      + "It is kept in a backup and can be restored on request.")) return;
+    setDelBusy(r.key);
+    try {
+      // fetch (not axios): the app's delete-password prompt wraps fetch
+      const res = await fetch(`/api/breakdown-history/mes?src=${encodeURIComponent(r.src)}&id=${r.id}`, {
+        method: "DELETE", headers: { Authorization: `Bearer ${token || sessionStorage.getItem("mes_token") || ""}` } });
+      if (!res.ok) {
+        let m = `HTTP ${res.status}`;
+        try { const j = await res.json(); m = (j && (j.detail || j.message)) || m; } catch { /* keep the status */ }
+        throw new Error(typeof m === "string" ? m : JSON.stringify(m));
+      }
+      reload();
+    } catch (e) {
+      const m = String((e && e.message) || e);
+      if (!/Delete cancelled/.test(m)) window.alert("Delete failed: " + m);
+    } finally { setDelBusy(""); }
+  };
+  // 2026-12-14 (operator: Delete all): every MES row shown, in one request
+  const mesRows = canDel ? rows.filter(r => r.src === "MES-LOG" || r.src === "MES-SLIP") : [];
+  const delAll = async () => {
+    if (!window.confirm(`Delete all ${mesRows.length} MES rows shown (MES entries and MES slips)?\n\n`
+      + "The Maintenance slips are not deleted (MES only reads them). They are kept in a backup and can be restored on request.")) return;
+    setDelBusy("all");
+    try {
+      const res = await fetch(`/api/breakdown-history/mes-all?keys=${encodeURIComponent(mesRows.map(r => r.key).join(","))}`, {
+        method: "DELETE", headers: { Authorization: `Bearer ${token || sessionStorage.getItem("mes_token") || ""}` } });
+      let j = null;
+      try { j = await res.json(); } catch { /* no body */ }
+      if (!res.ok) throw new Error((j && (typeof j.detail === "string" ? j.detail : JSON.stringify(j.detail))) || `HTTP ${res.status}`);
+      if (j && Array.isArray(j.kept) && j.kept.length) {
+        window.alert(`${(j.deleted || []).length} deleted. ${j.kept.length} kept:\n\n` + j.kept.map(k => `${k.key}: ${k.why}`).join("\n"));
+      }
+      reload();
+    } catch (e) {
+      const m = String((e && e.message) || e);
+      if (!/Delete cancelled/.test(m)) window.alert("Delete failed: " + m);
+    } finally { setDelBusy(""); }
+  };
   const linesOfZone = (z) => (opts.find(o => o.zone === z)?.lines || []);
+  const machinesOfLine = (z, l) => ((opts.find(o => o.zone === z)?.machines || {})[l] || []);
   const chip = (label, val, color) => (
     <div><b style={{fontSize:22,fontFamily:"monospace",color}}>{val ?? 0}</b> <span style={{color:"#64748b"}}>{label}</span></div>
   );
@@ -1872,25 +2221,32 @@ function BreakdownLogTab() {
       <div style={{display:"flex",gap:14,flexWrap:"wrap",marginBottom:18,alignItems:"flex-end"}}>
         <div className="ff" style={{minWidth:150}}>
           <label>Zone</label>
-          <select value={fZone} onChange={e=>{ setFZone(e.target.value); setFLine(""); }}>
+          <ZoneSelect value={fZone} onChange={e=>{ setFZone(e.target.value); setFLine(""); setFMach(""); }}>
             <option value="">All zones</option>
             {opts.map(o=><option key={o.zone} value={o.zone}>{o.zone}</option>)}
-          </select>
+          </ZoneSelect>
         </div>
         <div className="ff" style={{minWidth:150}}>
           <label>Line</label>
-          <select value={fLine} onChange={e=>setFLine(e.target.value)} disabled={!fZone}>
+          <select value={fLine} onChange={e=>{ setFLine(e.target.value); setFMach(""); }} disabled={!fZone}>
             <option value="">All lines</option>
             {linesOfZone(fZone).map(l=><option key={l} value={l}>{l}</option>)}
           </select>
         </div>
+        <div className="ff" style={{minWidth:170}}>
+          <label>Machine No.</label>
+          <select value={fMach} onChange={e=>setFMach(e.target.value)} disabled={!fLine}>
+            <option value="">{fLine ? "All machines" : "All (pick a line)"}</option>
+            {machinesOfLine(fZone, fLine).map(m=><option key={m.no} value={m.no}>{m.no}{m.name ? ` · ${m.name}` : ""}</option>)}
+          </select>
+        </div>
         <div className="ff" style={{minWidth:140}}>
           <label>From</label>
-          <input type="date" value={fFrom} onChange={e=>setFFrom(e.target.value)} />
+          <DateInput value={fFrom} onChange={e=>setFFrom(e.target.value)} />
         </div>
         <div className="ff" style={{minWidth:140}}>
           <label>To</label>
-          <input type="date" value={fTo} onChange={e=>setFTo(e.target.value)} />
+          <DateInput value={fTo} onChange={e=>setFTo(e.target.value)} />
         </div>
         <div className="ff" style={{minWidth:150}}>
           <label>Status</label>
@@ -1916,6 +2272,12 @@ function BreakdownLogTab() {
             background:"#fff",color:"#334155",fontWeight:700,cursor:"pointer"}}>Search</button>
         <button onClick={()=>setAddOpen(true)} style={{padding:"11px 18px",borderRadius:8,border:"none",
             background:theme.accentDark,color:"#fff",fontWeight:800,cursor:"pointer"}}>+ Add Breakdown</button>
+        {mesRows.length > 0 && (
+          <button type="button" data-delete="" data-bd-delall="" disabled={delBusy==="all"} onClick={delAll}
+                  title="Delete every MES row shown (admin; asks the delete password)"
+                  style={{padding:"11px 16px",borderRadius:8,fontWeight:800,cursor:"pointer",display:"inline-flex",alignItems:"center",gap:6}}>
+            <TrashIcon /> {delBusy==="all" ? "Deleting…" : `Delete all (${mesRows.length})`}</button>
+        )}
       </div>
 
       {warn && <div style={{background:"#fef2f2",border:"1px solid #fecaca",color:"#b91c1c",borderRadius:10,
@@ -1966,13 +2328,21 @@ function BreakdownLogTab() {
                         background:"#f1f5f9",color:"#64748b"}}>{BD_SRC_LABEL[r.src]||r.src}</span></td>
                     <td onClick={e=>e.stopPropagation()} style={{whiteSpace:"nowrap"}}>
                       {MAINT_SRC.includes(r.src)
-                        ? <button title="Download this slip as a PDF" disabled={pdfBusy===r.key}
+                        ? <button data-export title="Download this slip as a PDF" disabled={pdfBusy===r.key}
                             onClick={async()=>{ setPdfBusy(r.key); const e=await downloadSlipPdf(r.src, r.id);
                                                 if (e) setPdfErr(e); setPdfBusy(""); }}
                             style={{fontSize:11,fontWeight:700,padding:"3px 9px",borderRadius:6,cursor:"pointer",
                                     border:"1px solid #bfdbfe",background:"#eff6ff",color:"#1d4ed8"}}>
                             {pdfBusy===r.key ? "…" : "⬇ PDF"}</button>
+                        : canDel && (r.src === "MES-LOG" || r.src === "MES-SLIP") ? null
                         : <span style={{color:"#cbd5e1"}}>—</span>}
+                      {canDel && (r.src === "MES-LOG" || r.src === "MES-SLIP") && (
+                        <button type="button" data-delete="icon" data-bd-del={r.key} disabled={delBusy===r.key}
+                                title="Delete this row (admin; asks the delete password)" aria-label="Delete this row"
+                                onClick={()=>delRow(r)}
+                                style={{background:"none",border:"none",padding:4,cursor:"pointer",fontSize:15}}>
+                          <TrashIcon /></button>
+                      )}
                     </td>
                   </tr>);
                 })}
@@ -1980,7 +2350,7 @@ function BreakdownLogTab() {
         </table>
       </div>
 
-      {view && <BreakdownSlipView row={view} onClose={()=>setView(null)} />}
+      {view && <BreakdownSlipView row={view} showRetro onClose={()=>setView(null)} />}
       {addOpen && <BreakdownLogAddModal master={master}
                     onClose={()=>setAddOpen(false)}
                     onSaved={()=>{ setAddOpen(false); reload(); }} />}
@@ -1989,8 +2359,9 @@ function BreakdownLogTab() {
 }
 
 // "+ Add Breakdown" form — same flat format, writes source='manual'.
-// Zone/line/machine/dept/category use datalists from the master (pick existing
-// OR type a brand-new one — new zones/lines auto-appear in the master next load).
+// Zone → line → machine_no are picked from the maintenance machine master and
+// the machine name follows the number (16-Nov-2026); dept/category keep their
+// datalists (pick existing or type a new one).
 function BreakdownLogAddModal({ master, onClose, onSaved }) {
   const { theme } = useAuth();
   const today = new Date().toISOString().slice(0,10);
@@ -2007,9 +2378,34 @@ function BreakdownLogAddModal({ master, onClose, onSaved }) {
   const [err, setErr] = useState("");
   const up = (k,v)=>setF(p=>({...p,[k]:v}));
 
-  const allZones    = master.zones.map(z=>z.zone);
-  const allLines    = [...new Set(master.zones.flatMap(z=>z.lines.map(l=>l.line)))].sort();
-  const allMachines = [...new Set(master.zones.flatMap(z=>z.lines.flatMap(l=>l.machines)))].sort();
+  // 16-Nov-2026 — zone → line → machine_no picked from the maintenance machine
+  // master; the machine name follows the number (operator rule: "pehle zone,
+  // phir line, phir machine_no, naam automatic").  Was free text with lists
+  // built from the log itself, which offered every line under every zone.
+  const [mZones, setMZones] = useState([]);
+  const [mLines, setMLines] = useState([]);
+  const [mMachines, setMMachines] = useState([]);
+  useEffect(() => {
+    api.get("/api/machines/master/zones").then(r => setMZones(Array.isArray(r.data) ? r.data : [])).catch(() => {});
+  }, []);
+  useEffect(() => {
+    setMLines([]);
+    if (!f.zone_code) return;
+    api.get(`/api/machines/master/lines?zone=${encodeURIComponent(f.zone_code)}`)
+       .then(r => setMLines(Array.isArray(r.data) ? r.data : [])).catch(() => {});
+  }, [f.zone_code]);
+  useEffect(() => {
+    setMMachines([]);
+    if (!f.line_code) return;
+    api.get(`/api/machines/master/machines?line=${encodeURIComponent(f.line_code)}`)
+       .then(r => setMMachines(Array.isArray(r.data) ? r.data : [])).catch(() => {});
+  }, [f.line_code]);
+  const pickZone = (v) => setF(p => ({ ...p, zone_code: v, line_code: "", machine_no: "", machine_name: "" }));
+  const pickLine = (v) => setF(p => ({ ...p, line_code: v, machine_no: "", machine_name: "" }));
+  const pickMachine = (v) => {
+    const m = mMachines.find(x => x.machine_no === v);
+    setF(p => ({ ...p, machine_no: v, machine_name: m ? m.machine_name : "" }));
+  };
 
   const TA = {background:"#f8fafc",border:"1.5px solid #e2e8f0",borderRadius:8,padding:"10px 12px",
     color:"#0f172a",fontFamily:"'Barlow',sans-serif",fontSize:13,outline:"none",width:"100%",resize:"vertical"};
@@ -2035,6 +2431,7 @@ function BreakdownLogAddModal({ master, onClose, onSaved }) {
       <label>{label}</label>
       {area
         ? <textarea rows={2} style={TA} value={f[k]} onChange={e=>up(k,e.target.value)} />
+        : type === "date" ? <DateInput value={f[k]} onChange={e=>up(k,e.target.value)} style={{ width: "100%" }} />
         : <input type={type} list={list} value={f[k]} onChange={e=>up(k,e.target.value)} />}
     </div>
   );
@@ -2050,15 +2447,26 @@ function BreakdownLogAddModal({ master, onClose, onSaved }) {
               padding:"4px 12px",fontSize:18,fontWeight:700,cursor:"pointer",lineHeight:1}}>×</button>
         </div>
 
-        <datalist id="bdlog-z">{allZones.map(z=><option key={z} value={z}/>)}</datalist>
-        <datalist id="bdlog-l">{allLines.map(l=><option key={l} value={l}/>)}</datalist>
-        <datalist id="bdlog-m">{allMachines.map(m=><option key={m} value={m}/>)}</datalist>
 
         <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(200px,1fr))",gap:14}}>
-          <F label="Zone"          k="zone_code"   list="bdlog-z" />
-          <F label="Line"          k="line_code"   list="bdlog-l" />
-          <F label="Machine No."   k="machine_no" />
-          <F label="Machine Name"  k="machine_name" list="bdlog-m" />
+          <div className="ff"><label>Zone</label>
+            <ZoneSelect value={f.zone_code} onChange={e=>pickZone(e.target.value)}>
+              <option value="">— select zone —</option>
+              {mZones.map(z=><option key={z.zone_name} value={z.zone_name}>{z.zone_name}</option>)}
+            </ZoneSelect></div>
+          <div className="ff"><label>Line</label>
+            <select value={f.line_code} onChange={e=>pickLine(e.target.value)} disabled={!f.zone_code}>
+              <option value="">{f.zone_code ? "— select line —" : "— pick a zone first —"}</option>
+              {mLines.map(l=><option key={l.line_name} value={l.line_name}>{l.line_name}</option>)}
+            </select></div>
+          <div className="ff"><label>Machine No.</label>
+            <select value={f.machine_no} onChange={e=>pickMachine(e.target.value)} disabled={!f.line_code}>
+              <option value="">{f.line_code ? "— select machine no. —" : "— pick a line first —"}</option>
+              {mMachines.map(m=><option key={m.machine_no} value={m.machine_no}>{m.machine_no} · {m.master_name}</option>)}
+            </select></div>
+          <div className="ff"><label>Machine Name</label>
+            <input value={f.machine_name} readOnly placeholder="follows the machine no."
+                   style={{background:"#f1f5f9",color:"#334155"}} /></div>
           <F label="Breakdown Date" k="bd_date" type="date" />
           <div className="ff"><label>Shift</label>
             <select value={f.shift} onChange={e=>up("shift",e.target.value)}>
@@ -2109,6 +2517,59 @@ function BreakdownLogAddModal({ master, onClose, onSaved }) {
 
 
 // ── Main Historical component ──────────────────────────────
+// 2026-11-20 (operator: "double row me hai toh dono row me equal distribute kar,
+// sober colour ke saath small tiles me dikha") — the tabs sit in a grid: as many
+// rows as the width needs (each tile ≥ TAB_MIN px), and the tabs split evenly over
+// those rows (16 → 8 + 8, never 13 + 3).  Each tab is a small bordered tile on a
+// soft slate fill; the open tab is filled with the page accent.
+const TAB_MIN = 128, TAB_GAP = 6;
+function HistTabBar({ tabs, active, onPick, accent }) {
+  const boxRef = useRef(null);
+  const [w, setW] = useState(0);
+  useEffect(() => {
+    const el = boxRef.current;
+    if (!el) return undefined;
+    const upd = () => setW(el.clientWidth);
+    upd();
+    if (typeof ResizeObserver === "undefined") { window.addEventListener("resize", upd); return () => window.removeEventListener("resize", upd); }
+    const ro = new ResizeObserver(upd);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const n = Math.max(1, tabs.length);
+  const inner = Math.max(0, w - 2 * 8);                       // minus the bar's padding
+  const fit = w > 0 ? Math.max(1, Math.floor((inner + TAB_GAP) / (TAB_MIN + TAB_GAP))) : n;
+  const rows = Math.ceil(n / Math.min(n, fit));
+  // balanced rows: 16 in 3 rows = 6 + 5 + 5 (not 6 + 6 + 4), each row full width
+  const base = Math.floor(n / rows), extra = n % rows;
+  const chunks = [];
+  for (let r = 0, i = 0; r < rows; r++) { const k = base + (r < extra ? 1 : 0); chunks.push(tabs.slice(i, i + k)); i += k; }
+  return (
+    <div ref={boxRef} style={{ display: "flex", flexDirection: "column", gap: TAB_GAP,
+                               padding: 8, marginBottom: 24, background: "#fff", borderRadius: 12,
+                               border: "1px solid #e2e8f0", boxShadow: "0 1px 3px rgba(15,23,42,0.05)" }}>
+      {chunks.map((row, r) => (
+      <div key={r} style={{ display: "grid", gridTemplateColumns: `repeat(${row.length}, minmax(0, 1fr))`, gap: TAB_GAP }}>
+      {row.map(t => {
+        const on = active === t.key;
+        return (
+          <button key={t.key} onClick={() => onPick(t.key)} title={t.label} style={{
+            padding: "8px 8px", fontFamily: "'Barlow',sans-serif", fontSize: 13, fontWeight: 700,
+            whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", minWidth: 0,
+            cursor: "pointer", borderRadius: 8, transition: "all .15s",
+            border: `1px solid ${on ? accent : "#cbd5e1"}`,
+            background: on ? accent : "#f1f5f9",
+            color: on ? "#fff" : "#475569",
+            boxShadow: on ? "0 2px 6px rgba(15,23,42,0.18)" : "none",
+          }}>{t.label}</button>
+        );
+      })}
+      </div>
+      ))}
+    </div>
+  );
+}
+
 export default function Historical() {
   const { theme, canAccessModule } = useAuth();
   const [zones,    setZones]    = useState([]);
@@ -2141,10 +2602,14 @@ export default function Historical() {
   // URL points at a hidden tab we fall back to the first visible one.
   const HIST_TABS = [
     { key: "shift", label: "Hourly Report" },
+    // 2026-11-20 — the Hourly Sheet (PEFF) of every line and shift, saved at shift end
+    { key: "peffhist", label: "Hourly Sheet" },
     { key: "losses", label: "Losses" },
     { key: "video", label: "Video Archive" },
     { key: "trace", label: "Part Traceability" },
     { key: "bdlog", label: "Breakdown History" },
+    // 2026-12-22 (operator: the 9965 Historical Data "Old Breakdown Slip" format, view only)
+    { key: "oldslip", label: "Old Breakdown Slip" },
     { key: "ctstudy", label: "Cycle Time Study" },
     // 2026-11-12 — Control Board sheets saved every month + Line Rejection saved per day
     { key: "cb4m", label: "4M Change" },
@@ -2152,6 +2617,16 @@ export default function Historical() {
     { key: "cbtrack", label: "Track Record" },
     { key: "cbdefect", label: "Defect Recording" },
     { key: "cbrej", label: "Line Rejection" },
+    // 2026-11-20 — CIN + the typed-only Control Board sheets (stored entries, read-only)
+    { key: "cbcin", label: "CIN" },
+    { key: "cbojt", label: "OJT" },   // 2026-12-05 — OJT records (typed by hand + attached to a CIN)
+    { key: "cbsafety", label: "Annual Safety" },
+    { key: "cbqchart", label: "Q Chart" },
+    { key: "cb5s", label: "5S Daily" },
+    { key: "cbswct", label: "Std Work / SWCT" },
+    { key: "cbskill", label: "Skill Matrix" },   // 2026-12-12 — one saved copy per 3-month revision
+    { key: "cboits", label: "OITS" },            // 2026-12-23 — saved once every issue of the month is closed, view only
+    { key: "robotteach", label: "Robot Teach Log" },   // 2026-12-12 — teach-mode count + biometric teaching person
   ];
   const visibleTabs = HIST_TABS.filter(t => canAccessModule("historical", t.key));
   const effTab = visibleTabs.some(t => t.key === activeTab)
@@ -2189,7 +2664,8 @@ export default function Historical() {
       .then(r => {
         const d = r.data;
         const f = (d.hourly_slots || []).filter(s => s.shift_name === selShift);
-        f.sort((a,b) => a.start_time.localeCompare(b.start_time));
+        // 2026-12-05 (operator): shift order (slot_order: B 18:30 first, 00:05 after 23:05; OT last), not clock order
+        f.sort((a,b) => (a.slot_order ?? 999) - (b.slot_order ?? 999) || a.start_time.localeCompare(b.start_time));
         setSlots(f);
       })
       .catch(() => {});
@@ -2264,7 +2740,8 @@ export default function Historical() {
       const p = s.db_column_prefix;
       const plan     = data[`${p}_plan`]     || 0;   // OT plan overlaid by backend from ot_plan
       const actual   = data[`${p}_actual`]   || 0;
-      const variance = data[`${p}_variance`] || 0;
+      // 22-12-2026 (operator): Variance = Actual - Plan (the stored _variance can lag on Sub-Assembly / Loop Pipe)
+      const variance = actual - plan;
       const ok       = data[`${p}_ok`]       || 0;
       const ng       = data[`${p}_ng`]       || 0;
       const eff      = plan ? ((actual/plan)*100).toFixed(1) : "0.0";
@@ -2278,7 +2755,8 @@ export default function Historical() {
     (result.data.loss_setup_seconds       || 0) +
     (result.data.loss_change_over_seconds || 0) +
     (result.data.loss_speed_seconds       || 0) +
-    (result.data.loss_others_seconds      || 0)
+    (result.data.loss_others_seconds      || 0) +
+    (result.data.loss_power_seconds       || 0)
   ) : 0;
 
   const oeeColor = v => v>=85 ? "#16a34a" : v>=65 ? "#d97706" : "#dc2626";
@@ -2315,6 +2793,13 @@ export default function Historical() {
         .ff select,.ff input{background:#f8fafc;border:1.5px solid #e2e8f0;border-radius:8px;padding:10px 12px;color:#0f172a;font-family:'Barlow',sans-serif;font-size:13px;outline:none;transition:border-color .15s,box-shadow .15s;appearance:none;}
         .ff select:focus,.ff input:focus{border-color:#3b82f6;box-shadow:0 0 0 3px rgba(59,130,246,.1);}
         .ff select:disabled{color:#94a3b8;cursor:not-allowed;}
+        /* 2026-12-21 (operator, panel 30.20, Video Archive): a long machine name widened its column and pushed
+           Shift / Time to / Search off the screen.  Boxes now shrink to their column (long text ends in "…"),
+           and inputs sit on one line even when a label wraps. */
+        .filter-grid > .ff{min-width:0;}
+        .filter-grid > .ff select,.filter-grid > .ff input:not([type=checkbox]){width:100%;min-width:0;box-sizing:border-box;text-overflow:ellipsis;}
+        .fg-fixed > .ff{justify-content:flex-end;}
+        @media (max-width:600px){ .fg-fixed{grid-template-columns:repeat(2,minmax(0,1fr)) !important;} }
         .fetch-btn{width:100%;padding:13px;background:linear-gradient(135deg,${theme.accentDark},${theme.accent});border:none;border-radius:10px;color:#fff;font-family:'Barlow',sans-serif;font-size:14px;font-weight:700;cursor:pointer;box-shadow:0 4px 16px ${theme.soft};transition:all .15s;display:flex;align-items:center;justify-content:center;gap:8px;}
         .fetch-btn:hover:not(:disabled){filter:brightness(1.08);transform:translateY(-1px);}
         .fetch-btn:disabled{opacity:.6;cursor:not-allowed;}
@@ -2363,20 +2848,9 @@ export default function Historical() {
             Breakdown tabs to fill the page the same way. */}
         <div className="hist-body hist-body-wide">
 
-          {/* Tab bar */}
-          {/* 2026-11-12 — 11 tabs: they wrap onto a second row on a narrow screen */}
-          <div style={{display:"flex",flexWrap:"wrap",gap:0,marginBottom:24,background:"#fff",borderRadius:"12px 12px 0 0",
-            border:"1px solid #e2e8f0",borderBottom:"2px solid #e2e8f0",overflow:"hidden"}}>
-            {visibleTabs.map(t=>(
-              <button key={t.key} onClick={()=>setActiveTab(t.key)} style={{
-                flex:"1 1 118px",padding:"13px 12px",fontFamily:"'Barlow',sans-serif",fontSize:14,fontWeight:700,
-                whiteSpace:"nowrap",
-                cursor:"pointer",border:"none",background:effTab===t.key?theme.accentDark:"#fff",
-                color:effTab===t.key?"#fff":"#64748b",
-                transition:"all .15s",
-              }}>{t.label}</button>
-            ))}
-          </div>
+          {/* Tab bar — 2026-11-20 (operator): small tiles, the same number in
+              every row (16 tabs → 8 + 8), see HistTabBar */}
+          <HistTabBar tabs={visibleTabs} active={effTab} onPick={setActiveTab} accent={theme.accentDark} />
 
           {/* Video Archive tab — 2026-08-19: absorbed the old "Part Search"
               tab.  Part ID search now plays the ARCHIVED clip for that exact
@@ -2401,6 +2875,7 @@ export default function Historical() {
           {/* Breakdown History tab — master mes_breakdown_log (FY25-26 base +
               manual entries), zone/line filter + Add form, all-plant. */}
           {effTab === "bdlog" && <BreakdownLogTab />}
+          {effTab === "oldslip" && <OldBreakdownSlipTab />}
 
           {/* Cycle Time Study — part-to-part CT of one machine over any
               window, optional model / part code, + output prediction. */}
@@ -2409,13 +2884,23 @@ export default function Historical() {
           {/* 2026-11-12 — saved Control Board sheets (each line's month, saved
               every hour by the MES-API) and the Red Bin rejections per day;
               zone / line / month (date) filters, Save PDF.  HistoricalBoard.jsx */}
-          {["cb4m", "cbops", "cbtrack", "cbdefect", "cbrej"].includes(effTab) && (
+          {["peffhist", "cb4m", "cbops", "cbtrack", "cbdefect", "cbrej", "cbcin", "cbojt", "cbsafety", "cbqchart", "cb5s", "cbswct", "cbskill", "cboits", "robotteach"].includes(effTab) && (
             <Suspense fallback={<div style={{ padding: 24, color: "#64748b", fontSize: 14 }}>Loading…</div>}>
+              {effTab === "peffhist" && <HourlySheetHistory />}
               {effTab === "cb4m" && <BoardSheetHistory key="4m" kind="4m" />}
               {effTab === "cbops" && <BoardSheetHistory key="ops" kind="ops" />}
               {effTab === "cbtrack" && <BoardSheetHistory key="track" kind="track" />}
               {effTab === "cbdefect" && <BoardSheetHistory key="defect" kind="defect" />}
               {effTab === "cbrej" && <RejectionHistory />}
+              {effTab === "cbcin" && <CinHistory key="cin" />}
+              {effTab === "cbojt" && <OjtHistory key="ojt" />}
+              {effTab === "cbsafety" && <CellSheetHistory key="safety" kind="safety" />}
+              {effTab === "cbqchart" && <CellSheetHistory key="qchart" kind="qchart" />}
+              {effTab === "cb5s" && <CellSheetHistory key="5s" kind="5s" />}
+              {effTab === "cbswct" && <CellSheetHistory key="swct" kind="swct" />}
+              {effTab === "cbskill" && <SkillMatrixHistory key="skill" />}
+              {effTab === "cboits" && <BoardSheetHistory key="oits" kind="oits" />}
+              {effTab === "robotteach" && <RobotTeachLog key="robotteach" />}
             </Suspense>
           )}
 
@@ -2428,17 +2913,17 @@ export default function Historical() {
               {/* Zone */}
               <div className="ff">
                 <label>Zone</label>
-                <select value={selZone} onChange={e => setSelZone(e.target.value)}>
-                  <option value="">All Zones</option>
+                <ZoneSelect value={selZone} onChange={e => setSelZone(e.target.value)}>
+                  <option value="">Select zone…</option>
                   {zones.map(z => <option key={z.id} value={z.id}>{z.zone_name}</option>)}
-                </select>
+                </ZoneSelect>
               </div>
 
               {/* Line */}
               <div className="ff">
                 <label>Line *</label>
-                <select value={selLine} onChange={e => setSelLine(e.target.value)}>
-                  <option value="">Select line…</option>
+                <select value={selLine} onChange={e => setSelLine(e.target.value)} disabled={!selZone}>
+                  <option value="">{selZone ? "Select line…" : "Pick a zone first"}</option>
                   {lines.map(l => <option key={l.id} value={l.id}>{l.line_name}</option>)}
                 </select>
               </div>
@@ -2446,7 +2931,7 @@ export default function Historical() {
               {/* Date */}
               <div className="ff">
                 <label>Date *</label>
-                <input type="date" value={selDate} onChange={e => setSelDate(e.target.value)}
+                <DateInput value={selDate} onChange={e => setSelDate(e.target.value)}
                   max={new Date().toISOString().split("T")[0]} />
               </div>
 
@@ -2481,17 +2966,17 @@ export default function Historical() {
               </button>
               {/* Export moved from the old Import/Export page — selected line +
                   date RANGE → hourly-report xlsx (one sheet per shift). */}
-              <div style={{ display:"flex", gap:6, alignItems:"center", flexWrap:"wrap",
+              <div data-export style={{ display:"flex", gap:6, alignItems:"center", flexWrap:"wrap",
                             flex:"1 1 auto", minWidth:0, maxWidth:"100%", boxSizing:"border-box",
                             padding:"6px 10px", background:"#f0fdf4",
                             border:"1px solid #bbf7d0", borderRadius:10 }}>
                 <span style={{ fontSize:12, fontWeight:800, color:"#166534" }}>Export:</span>
-                <input type="date" value={expFrom} onChange={e=>setExpFrom(e.target.value)}
+                <DateInput value={expFrom} onChange={e=>setExpFrom(e.target.value)}
                        max={new Date().toISOString().split("T")[0]}
                        style={{ padding:"7px 8px", border:"1px solid #cbd5e1", borderRadius:8, fontSize:12,
                                 minWidth:0, flex:"1 1 120px" }} />
                 <span style={{ fontSize:13, color:"#94a3b8" }}>→</span>
-                <input type="date" value={expTo} onChange={e=>setExpTo(e.target.value)}
+                <DateInput value={expTo} onChange={e=>setExpTo(e.target.value)}
                        max={new Date().toISOString().split("T")[0]}
                        style={{ padding:"7px 8px", border:"1px solid #cbd5e1", borderRadius:8, fontSize:12,
                                 minWidth:0, flex:"1 1 120px" }} />

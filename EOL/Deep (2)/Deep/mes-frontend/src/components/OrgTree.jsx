@@ -11,6 +11,7 @@
 import { useEffect, useState, useCallback, useRef, useMemo } from "react";
 import { api } from "../api/client";
 import { useAuth } from "../context/AuthContext";
+import { fmtDateTime } from "../utils/dateFmt";
 
 const ROLE_LABEL = {
   operator: "Operator", production: "Operator", leader: "Leader",
@@ -187,7 +188,7 @@ export default function OrgTree() {
                 <Row label="Current shift" val={detail.current_shift ? `Shift ${detail.current_shift}` : "—"} />
                 <Row label="Zones" val={(detail.zones || []).join(", ") || "—"} />
                 <Row label="Lines" val={(detail.lines || []).join(", ") || "—"} />
-                <Row label="Last login" val={detail.last_login ? new Date(detail.last_login).toLocaleString() : "—"} />
+                <Row label="Last login" val={detail.last_login ? fmtDateTime(detail.last_login, { sec: true }) : "—"} />
 
                 {canAssign && ["operator", "production", "leader", "shift_incharge"].includes(detail.role) && (
                   <div style={{ marginTop: 14 }}>

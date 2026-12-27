@@ -17,10 +17,12 @@
 export const PAGE_MODULES = {
   historical: [
     { key: "shift", label: "Hourly Report" },
+    { key: "peffhist", label: "Hourly Sheet" },   // 2026-11-20 — saved at shift end
     { key: "losses", label: "Losses" },
     { key: "video", label: "Video Archive" },
     { key: "trace", label: "Part Traceability" },
     { key: "bdlog", label: "Breakdown History" },
+    { key: "oldslip", label: "Old Breakdown Slip" },   // 2026-12-22 — old paper slip format, view only
     { key: "ctstudy", label: "Cycle Time Study" },
     // 2026-11-12 — saved Control Board sheets + Line Rejection (per day)
     { key: "cb4m", label: "4M Change" },
@@ -28,6 +30,16 @@ export const PAGE_MODULES = {
     { key: "cbtrack", label: "Track Record" },
     { key: "cbdefect", label: "Defect Recording" },
     { key: "cbrej", label: "Line Rejection" },
+    // 2026-11-20 — CIN + the typed-only Control Board sheets
+    { key: "cbcin", label: "CIN" },
+    { key: "cbojt", label: "OJT" },                // 2026-12-05 — OJT records (typed by hand + with a CIN)
+    { key: "cbsafety", label: "Annual Safety" },
+    { key: "cbqchart", label: "Q Chart" },
+    { key: "cb5s", label: "5S Daily" },
+    { key: "cbswct", label: "Std Work / SWCT" },
+    { key: "cbskill", label: "Skill Matrix" },     // 2026-12-12 — saved per 3-month revision
+    { key: "cboits", label: "OITS" },              // 2026-12-23 — a month saved once every issue is closed (view only)
+    { key: "robotteach", label: "Robot Teach Log" },  // 2026-12-12 — robot teach count + biometric
   ],
   // 2026-09-14 — Comments History now has two independently-assignable modules:
   // the comment/remark table and the new Pareto analysis.
@@ -57,6 +69,17 @@ export const PAGE_MODULES = {
   "shift-compile": [
     { key: "line",    label: "Line Report" },
     { key: "compile", label: "Compile Report" },
+  ],
+  // 2026-12-16 — Red Bin Entry: one module per Red Bin zone (key = "zone-" + the Red Bin zone code).
+  // routers/redbin_entry.py applies the same rule: the form lists and saves only the zones shown.
+  "redbin-entry": [
+    { key: "zone-z1", label: "Zone 1 - Seat Slider" },
+    { key: "zone-z2", label: "Zone 2 - Recliner" },
+    { key: "zone-z3", label: "Zone 3 - Loop Pipe" },
+    { key: "zone-z4", label: "Zone 4 - Sub Assembly" },
+    { key: "zone-z5", label: "Zone 5 - Gear Lifter" },
+    { key: "zone-z6", label: "Zone 6 - Press Shop" },
+    { key: "zone-z7", label: "Zone 7 - Thin Recliner" },
   ],
 };
 

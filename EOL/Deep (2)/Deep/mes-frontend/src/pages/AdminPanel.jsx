@@ -1,13 +1,19 @@
+import TrashIcon from "../components/TrashIcon";
+import { cleanSignatureDataUrl } from "../utils/cleanSignature";
 import { useState, useEffect, useRef, useCallback, useMemo, Fragment } from "react";
-import { useAuth } from "../context/AuthContext";
+import { useAuth, roleDefaultCanAccess, roleDefaultCanWrite } from "../context/AuthContext";
 import { api } from "../api/client";
 import AIAssistant from "../components/AIAssistant";
 import NetworkPanel from "./NetworkPanel";
 import { NAV_ITEMS } from "../components/SlideNav";
 import PyConfigEditor from "./PyConfigEditor";
 import FaultConfigPanel from "./FaultConfigPanel";
+import ModelMasterTab from "./ModelMasterTab";
+import PokaYokeMasterTab from "./PokaYokeMasterTab";
 import WeldMaster from "./WeldMaster";
 import ClipPriorityPage from "./ClipPriorityPage";
+import DbBackupRetentionPage from "./DbBackupRetentionPage";   // 2026-11-19 Admin → DB Backup Retention
+import IdleRedirectPage from "./IdleRedirectPage";             // 2026-11-29 Admin → Idle Page Redirect
 import StandardDataPage from "./StandardDataPage";
 // PeffDetailsPage (pages/PeffDetailsPage.jsx) no longer has a tab — replaced by Standard Data, 5-Nov.
 import WorkingCalendarPanel from "../components/WorkingCalendarPanel";
@@ -18,6 +24,10 @@ import TimerConfigPage from "./TimerConfigPage";
 import PanelMapPage from "./PanelMapPage";
 import { LanRefreshSlot } from "../components/LanRefresh";
 import LineSelect from "../components/LineSelect";
+import { MaintSelContext, MaintSelectorBar, loadMaintSel, saveMaintSel, useMaintSel, useApplyOnce } from "../components/MaintSelect";
+import DateInput from "../components/DateInput";
+import { fmtDate, fmtDateTime } from "../utils/dateFmt";
+import ZoneSelect from "../components/ZoneSelect";   // 25-Dec-2026: one zone = picked + fixed
 
 
 // ─── Shared UI helpers ────────────────────────────────────────
@@ -72,13 +82,14 @@ function Pill({ label, color = "blue" }) {
   );
 }
 
-function Btn({ children, onClick, variant = "ghost", size = "md", disabled = false, style: s }) {
+function Btn({ children, onClick, variant = "ghost", size = "md", disabled = false, style: s, dataExport = false }) {
   const [h, setH] = useState(false);
   const pad = size === "sm" ? "5px 12px" : "9px 18px";
   const fs  = size === "sm" ? 11 : 13;
   const styles = {
     primary: { background: h ? "#1d3fa8" : "linear-gradient(135deg,#1e40af,#2563eb)", color: "#fff", border: "none", boxShadow: "0 2px 8px rgba(30,64,175,.3)" },
     danger:  { background: h ? "rgba(220,38,38,.12)" : "rgba(220,38,38,.06)", color: "#dc2626", border: "1px solid rgba(220,38,38,.3)" },
+    delete:  { background: h ? "#fdf0f1" : "#fff", color: "#c30010", border: "1px solid #c30010" },   // 2026-11-26 every delete button
     success: { background: h ? "rgba(22,163,74,.12)"  : "rgba(22,163,74,.06)",  color: "#16a34a", border: "1px solid rgba(22,163,74,.3)"  },
     ghost:   { background: h ? "#f1f5f9" : "#f8fafc", color: h ? "#0f172a" : "#334155", border: `1px solid ${h ? "#3b82f6" : "#e2e8f0"}` },
   };
@@ -86,6 +97,8 @@ function Btn({ children, onClick, variant = "ghost", size = "md", disabled = fal
     <button
       onClick={onClick} disabled={disabled}
       data-variant={variant}
+      data-delete={variant === "delete" ? "" : undefined}
+      data-export={dataExport ? "" : undefined}
       onMouseEnter={() => setH(true)} onMouseLeave={() => setH(false)}
       style={{
         display: "inline-flex", alignItems: "center", gap: 6,
@@ -273,7 +286,7 @@ function ExcelImportButton({ label, templateUrl, importFn, requiredCols, token }
   return (
     <>
       <div style={{ display: "flex", gap: 8 }}>
-        <Btn size="sm" onClick={downloadTemplate}>⬇ Template</Btn>
+        <Btn size="sm" dataExport onClick={downloadTemplate}>⬇ Template</Btn>
         <Btn size="sm" variant="primary" onClick={() => fileRef.current?.click()}>📥 {label}</Btn>
         <input
           ref={fileRef} type="file" accept=".xlsx,.csv"
@@ -443,7 +456,8 @@ const ZONE_SWATCHES = ["#1e40af", "#16a34a", "#b45309", "#dc2626",
                        "#6d28d9", "#0f766e", "#475569"];
 
 export function ZonesPage({ toast, readOnly = false }) {
-  const { token } = useAuth();
+  const { token, user: me } = useAuth();
+  const viewPlant = me?.plantId || 1;   // 21-Dec-2026 two plants: a new zone opens in the plant being viewed
   const [zones,      setZones]      = useState([]);
   const [plants,     setPlants]     = useState([]);
   const [lines,      setLines]      = useState([]);
@@ -576,7 +590,7 @@ export function ZonesPage({ toast, readOnly = false }) {
 
   const openAdd = () => {
     setWizZone(null); setSubPage(0);
-    setInfoForm({ plant_id: plants[0]?.id||"", zone_code:"", zone_name:"", description:"", color:"" });
+    setInfoForm({ plant_id: (plants.find(p => p.id === viewPlant) || plants[0])?.id||"", zone_code:"", zone_name:"", description:"", color:"" });
     setSelLines([]); setShifts(defaultShifts()); setBreaks(defaultBreaks());
     setSlots([]); setZoneModels([]); setMachines([]);
     setWizOpen(true);
@@ -703,8 +717,8 @@ export function ZonesPage({ toast, readOnly = false }) {
         <FF label="Zone Code *">
           <Input value={infoForm.zone_code} onChange={e=>setInfoForm(f=>({...f,zone_code:e.target.value}))} placeholder="ZONE-1" disabled={!!wizZone}/>
         </FF>
-        <FF label="Zone Name *">
-          <Input value={infoForm.zone_name} onChange={e=>setInfoForm(f=>({...f,zone_name:e.target.value}))} placeholder="e.g. Assembly Line A"/>
+        <FF label="Zone Name *" hint="From the maintenance machine master">
+          <MasterZoneSelect token={token} value={infoForm.zone_name} onChange={v=>setInfoForm(f=>({...f,zone_name:v}))}/>
         </FF>
         <FF label="Description">
           <Input value={infoForm.description} onChange={e=>setInfoForm(f=>({...f,description:e.target.value}))} placeholder="Optional"/>
@@ -762,7 +776,7 @@ export function ZonesPage({ toast, readOnly = false }) {
               <div>
                 <div style={{ fontSize:13,fontWeight:600,color:"#0f172a" }}>{l.line_name}</div>
                 <div style={{ fontSize:10,color:"#94a3b8" }}>
-                  {l.line_code}
+                  {l.zone_name || ""}
                   {otherZone && <span style={{ color:"#d97706",marginLeft:6 }}>· other zone</span>}
                 </div>
               </div>
@@ -848,7 +862,7 @@ export function ZonesPage({ toast, readOnly = false }) {
                   {/* Remove button — only for non-default shifts */}
                   {!isDefaultAB && (
                     <button
-                      onClick={()=>{ if(confirm(`Remove Shift ${sh.shift_name}?`)) rmShift(sh.shift_name); }}
+                      data-delete onClick={()=>{ if(confirm(`Remove Shift ${sh.shift_name}?`)) rmShift(sh.shift_name); }}
                       title="Remove this shift"
                       style={{ background:"rgba(220,38,38,.08)",border:"1px solid rgba(220,38,38,.2)",color:"#dc2626",borderRadius:6,cursor:"pointer",fontSize:12,fontWeight:700,padding:"3px 8px" }}
                     >✕ Remove</button>
@@ -915,7 +929,7 @@ export function ZonesPage({ toast, readOnly = false }) {
                 <input type="checkbox" checked={sh.crosses_midnight} onChange={e=>setShiftFld(idx,"crosses_midnight",e.target.checked)}/> midnight
               </label>
               {!isDefaultGap && (
-                <button onClick={()=>rmShift(sh.shift_name)} style={{ background:"none",border:"none",color:"#dc2626",cursor:"pointer",fontSize:16,marginLeft:"auto" }}>✕</button>
+                <button data-delete="icon" onClick={()=>rmShift(sh.shift_name)} style={{ background:"none",border:"none",color:"#dc2626",cursor:"pointer",fontSize:16,marginLeft:"auto" }}>✕</button>
               )}
             </div>
           );
@@ -935,7 +949,7 @@ export function ZonesPage({ toast, readOnly = false }) {
             <label style={{ display:"flex",alignItems:"center",gap:4,fontSize:11,color:"#64748b",whiteSpace:"nowrap" }}>
               <input type="checkbox" checked={b.crosses_midnight} onChange={e=>setBreakFld(i,"crosses_midnight",e.target.checked)}/> midnight
             </label>
-            <button onClick={()=>rmBreak(i)} style={{ background:"none",border:"none",color:"#dc2626",cursor:"pointer",fontSize:18,padding:"0 2px" }}>✕</button>
+            <button data-delete="icon" onClick={()=>rmBreak(i)} style={{ background:"none",border:"none",color:"#dc2626",cursor:"pointer",fontSize:18,padding:"0 2px" }}>✕</button>
           </div>
         ))}
         <Btn size="sm" onClick={addBreak} style={{ marginBottom:8 }}>+ Add Break</Btn>
@@ -979,7 +993,7 @@ export function ZonesPage({ toast, readOnly = false }) {
               <input type="number" min="0" value={s.plan_pieces}     onChange={e=>setSlotFld(i,"plan_pieces",parseInt(e.target.value)||0)}     style={miniInp}/>
               <input type="number" min="0" value={s.working_minutes} onChange={e=>setSlotFld(i,"working_minutes",parseInt(e.target.value)||0)} style={miniInp}/>
               <input type="number" min="0" value={s.slot_order}      onChange={e=>setSlotFld(i,"slot_order",parseInt(e.target.value)||0)}      style={miniInp}/>
-              <button onClick={()=>rmSlot(i)} style={{ background:"none",border:"none",color:"#dc2626",cursor:"pointer",fontSize:16,padding:0 }}>✕</button>
+              <button data-delete="icon" onClick={()=>rmSlot(i)} style={{ background:"none",border:"none",color:"#dc2626",cursor:"pointer",fontSize:16,padding:0 }}>✕</button>
             </div>
           ))}
         </div>
@@ -1028,7 +1042,7 @@ export function ZonesPage({ toast, readOnly = false }) {
                         </td>
                       )}
                       <td style={{ padding:"8px 12px",fontWeight:500,color:"#0f172a" }}>{m.model_name}</td>
-                      <td style={{ padding:"8px 12px",fontFamily:"monospace",fontSize:11,color:"#64748b" }}>{m.line_code}</td>
+                      <td style={{ padding:"8px 12px",fontSize:11,color:"#64748b" }}>{m.line_name || m.line_code}</td>
                       <td style={{ padding:"8px 12px" }}>
                         {entries.length>1
                           ? <span style={{ padding:"2px 9px",borderRadius:99,fontSize:10,fontWeight:700,background:"rgba(217,119,6,.12)",color:"#d97706" }}>⚠ Duplicate Bit</span>
@@ -1065,20 +1079,19 @@ export function ZonesPage({ toast, readOnly = false }) {
         <div style={{ overflowX:"auto" }}>
           <table style={{ width:"100%",borderCollapse:"collapse",fontSize:12 }}>
             <thead>
-              <tr>{["Line Code","Line Name","PLC IP","Port","Protocol","OK Bit","NG Bit","Ideal CT","Status"].map(h=>(
+              <tr>{["Line Name","PLC IP","Port","Protocol","OK Count Reg","NG Count Reg","Ideal CT","Status"].map(h=>(
                 <th key={h} style={{ padding:"8px 10px",textAlign:"left",fontSize:9,fontWeight:700,letterSpacing:".08em",textTransform:"uppercase",color:"#64748b",borderBottom:"2px solid #e2e8f0",whiteSpace:"nowrap" }}>{h}</th>
               ))}</tr>
             </thead>
             <tbody>
               {machines.map(m=>(
                 <tr key={m.id} style={{ borderBottom:"1px solid #f1f5f9" }}>
-                  <td style={{ padding:"10px 10px",fontFamily:"monospace",fontWeight:700,color:"#1e40af" }}>{m.line_code}</td>
                   <td style={{ padding:"10px 10px",fontWeight:500,color:"#0f172a",maxWidth:160,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap" }}>{m.line_name}</td>
                   <td style={{ padding:"10px 10px",fontFamily:"monospace",color:"#334155" }}>{m.plc_ip||"—"}</td>
                   <td style={{ padding:"10px 10px",fontFamily:"monospace",color:"#64748b" }}>{m.plc_port||"—"}</td>
                   <td style={{ padding:"10px 10px" }}>{m.protocol ? <span style={{ padding:"2px 8px",borderRadius:99,fontSize:10,fontWeight:700,background:"rgba(30,64,175,.1)",color:"#1e40af" }}>{m.protocol}</span> : "—"}</td>
-                  <td style={{ padding:"10px 10px",fontFamily:"monospace",color:"#7c3aed",fontWeight:700 }}>{m.ok_bit_address||"—"}</td>
-                  <td style={{ padding:"10px 10px",fontFamily:"monospace",color:"#dc2626",fontWeight:700 }}>{m.ng_bit_address||"—"}</td>
+                  <td style={{ padding:"10px 10px",fontFamily:"monospace",color:"#7c3aed",fontWeight:700 }}>{m.ok_data_register||"—"}</td>
+                  <td style={{ padding:"10px 10px",fontFamily:"monospace",color:"#dc2626",fontWeight:700 }}>{m.ng_data_register||"—"}</td>
                   <td style={{ padding:"10px 10px",fontFamily:"monospace" }}>{m.ideal_cycle_time ? `${m.ideal_cycle_time}s` : "—"}</td>
                   <td style={{ padding:"10px 10px" }}><Pill label={m.collector_status||"stopped"} color={m.collector_status==="running"?"green":"gray"}/></td>
                 </tr>
@@ -1168,7 +1181,117 @@ export function ZonesPage({ toast, readOnly = false }) {
 }
 
 // ─── PRODUCTION LINES PAGE ────────────────────────────────────
-const BLANK_MACHINE = { machine_name:"", plc_ip:"", plc_port:5002, protocol:"MC4E", ok_bit_address:"L108", ng_bit_address:"L109", status_address:"D6005", model_address:"D6048", ideal_cycle_time:15.0, max_allowed_cycle:16.0, ok_ng_pulse_min_gap:0.5, sensor_ok_address:"", process_seq_address:"", override_address:"" };
+// 16-Nov-2026 — every machine counts from its OK / NG data registers
+// (count_mode "register"); the old OK / NG bit-address fields are no longer
+// shown.  A new machine stores its count registers in the bit columns too, as
+// most existing machines do.  Old values: /home/server/backup_bit_address_20261116.*
+const BLANK_MACHINE = { machine_name:"", machine_no:"", station_tag:"", plc_ip:"", plc_port:5002, protocol:"MC4E", ok_bit_address:"", ng_bit_address:"", count_mode:"register", ok_data_register:"", ng_data_register:"", status_address:"D6005", model_address:"D6048", ideal_cycle_time:15.0, max_allowed_cycle:16.0, ok_ng_pulse_min_gap:0.5, sensor_ok_address:"", process_seq_address:"", override_address:"" };
+
+// ── Maintenance-master pickers (16-Nov-2026) ───────────────────
+// Operator: zones, lines and machines are picked from the maintenance machine
+// master (maintenance_db) — zone first, then line, then machine_no — and the
+// machine name follows the machine_no — number first: "YNC_SS_04 (BALL_GUIDE_INSERT)".  The
+// server checks the same rule, so nothing outside the master can be saved.
+const _mmCache = {};
+function mmGet(url, token) {
+  if (!_mmCache[url]) _mmCache[url] = api.get(url, token).catch(e => { delete _mmCache[url]; throw e; });
+  return _mmCache[url];
+}
+function mmName(master, no, tag) {
+  const s = no ? `${no} (${master})` : (master || "");
+  return (tag || "").trim() ? `${s} ${tag.trim()}` : s;
+}
+
+function MasterZoneSelect({ token, value, onChange, disabled }) {
+  const [zones, setZones] = useState([]);
+  useEffect(() => { mmGet("/api/machines/master/zones", token).then(z => setZones(Array.isArray(z) ? z : [])).catch(() => {}); }, [token]);
+  const known = zones.some(z => z.zone_name === value);
+  return (
+    <Select value={value || ""} onChange={e => onChange(e.target.value)} disabled={disabled}>
+      <option value="">Select zone from the maintenance master…</option>
+      {value && !known && <option value={value}>{value} (not in master)</option>}
+      {zones.map(z => <option key={z.zone_name} value={z.zone_name}>{z.zone_name} · {z.line_count} lines</option>)}
+    </Select>
+  );
+}
+
+function MasterLineSelect({ token, zone, value, onChange, disabled }) {
+  const [lines, setLines] = useState([]);
+  useEffect(() => {
+    if (!zone) { setLines([]); return; }
+    mmGet(`/api/machines/master/lines?zone=${encodeURIComponent(zone)}`, token)
+      .then(l => setLines(Array.isArray(l) ? l : [])).catch(() => setLines([]));
+  }, [zone, token]);
+  const known = lines.some(l => l.line_name === value);
+  return (
+    <Select value={value || ""} onChange={e => onChange(e.target.value)} disabled={disabled || !zone}>
+      <option value="">{zone ? "Select line from the maintenance master…" : "Pick the zone first"}</option>
+      {value && !known && <option value={value}>{value} (not in master)</option>}
+      {lines.map(l => <option key={l.line_name} value={l.line_name}>{l.line_name} · {l.machine_count} machines</option>)}
+    </Select>
+  );
+}
+
+// Machine picker: zone → line → machine_no, name read-only.  `form` holds
+// machine_no / station_tag / machine_name / plc_ip; onPick merges changes.
+function MasterMachinePicker({ token, lineName, form, onPick, selfId, disabled }) {
+  const [zone, setZone] = useState("");
+  const [line, setLine] = useState(lineName || "");
+  const [machines, setMachines] = useState([]);
+  const [zones, setZones] = useState([]);
+  useEffect(() => { mmGet("/api/machines/master/zones", token).then(z => setZones(Array.isArray(z) ? z : [])).catch(() => {}); }, [token]);
+  // Start from the MES line's own master line (same name since 16-Nov).
+  useEffect(() => {
+    if (!lineName) return;
+    mmGet(`/api/machines/master/machines?line=${encodeURIComponent(lineName)}`, token)
+      .then(m => { const a = Array.isArray(m) ? m : []; if (a.length) { setZone(a[0].zone_name); setLine(lineName); } })
+      .catch(() => {});
+  }, [lineName, token]);
+  useEffect(() => {
+    if (!line) { setMachines([]); return; }
+    mmGet(`/api/machines/master/machines?line=${encodeURIComponent(line)}`, token)
+      .then(m => setMachines(Array.isArray(m) ? m : [])).catch(() => setMachines([]));
+  }, [line, token]);
+  const cur = machines.find(m => m.machine_no === form.machine_no);
+  const others = (cur?.used_by || []).filter(u => u.plc_id !== selfId);
+  const pick = (no) => {
+    const m = machines.find(x => x.machine_no === no);
+    if (!m) { onPick({ machine_no: "", machine_name: "" }); return; }
+    onPick({ machine_no: m.machine_no, machine_name: mmName(m.master_name, m.machine_no, form.station_tag),
+             ...(m.ip && !form.plc_ip ? { plc_ip: m.ip } : {}) });
+  };
+  const setTag = (t) => onPick({ station_tag: t, machine_name: cur ? mmName(cur.master_name, cur.machine_no, t) : form.machine_name });
+  return (
+    <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr 1fr", gap:12, gridColumn:"span 3" }}>
+      <FF label="Zone (maintenance) *">
+        <Select value={zone} onChange={e => { setZone(e.target.value); setLine(""); pick(""); }} disabled={disabled}>
+          <option value="">Select zone…</option>
+          {zones.map(z => <option key={z.zone_name} value={z.zone_name}>{z.zone_name}</option>)}
+        </Select>
+      </FF>
+      <FF label="Line (maintenance) *">
+        <MasterLineSelect token={token} zone={zone} value={line} onChange={v => { setLine(v); pick(""); }} disabled={disabled}/>
+      </FF>
+      <FF label="Machine No *">
+        <Select value={form.machine_no || ""} onChange={e => pick(e.target.value)} disabled={disabled || !line}>
+          <option value="">{line ? "Select machine…" : "Pick the line first"}</option>
+          {form.machine_no && !cur && <option value={form.machine_no}>{form.machine_no} (not in this line)</option>}
+          {machines.map(m => (
+            <option key={m.machine_no} value={m.machine_no}>
+              {m.machine_no} — {m.master_name}{(m.used_by || []).some(u => u.plc_id !== selfId) ? " · in use" : ""}
+            </option>
+          ))}
+        </Select>
+      </FF>
+      <FF label="Machine Name (from the machine no.)" style={{ gridColumn:"span 2" }}>
+        <Input value={form.machine_name || ""} readOnly style={{ background:"#f1f5f9" }}/>
+      </FF>
+      <FF label="Station tag" hint={others.length ? `Also used by: ${others.map(u => u.machine_name).join(", ")} — give each a tag (ST#1, ST#2…)` : "Only when two MES stations share one machine no."}>
+        <Input value={form.station_tag || ""} onChange={e => setTag(e.target.value)} placeholder="ST#1" disabled={disabled}/>
+      </FF>
+    </div>
+  );
+}
 
 // ── Recliner-zone ONLY ─────────────────────────────────────────
 // A recliner machine runs N production PROCESSES on one PLC; each process has
@@ -1240,7 +1363,7 @@ function ReclinerConfig({ line, token, toast }) {
         <div key={i} style={{ background:"#fff", border:"1px solid #fde68a", borderRadius:10, padding:12, marginBottom:10 }}>
           <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center", marginBottom:10 }}>
             <span style={{ fontWeight:700, fontSize:12, color:"#b45309" }}>Process {p.process_no}</span>
-            <Btn size="sm" variant="danger" onClick={() => rmProc(i)}>Remove</Btn>
+            <Btn size="sm" variant="delete" onClick={() => rmProc(i)}>Remove</Btn>
           </div>
           <div style={{ display:"grid", gridTemplateColumns:"1.4fr .9fr 1fr 1fr .8fr", gap:10 }}>
             <FF label="Process Name"><Input value={p.process_name} onChange={e=>setP(i,"process_name",e.target.value)} placeholder="e.g. Welding-1"/></FF>
@@ -1265,8 +1388,139 @@ function ReclinerConfig({ line, token, toast }) {
   );
 }
 
+// 21-Dec-2026 (operator: "a option in Bawal 2 for line shift ki m add kru ya fir koi line zone 1 se 2 me gya h or
+// vo sara data new plant me hi dikhe"; choice "Split by move date"): move a line to a zone of either plant from a
+// production date.  Days before the date stay with the old plant + zone.  Only the latest move of a line can be
+// deleted (password, like every delete); the line goes back to its old place.
+function LineMoveModal({ token, toast, viewPlant, onClose, onMoved }) {
+  const [lines, setLines] = useState([]);
+  const [zones, setZones] = useState([]);
+  const [moves, setMoves] = useState([]);
+  const [form,  setForm]  = useState({ line_id: "", to_zone_id: "", from_date: "", note: "" });
+  const [busy,  setBusy]  = useState(false);
+  const [dateEdit, setDateEdit] = useState(null);   // 22-Dec-2026 change a move's date: { id, date }
+  const prodToday = () => {
+    const t = new Date(Date.now() - (8 * 60 + 30) * 60000);
+    return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, "0")}-${String(t.getDate()).padStart(2, "0")}`;
+  };
+  const load = useCallback(async () => {
+    try {
+      const [l, z, m] = await Promise.all([api.get("/api/lines/?all_plants=1", token),
+                                           api.get("/api/zones/?all_plants=1", token),
+                                           api.get("/api/plants/line-moves", token)]);
+      setLines(Array.isArray(l) ? l : []); setZones(Array.isArray(z) ? z : []); setMoves(Array.isArray(m) ? m : []);
+    } catch (e) { toast(e.message || "Failed to load", "err"); }
+  }, [token]);
+  useEffect(() => { load(); setForm(f => ({ ...f, from_date: prodToday() })); }, [load]);
+  const byPlant = (rows, name) => {
+    const g = {};
+    rows.forEach(r => { const k = r.plant_name || ""; (g[k] = g[k] || []).push(r); });
+    return Object.entries(g).map(([pn, rs]) => (
+      <optgroup key={pn} label={pn}>{rs.map(r => <option key={r.id} value={r.id}>{name(r)}</option>)}</optgroup>));
+  };
+  const line = lines.find(l => String(l.id) === String(form.line_id));
+  const zone = zones.find(z => String(z.id) === String(form.to_zone_id));
+  const dmy  = (d) => d ? String(d).slice(0, 10).split("-").reverse().join("-") : "";
+  const save = async () => {
+    if (!line || !zone || !form.from_date) { toast("Pick the line, the new zone and the date", "err"); return; }
+    if (!window.confirm(`Move ${line.line_code} to ${zone.plant_name} · ${zone.zone_name} from ${dmy(form.from_date)}?\n\n` +
+                        `From that date its data shows in ${zone.plant_name}; earlier days stay in ${line.plant_name}. ` +
+                        `The line takes the new zone's shifts, breaks and hourly slots.`)) return;
+    setBusy(true);
+    try {
+      await api.post("/api/plants/line-moves", { line_id: line.id, to_zone_id: zone.id, from_date: form.from_date,
+                                                 note: form.note }, token);
+      toast(`${line.line_code} moved ✓`);
+      setForm({ line_id: "", to_zone_id: "", from_date: prodToday(), note: "" });
+      load(); onMoved && onMoved();
+    } catch (e) { toast(e.message, "err"); }
+    finally { setBusy(false); }
+  };
+  const undo = async (m) => {
+    if (!window.confirm(`Delete this move? ${m.line_code} goes back to ${m.from_plant} · ${m.from_zone || "no zone"}.`)) return;
+    try { await api.delete(`/api/plants/line-moves/${m.id}`, token); toast("Move deleted ✓"); load(); onMoved && onMoved(); }
+    catch (e) { toast(e.message, "err"); }
+  };
+  const saveDate = async (m) => {
+    const nd = dateEdit?.date;
+    if (!nd) { toast("Pick the new date", "err"); return; }
+    if (String(nd).slice(0, 10) === String(m.from_date).slice(0, 10)) { setDateEdit(null); return; }
+    if (!window.confirm(`Change the move date of ${m.line_code} from ${dmy(m.from_date)} to ${dmy(nd)}?\n\n` +
+                        `From ${dmy(nd)} its data shows in ${m.to_plant}; earlier days stay in ${m.from_plant}.`)) return;
+    setBusy(true);
+    try {
+      await api.put(`/api/plants/line-moves/${m.id}`, { from_date: nd }, token);
+      toast("Move date changed ✓"); setDateEdit(null); load(); onMoved && onMoved();
+    } catch (e) { toast(e.message, "err"); }
+    finally { setBusy(false); }
+  };
+  const cell = { padding: "7px 8px", borderBottom: "1px solid #f1f5f9", fontSize: 12, whiteSpace: "nowrap" };
+  const zonesSorted = [...zones].sort((a, b) => (b.plant_id === viewPlant) - (a.plant_id === viewPlant));
+  return (
+    <Modal open onClose={onClose} title="Move a line" wide>
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
+        <FF label="Line *">
+          <Select value={form.line_id} onChange={e => setForm(f => ({ ...f, line_id: e.target.value }))}>
+            <option value="">— pick a line —</option>
+            {byPlant(lines, l => `${l.line_code} — ${l.line_name}${l.zone_name ? ` (${l.zone_name})` : ""}`)}
+          </Select>
+        </FF>
+        <FF label="New zone *" hint="Add the zone first in Admin → Zones (choose its plant there).">
+          <Select value={form.to_zone_id} onChange={e => setForm(f => ({ ...f, to_zone_id: e.target.value }))}>
+            <option value="">— pick a zone —</option>
+            {byPlant(zonesSorted, z => `${z.zone_name} (${z.zone_code})`)}
+          </Select>
+        </FF>
+        <FF label="In the new zone from *" hint="Production date (08:30 → 08:30). Earlier days stay with the old plant / zone.">
+          <DateInput value={form.from_date} max={prodToday()} style={inputStyle} onChange={e => setForm(f => ({ ...f, from_date: e.target.value }))} />
+        </FF>
+        <FF label="Note">
+          <Input value={form.note} placeholder="optional" onChange={e => setForm(f => ({ ...f, note: e.target.value }))} />
+        </FF>
+      </div>
+      <ModalActions>
+        <Btn onClick={onClose}>Close</Btn>
+        <Btn variant="primary" onClick={save} disabled={busy || !form.line_id || !form.to_zone_id || !form.from_date}>
+          {busy ? "Moving…" : "Move line"}</Btn>
+      </ModalActions>
+      <div style={{ marginTop: 18, fontSize: 11, fontWeight: 700, color: "#64748b", letterSpacing: ".08em", textTransform: "uppercase" }}>
+        Move history</div>
+      {moves.length === 0 ? <div style={{ fontSize: 12, color: "#94a3b8", padding: "8px 0" }}>No line has moved yet.</div> : (
+        <div style={{ overflowX: "auto" }}>
+          <table style={{ width: "100%", borderCollapse: "collapse" }}>
+            <thead><tr>{["Line", "From", "To", "From date", "By", ""].map(h =>
+              <th key={h} style={{ ...cell, textAlign: "left", fontSize: 10, color: "#64748b", textTransform: "uppercase" }}>{h}</th>)}</tr></thead>
+            <tbody>{moves.map(m => (
+              <tr key={m.id}>
+                <td style={{ ...cell, fontWeight: 700 }}>{m.line_code}</td>
+                <td style={cell}>{m.from_plant} · {m.from_zone || "—"}</td>
+                <td style={cell}>{m.to_plant} · {m.to_zone || "—"}</td>
+                <td style={cell}>{dateEdit?.id === m.id ? (
+                  <span style={{ display: "inline-flex", gap: 6, alignItems: "center" }}>
+                    <DateInput value={dateEdit.date} max={prodToday()} style={{ ...inputStyle, width: 140 }}
+                               onChange={e => setDateEdit(x => ({ ...x, date: e.target.value }))} />
+                    <Btn variant="primary" size="sm" disabled={busy} onClick={() => saveDate(m)}>Save</Btn>
+                    <Btn size="sm" onClick={() => setDateEdit(null)}>Cancel</Btn>
+                  </span>) : dmy(m.from_date)}</td>
+                <td style={cell} title={m.note || ""}>{m.by_name || ""}</td>
+                <td style={cell}><span style={{ display: "inline-flex", gap: 6 }}>
+                  {dateEdit?.id !== m.id && <Btn size="sm" onClick={() => setDateEdit({ id: m.id, date: String(m.from_date).slice(0, 10) })}>Change date</Btn>}
+                  {m.is_last && <Btn variant="delete" size="sm" onClick={() => undo(m)}>Delete</Btn>}</span></td>
+              </tr>))}</tbody>
+          </table>
+        </div>)}
+    </Modal>
+  );
+}
+
 export function LinesPage({ toast, readOnly = false }) {
-  const { token } = useAuth();
+  const { token, user: me } = useAuth();
+  const viewPlant = me?.plantId || 1;   // 21-Dec-2026 two plants: a new line opens in the plant being viewed
+  const [moveOpen, setMoveOpen] = useState(false);
+  // 22-Dec-2026 (operator: "is page par zone ki tiles laga de filter ke liye and jab all zone rahe tab ek zone ki
+  // sabhi lines ek sath hi ho"): zone tiles above the list; All zones = lines grouped zone by zone
+  const [lineZone, setLineZone] = useState(() => sessionStorage.getItem("ap_lines_zone") || "all");
+  const pickLineZone = (v) => { setLineZone(v); try { sessionStorage.setItem("ap_lines_zone", v); } catch { /* ignore */ } };
   const [lines,      setLines]      = useState([]);
   const [plants,     setPlants]     = useState([]);
   const [zones,      setZones]      = useState([]);
@@ -1509,7 +1763,7 @@ export function LinesPage({ toast, readOnly = false }) {
   // ── Open handlers ─────────────────────────────────────────────
   const openAdd = () => {
     setEditing(null); setSubPage(0); setMachineForm(null);
-    setBasicForm({ plant_id: plants[0]?.id || "", line_code:"", line_name:"", db_table_name:"", zone_id:"" });
+    setBasicForm({ plant_id: (plants.find(p => p.id === viewPlant) || plants[0])?.id || "", line_code:"", line_name:"", db_table_name:"", zone_id:"" });
     setInfoUnlocked(false);
     setZoneShiftsCfg([]); setActiveShifts(["A","B"]);
     setMachines([]); setDashboardPlcId(null);
@@ -1590,7 +1844,12 @@ export function LinesPage({ toast, readOnly = false }) {
   const saveMachine = async () => {
     if (!editing || !machineForm) return;
     const { id, ...body } = machineForm;
-    if (!body.machine_name || !body.plc_ip) { toast("Machine name and IP required", "err"); return; }
+    if (!body.machine_no && !(id && !machineForm._hadNo)) { toast("Pick the machine (zone → line → machine no.) from the maintenance master", "err"); return; }
+    if (!body.plc_ip) { toast("PLC IP required", "err"); return; }
+    if (!body.ok_data_register) { toast("OK count register required (e.g. D101)", "err"); return; }
+    body.count_mode = "register";
+    if (!id) { body.ok_bit_address = body.ok_data_register; body.ng_bit_address = body.ng_data_register || ""; }
+    delete body._hadNo;
     setSaving(true);
     try {
       if (id) { await api.put(`/api/lines/${editing.id}/machines/${id}`, body, token); }
@@ -1738,24 +1997,69 @@ export function LinesPage({ toast, readOnly = false }) {
   const miniInp    = { ...inputStyle, padding:"8px 10px", fontSize:12 };
   const rowStyle   = { display:"flex", alignItems:"center", gap:8, marginBottom:8 };
 
+  // zone groups in the Zones order (zone code), lines inside a zone in their usual order; a zone with no line has no tile
+  const zKey = (l) => (l.zone_id == null ? "none" : String(l.zone_id));
+  const lineGroups = [];
+  {
+    const seen = new Map();
+    const order = [...zones.map(z => String(z.id)), ...lines.map(zKey)];
+    for (const k of order) {
+      if (seen.has(k)) continue;
+      const ls = lines.filter(l => zKey(l) === k);
+      if (!ls.length) continue;
+      const z = zones.find(zz => String(zz.id) === k);
+      const g = { key: k, name: k === "none" ? "No zone" : (z?.zone_name || ls[0].zone_name || `Zone ${k}`), lines: ls };
+      seen.set(k, g); lineGroups.push(g);
+    }
+  }
+  const zoneSel = lineZone !== "all" && lineGroups.some(g => g.key === lineZone) ? lineZone : "all";
+  const shownGroups = zoneSel === "all" ? lineGroups : lineGroups.filter(g => g.key === zoneSel);
+
   return (
     <div>
-      <div style={{ display:"flex", justifyContent:"flex-end", marginBottom:20 }}>
+      <div style={{ display:"flex", justifyContent:"flex-end", gap:8, marginBottom:20 }}>
+        {!readOnly && <Btn onClick={() => setMoveOpen(true)}>⇄ Move line</Btn>}
         <Btn variant="primary" onClick={openAdd}>+ Add Line</Btn>
       </div>
+      {moveOpen && <LineMoveModal token={token} toast={toast} viewPlant={viewPlant}
+                                  onClose={() => setMoveOpen(false)} onMoved={load} />}
+      {!loading && lineGroups.length > 0 && (
+        <div data-line-zone-tiles="" style={{ display:"flex", gap:8, flexWrap:"wrap", marginBottom:14, alignItems:"center" }}>
+          <span style={{ fontSize:11, fontWeight:700, color:"#64748b", textTransform:"uppercase", letterSpacing:".06em", marginRight:2 }}>Zone:</span>
+          {[{ key:"all", name:"All Zones", n: lines.length }, ...lineGroups.map(g => ({ key:g.key, name:g.name, n:g.lines.length }))].map(t => {
+            const on = zoneSel === t.key;
+            return (
+              <button key={t.key} type="button" data-line-zone={t.key} onClick={() => pickLineZone(t.key)}
+                style={{ padding:"6px 13px", borderRadius:99, fontSize:12.5, fontWeight:700, cursor:"pointer",
+                  border: on ? "1.5px solid #1e40af" : "1px solid #e2e8f0",
+                  background: on ? "rgba(30,64,175,.1)" : "#fff", color: on ? "#1e40af" : "#475569" }}>
+                {t.name} <span style={{ opacity:.55, fontWeight:600 }}>({t.n})</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
       <Card>
         {loading ? <Spinner /> : lines.length===0 ? <EmptyState text="No lines yet" sub="Add a production line to begin" /> : (
-          lines.map(l => {
+          shownGroups.map(g => (
+          <div key={g.key} data-line-zone-group={g.key}>
+          {zoneSel === "all" && (
+            <div style={{ display:"flex", alignItems:"center", gap:8, padding:"14px 0 6px", borderBottom:"2px solid #e2e8f0" }}>
+              <span style={{ fontSize:13, fontWeight:800, color:"#1e40af", textTransform:"uppercase", letterSpacing:.3 }}>{g.name}</span>
+              <span style={{ fontSize:11, fontWeight:700, color:"#94a3b8" }}>{g.lines.length} line{g.lines.length === 1 ? "" : "s"}</span>
+            </div>
+          )}
+          {g.lines.map(l => {
             const running = l.collector_status === "running";
             return (
-              <div key={l.id} style={{ display:"flex", alignItems:"center", gap:14, padding:"14px 0", borderBottom:"1px solid #f1f5f9" }}>
+              <div key={l.id} className="ap-linerow" style={{ display:"flex", alignItems:"center", gap:14, padding:"14px 0", borderBottom:"1px solid #f1f5f9" }}>
                 <div style={{ width:38, height:38, borderRadius:9, flexShrink:0, background:running?"rgba(22,163,74,.1)":"#f8fafc", border:`1px solid ${running?"rgba(22,163,74,.3)":"#e2e8f0"}`, display:"flex", alignItems:"center", justifyContent:"center", fontSize:16, color:running?"#16a34a":"#94a3b8", fontWeight:700 }}>
                   {running ? "▶" : "■"}
                 </div>
                 <div style={{ flex:1, minWidth:0 }}>
                   <div style={{ fontWeight:700, fontSize:14, color:"#0f172a" }}>{l.line_name}</div>
                   <div style={{ fontSize:11, color:"#94a3b8", marginTop:2 }}>
-                    {l.plant_name} · {l.line_code} · {l.db_table_name}
+                    {l.plant_name} · {l.db_table_name}
                     {l.zone_name && <span style={{ marginLeft:6, color:"#1e40af", fontWeight:600 }}>· {l.zone_name}</span>}
                     {l.active_shifts && l.active_shifts !== "A,B" && <span style={{ marginLeft:6, color:"#d97706", fontWeight:600 }}>· Shifts: {l.active_shifts}</span>}
                   </div>
@@ -1801,7 +2105,9 @@ export function LinesPage({ toast, readOnly = false }) {
                 </div>
               </div>
             );
-          })
+          })}
+          </div>
+          ))
         )}
       </Card>
 
@@ -1882,8 +2188,9 @@ export function LinesPage({ toast, readOnly = false }) {
               <FF label="Line Code *">
                 <Input value={basicForm.line_code} onChange={e=>setBasicForm(f=>({...f,line_code:e.target.value}))} placeholder="YNC-L2" disabled={!!editing && !infoUnlocked}/>
               </FF>
-              <FF label="Line Name *">
-                <Input value={basicForm.line_name} onChange={e=>setBasicForm(f=>({...f,line_name:e.target.value}))} placeholder="e.g. Production Line 2"/>
+              <FF label="Line Name *" hint="From the maintenance machine master — lines of the zone chosen below">
+                <MasterLineSelect token={token} zone={zones.find(z => String(z.id) === String(basicForm.zone_id))?.zone_name || ""}
+                                  value={basicForm.line_name} onChange={v=>setBasicForm(f=>({...f,line_name:v}))}/>
               </FF>
               <FF label="DB Table Name *" hint="Created automatically on provision">
                 <Input value={basicForm.db_table_name} onChange={e=>setBasicForm(f=>({...f,db_table_name:e.target.value}))} placeholder="ync_l2_dashboard" disabled={!!editing && !infoUnlocked}/>
@@ -1976,7 +2283,8 @@ export function LinesPage({ toast, readOnly = false }) {
         {subPage === 2 && (
           <div>
             {(() => {
-              const zn = (editing && (editing.zone_name || (zones.find(z => z.id === editing.zone_id) || {}).zone_name)) || "";
+              // 2026-11-25: the feature zone (YWD_RC sits in zone YWD, still a Recliner line)
+              const zn = (editing && (editing.feature_zone_name || editing.zone_name || (zones.find(z => z.id === editing.zone_id) || {}).zone_name)) || "";
               return zn.trim().toLowerCase() === "recliner"
                 ? <ReclinerConfig line={editing} token={token} toast={toast} /> : null;
             })()}
@@ -1990,17 +2298,16 @@ export function LinesPage({ toast, readOnly = false }) {
               <div style={{ background:"#f8fafc", border:"1.5px solid #e2e8f0", borderRadius:12, padding:18, marginBottom:18 }}>
                 <div style={{ fontSize:12, fontWeight:700, color:"#0f172a", marginBottom:14 }}>{machineForm.id ? "Edit Machine" : "New Machine"}</div>
                 <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr 1fr", gap:12, marginBottom:14 }}>
-                  <FF label="Machine Name *" style={{ gridColumn:"span 3" }}>
-                    <Input value={machineForm.machine_name} onChange={e=>setMF("machine_name",e.target.value)} placeholder="e.g. Main PLC, Robot Arm 1"/>
-                  </FF>
+                  <MasterMachinePicker token={token} lineName={editing?.line_name} form={machineForm} selfId={machineForm.id}
+                                       onPick={p => setMachineForm(f => ({ ...f, ...p }))}/>
                   <FF label="PLC IP *"><Input value={machineForm.plc_ip} onChange={e=>setMF("plc_ip",e.target.value)} placeholder="192.168.30.151"/></FF>
                   <FF label="Port"><Input type="number" value={machineForm.plc_port} onChange={e=>setMF("plc_port",parseInt(e.target.value))}/></FF>
                   <FF label="Protocol"><Select value={machineForm.protocol} onChange={e=>setMF("protocol",e.target.value)}><option>MC4E</option><option>MC3E</option></Select></FF>
                 </div>
                 <div style={{ fontSize:11, fontWeight:700, color:"#64748b", letterSpacing:".08em", textTransform:"uppercase", marginBottom:10 }}>Signal Registers</div>
                 <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr 1fr 1fr", gap:10, marginBottom:14 }}>
-                  <FF label="OK Bit"><Input value={machineForm.ok_bit_address} onChange={e=>setMF("ok_bit_address",e.target.value)}/></FF>
-                  <FF label="NG Bit"><Input value={machineForm.ng_bit_address} onChange={e=>setMF("ng_bit_address",e.target.value)}/></FF>
+                  <FF label="OK Count Register *"><Input value={machineForm.ok_data_register||""} onChange={e=>setMF("ok_data_register",e.target.value.trim().toUpperCase())} placeholder="e.g. D101"/></FF>
+                  <FF label="NG Count Register"><Input value={machineForm.ng_data_register||""} onChange={e=>setMF("ng_data_register",e.target.value.trim().toUpperCase())} placeholder="e.g. D102"/></FF>
                   <FF label="Status Word"><Input value={machineForm.status_address} onChange={e=>setMF("status_address",e.target.value)}/></FF>
                   <FF label="Model Word"><Input value={machineForm.model_address} onChange={e=>setMF("model_address",e.target.value)}/></FF>
                 </div>
@@ -2010,12 +2317,8 @@ export function LinesPage({ toast, readOnly = false }) {
                   <FF label="Max CT (sec)"><Input type="number" step="0.1" value={machineForm.max_allowed_cycle} onChange={e=>setMF("max_allowed_cycle",parseFloat(e.target.value))}/></FF>
                   <FF label="Pulse Gap (sec)"><Input type="number" step="0.1" value={machineForm.ok_ng_pulse_min_gap} onChange={e=>setMF("ok_ng_pulse_min_gap",parseFloat(e.target.value))}/></FF>
                 </div>
-                <div style={{ fontSize:11, fontWeight:700, color:"#64748b", letterSpacing:".08em", textTransform:"uppercase", marginBottom:10 }}>Poka Yoke Registers (optional)</div>
-                <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr 1fr", gap:10, marginBottom:16 }}>
-                  <FF label="Sensor OK"><Input value={machineForm.sensor_ok_address} onChange={e=>setMF("sensor_ok_address",e.target.value)} placeholder="e.g. L110"/></FF>
-                  <FF label="Process Seq"><Input value={machineForm.process_seq_address} onChange={e=>setMF("process_seq_address",e.target.value)} placeholder="e.g. D6010"/></FF>
-                  <FF label="Override Bit"><Input value={machineForm.override_address} onChange={e=>setMF("override_address",e.target.value)} placeholder="e.g. D6011"/></FF>
-                </div>
+                {/* 16-Nov-2026 — Sensor OK / Override / Process Seq removed: unused by MES
+                    (backups /home/server/backup_{sensorok_override,process_seq}_20261116.*). */}
                 <div style={{ display:"flex", gap:8 }}>
                   <Btn variant="primary" onClick={saveMachine} disabled={saving}>{saving?"Saving…":"Save Machine ✓"}</Btn>
                   <Btn onClick={() => setMachineForm(null)}>Cancel</Btn>
@@ -2037,8 +2340,8 @@ export function LinesPage({ toast, readOnly = false }) {
                     </div>
                     <div style={{ display:"flex", gap:6 }}>
                       <LiveReadButton machine={m} />
-                      <Btn size="sm" onClick={() => setMachineForm({...m})}>Edit</Btn>
-                      <Btn size="sm" variant="danger" onClick={() => deleteMachine(m.id)}>Delete</Btn>
+                      <Btn size="sm" onClick={() => setMachineForm({...m, machine_no: m.machine_no || "", station_tag: m.station_tag || "", _hadNo: !!m.machine_no})}>Edit</Btn>
+                      <Btn size="sm" variant="delete" onClick={() => deleteMachine(m.id)}>Delete</Btn>
                     </div>
                   </div>
                 ))}
@@ -2167,7 +2470,7 @@ export function LinesPage({ toast, readOnly = false }) {
                           <span style={{fontSize:10,color:"#94a3b8"}}>s</span>
                         </span>
                       )}
-                      <button
+                      <button data-delete
                         onClick={()=>togglePyModel(m.id)}
                         title="Unassign"
                         style={{
@@ -2398,7 +2701,7 @@ export function LinesPage({ toast, readOnly = false }) {
                       <input type="number" min="0" value={s.working_minutes} onChange={e=>setLineSlotFld(i,"working_minutes",parseInt(e.target.value)||0)} style={miniInp}/>
                       <input value={s.db_column_prefix} onChange={e=>setLineSlotFld(i,"db_column_prefix",e.target.value)} placeholder="hour_0830_0930" style={miniInp}/>
                       <input type="number" min="0" value={s.slot_order}      onChange={e=>setLineSlotFld(i,"slot_order",parseInt(e.target.value)||0)}      style={miniInp}/>
-                      <button onClick={()=>rmLineSlot(i)} style={{ background:"none", border:"none", color:"#dc2626", cursor:"pointer", fontSize:16, padding:0 }}>✕</button>
+                      <button data-delete="icon" onClick={()=>rmLineSlot(i)} style={{ background:"none", border:"none", color:"#dc2626", cursor:"pointer", fontSize:16, padding:0 }}>✕</button>
                     </div>
                   ))}
                 </div>
@@ -2517,7 +2820,7 @@ export function StatusPage({ toast, readOnly = false }) {
                       : (
                         <div style={{ display:"flex", gap:8 }}>
                           <Btn size="sm" onClick={()=>openEdit(s)}>Edit</Btn>
-                          <Btn size="sm" variant="danger" onClick={()=>deactivate(s)}>Remove</Btn>
+                          <Btn size="sm" variant="delete" onClick={()=>deactivate(s)}>Remove</Btn>
                         </div>
                       )
                     }
@@ -2814,7 +3117,8 @@ export function PokaYokePage({ toast, readOnly = false }) {
 
 // ══════════════════════════════════════════════════════════════
 // PYStationsPage — machine station codes + paired station PYs (2026-07)
-//   Zone → Line → machines (mes_machines): assign SS_01/SS_02 codes.
+//   Zone → Line → machines (maintenance machine master): assign SS_01/SS_02 codes.
+//   A machine is keyed by its machine_no (id / machineId carry it) since 16-Nov-2026.
 //   Same code across lines = one paired station → shared PY list.
 //   Backend: /api/py-stations/*
 // ══════════════════════════════════════════════════════════════
@@ -2867,12 +3171,22 @@ function PYStationsPage({ toast, readOnly = false }) {
     }).catch(()=>toast&&toast("Failed to load machines","err"));
   }, [token]);
   function pickLine(id){ setLineId(id); if(id) loadMachines(id); else setMachines([]); }
+  // follow the Maintenance Panel's top Zone → Line → Machine No selection
+  const msel = useMaintSel();
+  useApplyOnce(msel?.zoneId, zones.some(z => String(z.zoneId) === msel?.zoneId),
+               () => setZoneId(zones.find(z => String(z.zoneId) === msel.zoneId).zoneId));
+  useApplyOnce(msel?.lineId && `${msel.zoneId}|${msel.lineId}`,
+               String(zoneId) === msel?.zoneId && lines.some(l => String(l.lineId) === msel?.lineId),
+               () => pickLine(Number(msel.lineId)));
+  useApplyOnce(msel?.machineNo && `${msel.lineId}|${msel.machineNo}`,
+               String(lineId) === msel?.lineId && machines.some(m => m.machineNo === msel?.machineNo && m.stationCode),
+               () => pickStation(machines.find(m => m.machineNo === msel.machineNo).stationCode));
 
   async function saveCode(m) {
     const code=(codeEdit[m.id]||"").trim().toUpperCase();
     if (code === (m.stationCode||"")) return;
     try {
-      await api.put(`/api/py-stations/machine/${m.id}/code`, { station_code: code||null }, token);
+      await api.put(`/api/py-stations/machine/${encodeURIComponent(m.id)}/code`, { station_code: code||null }, token);
       toast&&toast(code?`${code} set ✓`:"cleared","ok");
       loadMachines(lineId); refreshGroups();
     } catch(e){ toast&&toast(e.message||"Save failed","err"); }
@@ -2912,7 +3226,7 @@ function PYStationsPage({ toast, readOnly = false }) {
     setPyMachs(ms => {
       const m = ms.find(x=>x.machineId===machineId);
       if (m) {
-        api.put(`/api/py-stations/pys/${pyId}/machine/${machineId}`, {
+        api.put(`/api/py-stations/pys/${pyId}/machine/${encodeURIComponent(machineId)}`, {
           enabled: m.enabled,
           d_bit: (m.dBit==null||m.dBit==="")?null:m.dBit,
           desired_value:   (m.desiredValue==null||m.desiredValue==="")?null:Number(m.desiredValue),
@@ -2925,7 +3239,7 @@ function PYStationsPage({ toast, readOnly = false }) {
     });
   }
   async function resetMach(pyId, machineId) {
-    try { await api.delete(`/api/py-stations/pys/${pyId}/machine/${machineId}`, token);
+    try { await api.delete(`/api/py-stations/pys/${pyId}/machine/${encodeURIComponent(machineId)}`, token);
       const r = await api.get(`/api/py-stations/pys/${pyId}/machines`, token); setPyMachs(Array.isArray(r)?r:[]);
     } catch(e){ toast&&toast(e.message||"Reset failed","err"); }
   }
@@ -2964,7 +3278,7 @@ function PYStationsPage({ toast, readOnly = false }) {
         </div>
         {!readOnly && (
           <div style={{display:"flex", gap:8, flexShrink:0}}>
-            <button onClick={downloadTemplate} style={_psGhost} title="Har machine ka data — Excel">&#8681; Template</button>
+            <button data-export onClick={downloadTemplate} style={_psGhost} title="Har machine ka data — Excel">&#8681; Template</button>
             <label style={{..._psGhost, display:"inline-flex", alignItems:"center", gap:4}} title="Filled template upload karo">
               &#128228; Import Excel
               <input type="file" accept=".xlsx,.xls" style={{display:"none"}}
@@ -2982,7 +3296,7 @@ function PYStationsPage({ toast, readOnly = false }) {
         ))}
       </div>
 
-      <div style={{display:"grid", gridTemplateColumns:"repeat(auto-fit, minmax(340px, 1fr))", gap:16, alignItems:"start"}}>
+      <div style={{display:"grid", gridTemplateColumns:"repeat(auto-fit, minmax(min(340px, 100%), 1fr))", gap:16, alignItems:"start"}}>
         {/* LEFT — assign codes */}
         <Card>
           <div style={{fontWeight:700, fontSize:15, color:"#0f172a", marginBottom:10}}>1&#65039;&#8419; Machines &rarr; Station code</div>
@@ -2992,7 +3306,7 @@ function PYStationsPage({ toast, readOnly = false }) {
             {lines.map(l => <option key={l.lineId} value={l.lineId}>{l.lineName}</option>)}
           </LineSelect>
           {!lineId ? <EmptyState text="Line chuno" sub="Uske machines aayenge"/> :
-            machines.length===0 ? <EmptyState text="No machines" sub="mes_machines mein is line ke machines nahi mile"/> : (
+            machines.length===0 ? <EmptyState text="No machines" sub="The maintenance machine master has no machines for this line"/> : (
             <div style={{display:"flex", flexDirection:"column", gap:6, maxHeight:460, overflowY:"auto"}}>
               {machines.map(m => (
                 <div key={m.id} style={{display:"flex", alignItems:"center", gap:8, padding:"8px 10px", borderRadius:8, border:"1px solid #eef2f7"}}>
@@ -3053,7 +3367,7 @@ function PYStationsPage({ toast, readOnly = false }) {
                             {p.dBit?`bit ${p.dBit}`:""}{p.sensingBits?` · X ${p.sensingBits}`:""} · {p.registerCount}-reg · default {p.desiredValue}{p.desiredValue2!=null?`/${p.desiredValue2}`:""}
                           </div>
                         </div>
-                        {!readOnly && <button onClick={e=>{e.stopPropagation(); delPy(p.id);}} style={{..._psMini, color:"#dc2626"}}>Delete</button>}
+                        {!readOnly && <button data-delete onClick={e=>{e.stopPropagation(); delPy(p.id);}} style={{..._psMini, color:"#dc2626"}}>Delete</button>}
                       </div>
                       {open && (
                         <div style={{padding:"8px 10px", borderTop:"1px solid #eef2f7", background:"#fbfdff"}}>
@@ -3313,7 +3627,7 @@ function MatrixAssignModal({ modelName, items, lines, zones, rules, token, toast
       <ModalActions>
         <Btn onClick={onClose}>Cancel</Btn>
         {selLineAlreadyAssigned && (
-          <Btn variant="danger" onClick={remove} disabled={removing}>{removing ? "Removing…" : "Remove from Line"}</Btn>
+          <Btn variant="delete" onClick={remove} disabled={removing}>{removing ? "Removing…" : "Remove from Line"}</Btn>
         )}
         <Btn variant="primary" onClick={assign} disabled={saving || !selectedLine}>
           {saving ? "Assigning…" : `Assign ${items.length} Rules`}
@@ -3432,7 +3746,7 @@ function PYMatrix({ assignments, events, lines, zones, rules, toast, token, onRe
               <span style={{fontSize:18}}>{e.alert_level==="CRITICAL"?"🚨":"⚠️"}</span>
               <div style={{flex:1}}>
                 <div style={{fontWeight:600,fontSize:13,color:"#0f172a"}}>{e.rule_name||e.poka_yoke_name||"Event"}</div>
-                <div style={{fontSize:11,color:"#94a3b8",marginTop:2}}>{e.line_name} · {new Date(e.detected_at).toLocaleString("en-IN")}</div>
+                <div style={{fontSize:11,color:"#94a3b8",marginTop:2}}>{e.line_name} · {fmtDateTime(e.detected_at, { sec: true })}</div>
               </div>
               <Pill label={e.alert_level} color={e.alert_level==="CRITICAL"?"red":"amber"}/>
               {!readOnly && <Btn size="sm" onClick={()=>ackEvent(e.id)}>Acknowledge</Btn>}
@@ -3734,7 +4048,7 @@ function PYConfig({ assignments, pyMaster, models, lines, zones, toast, token, o
                   </div>
                   <span style={{background:"#f1f5f9",color:"#64748b",padding:"2px 10px",borderRadius:99,fontSize:11,fontWeight:700}}>{items.length} checks</span>
                   {!readOnly && (
-                    <Btn size="sm" variant="danger" onClick={()=>delModel(first?.modelName,items)}>Delete Model</Btn>
+                    <Btn size="sm" variant="delete" onClick={()=>delModel(first?.modelName,items)}>Delete Model</Btn>
                   )}
                 </div>
                 <div style={{overflowX:"auto"}}>
@@ -3863,7 +4177,7 @@ function PYConfig({ assignments, pyMaster, models, lines, zones, toast, token, o
 
                             {!readOnly && (
                               <td style={{padding:"6px 10px"}}><div style={{display:"flex",gap:4}}>
-                                <Btn size="sm" variant="danger" onClick={()=>del(a.id)} style={{fontSize:9,padding:"2px 8px"}}>X</Btn>
+                                <Btn size="sm" variant="delete" onClick={()=>del(a.id)} style={{fontSize:9,padding:"2px 8px"}}>X</Btn>
                               </div></td>
                             )}
                           </tr>
@@ -3980,7 +4294,7 @@ function ExcelTools({ routePrefix, label, fileBaseName, token, toast, onDone }) 
 
   return (
     <>
-      <Btn onClick={downloadTemplate} disabled={busy} title="Download Excel template">
+      <Btn dataExport onClick={downloadTemplate} disabled={busy} title="Download Excel template">
         ⬇ Template
       </Btn>
       <Btn onClick={()=>fileRef.current?.click()} disabled={busy} title="Upload filled Excel to bulk-import">
@@ -4253,7 +4567,7 @@ function PYMaster({ pyMaster, models, zones = [], toast, token, onReload, readOn
                         <td style={{padding:"8px 12px"}}>
                           <div style={{display:"flex",gap:6}}>
                             <Btn size="sm" onClick={()=>openEdit(p)}>Edit</Btn>
-                            <Btn size="sm" variant="danger" onClick={()=>del(p.id)}>Delete</Btn>
+                            <Btn size="sm" variant="delete" onClick={()=>del(p.id)}>Delete</Btn>
                           </div>
                         </td>
                       )}
@@ -4555,7 +4869,7 @@ export function MailConfigPage({ toast, kindFilter = null, readOnly = false }) {
                           />
                           {r.updated_at && (
                             <div style={{fontSize:10,color:"#94a3b8",marginTop:4}}>
-                              Last edit: {new Date(r.updated_at).toLocaleString()} by {r.updated_by || "—"}
+                              Last edit: {fmtDateTime(r.updated_at, { sec: true })} by {r.updated_by || "—"}
                             </div>
                           )}
                         </td>
@@ -4704,7 +5018,6 @@ function HourlyPerLineMail({ toast, readOnly = false }) {
                 <tr key={c.line_id} style={{ borderBottom:"1px solid #f1f5f9" }}>
                   <td style={{ padding:"8px 10px", fontWeight:700 }}>
                     {c.line_name}
-                    <div style={{ fontSize:10, color:"#94a3b8", fontFamily:"monospace" }}>{c.line_code}</div>
                   </td>
                   <td style={{ padding:"8px 10px", fontSize:11, color:"#64748b", whiteSpace:"nowrap" }}>
                     <div style={{padding:"2px 0"}}>Line</div>
@@ -4731,7 +5044,7 @@ function HourlyPerLineMail({ toast, readOnly = false }) {
                   <td style={{ padding:"8px 10px", whiteSpace:"nowrap" }}>
                     {!readOnly && <>
                       <Btn size="sm" onClick={()=>edit(c)}>Edit</Btn>{" "}
-                      <Btn size="sm" variant="danger" onClick={()=>remove(c.line_id)}>Del</Btn>
+                      <Btn size="sm" variant="delete" onClick={()=>remove(c.line_id)}>Del</Btn>
                     </>}
                   </td>
                 </tr>
@@ -5062,6 +5375,14 @@ export function SensorHealthPage({ lines, toast, token, readOnly = false }) {
   const allEntries = Object.values(groupedMap)
     .map(g => ({ ...g, status: STATUS_BACK[g.best], machine: machineOfPy(g) }));
   const machineOptions = [...new Set(allEntries.map(e => e.machine))].sort();
+  // follow the Maintenance Panel's top Zone → Line → Machine No selection
+  const msel = useMaintSel();
+  useApplyOnce(msel?.zoneId, zones.some(z => String(z.id) === msel?.zoneId), () => setZoneFilter(msel.zoneId));
+  useApplyOnce(msel?.lineId, (lines || []).some(l => String(l.id) === msel?.lineId),
+               () => { setLineId(Number(msel.lineId)); setMachineFilter(""); });
+  useApplyOnce(msel?.machineNo && `${msel.lineId}|${msel.machineNo}`,
+               String(lineId) === msel?.lineId && machineOptions.some(o => o.startsWith(msel.machineNo)),
+               () => setMachineFilter(machineOptions.find(o => o.startsWith(msel.machineNo))));
   const entries = machineFilter
     ? allEntries.filter(e => e.machine === machineFilter)
     : allEntries;
@@ -5132,18 +5453,33 @@ export function SensorHealthPage({ lines, toast, token, readOnly = false }) {
           </div>
         </div>
         <div style={{display:"flex",gap:10,alignItems:"center",flexWrap:"wrap"}}>
-          <Select value={lineId || ""} onChange={e=>setLineId(Number(e.target.value)||null)} style={{minWidth:140}}>
-            {(lines || []).map(l=> <option key={l.id} value={l.id}>{l.line_name}</option>)}
-          </Select>
-          <Select value={zoneFilter} onChange={e=>setZoneFilter(e.target.value)} style={{minWidth:160}}>
-            <option value="">All Zones</option>
+          {/* 16-Nov-2026 — Zone → Line → Machine: the Line list shows the picked
+              zone's lines (a line outside the zone switches to its first line)
+              and a new line clears the Machine pick. */}
+          <ZoneSelect as={Select} value={zoneFilter} style={{minWidth:160}} title="Zone first, then line, then machine"
+                  onChange={e=>{
+                    const z = e.target.value;
+                    setZoneFilter(z); setMachineFilter("");
+                    if (z) {
+                      const inZone = (lines || []).filter(l => String(l.zone_id) === String(z));
+                      if (inZone.length && !inZone.some(l => l.id === lineId)) setLineId(inZone[0].id);
+                    }
+                  }}>
+            <option value="">Select zone</option>
             {zones.map(z=>(
               <option key={z.id} value={z.id}>
                 {z.zone_name}{z.zone_code ? ` (${z.zone_code})` : ""}
               </option>
             ))}
+          </ZoneSelect>
+          <Select value={lineId || ""} onChange={e=>{ setLineId(Number(e.target.value)||null); setMachineFilter(""); }}
+                  style={{minWidth:140}} disabled={!zoneFilter}>
+            {!zoneFilter
+              ? <option value={lineId || ""}>Pick a zone first</option>
+              : (lines || []).filter(l => String(l.zone_id) === String(zoneFilter))
+                  .map(l=> <option key={l.id} value={l.id}>{l.line_name}</option>)}
           </Select>
-          <Select value={machineFilter} onChange={e=>setMachineFilter(e.target.value)}>
+          <Select value={machineFilter} onChange={e=>setMachineFilter(e.target.value)} disabled={!zoneFilter || !lineId}>
             <option value="">All Machines</option>
             {machineOptions.map(mn => <option key={mn} value={mn}>{mn}</option>)}
           </Select>
@@ -5286,7 +5622,7 @@ export function SensorHealthPage({ lines, toast, token, readOnly = false }) {
                         <td style={{padding:"8px 12px",whiteSpace:"nowrap"}}>
                           <div style={{display:"flex",gap:6}}>
                             <Btn size="sm" onClick={()=>openEdit(g)} title="Change X-bit / description">✏️</Btn>
-                            <Btn size="sm" variant="danger" onClick={()=>delSensor(g)} title="Remove this PY from monitoring">🗑️</Btn>
+                            <Btn size="sm" variant="delete" onClick={()=>delSensor(g)} title="Remove this PY from monitoring"><TrashIcon size={14} /></Btn>
                           </div>
                         </td>
                       )}
@@ -5413,6 +5749,9 @@ function PYModels({ models, series, zones = [], toast, token, onReload, readOnly
   const [saving,  setSaving]  = useState(false);
   const [search,  setSearch]  = useState("");
   const [zoneFilter, setZoneFilter] = useState("all");   // zone-wise model master
+  // follow the Maintenance Panel's top Zone selection
+  const msel = useMaintSel();
+  useApplyOnce(msel?.zoneId, (zones || []).some(z => String(z.id) === msel?.zoneId), () => setZoneFilter(msel.zoneId));
 
   const MODEL_TYPES = ["4 Way Inr LH","4 Way Inr RH","4 Way OTR","6 Way Inr LH","6 Way Inr RH","6 Way Otr LH","6 Way Otr RH"];
   const EMPTY = { bitNumber:"", type:"", selSeries:[], modelName:"", zoneId:"" };
@@ -5572,7 +5911,7 @@ function PYModels({ models, series, zones = [], toast, token, onReload, readOnly
             }}>
               {s.code}
               {!readOnly && (
-                <button
+                <button data-delete
                   onClick={()=>delSeries(s)}
                   title={`Delete ${s.code}`}
                   style={{
@@ -5678,7 +6017,7 @@ function PYModels({ models, series, zones = [], toast, token, onReload, readOnly
                       <td style={{padding:"10px 14px"}}>
                         <div style={{display:"flex",gap:6}}>
                           <Btn size="sm" onClick={()=>openEdit(m)}>Edit</Btn>
-                          <Btn size="sm" variant="danger" onClick={()=>del(m.id)}>Delete</Btn>
+                          <Btn size="sm" variant="delete" onClick={()=>del(m.id)}>Delete</Btn>
                         </div>
                       </td>
                     )}
@@ -5851,19 +6190,27 @@ const PAGE_PERM_GROUPS = [
   { group: "Production", items: [
     { key: "dashboard",         label: "Production Dashboard" },
     { key: "historical",        label: "Historical Data" },
+    { key: "load-capacity",     label: "Load Capacity" },
     { key: "import",            label: "Import / Export" },
     { key: "process-graphs",    label: "Process Graphs" },
     { key: "shift-allocation",  label: "Shift Allocation" },
     { key: "shift-compile",     label: "Shift Compile" },
     { key: "plant-overview",    label: "Plant Overview" },
+    { key: "sales-cockpit",     label: "Sales Cockpit (read = view only, full = upload / edit)" },
+    { key: "swct-live",         label: "SWCT Live (YNC-SS Seat Track)" },
+    { key: "swct-pareto",       label: "SWCT Pareto (YNC-SS loss vs SWCT)" },
     { key: "shift-calculator",  label: "Shift Calculator" },
-    { key: "operators",         label: "Employee Master" },
+    { key: "operators",         label: "Employee Master (full = add new operators + change skill level in own zone; edit / delete = admin)" },
+    { key: "manpower-data",     label: "Manpower Data" },
+    { key: "hrms-attendance",   label: "HRMS Attendance (read = view, full = view + Fetch now)" },
     { key: "peff-sheet",        label: "Hourly Sheet" },
     { key: "six-sigma",         label: "6 Sigma (Ball Guide clip review)" },
     { key: "bin-filling",       label: "Bin Filling" },
     { key: "prod-breakdown-slip", label: "Breakdown Slip (Production)" },
     { key: "control-board",     label: "Control Board" },
     { key: "control-board-view", label: "Control Board View (YNC-SS pilot)" },
+    { key: "change-info-note",  label: "CIN & OJT" },      // 2026-11-26: the page holds CIN + OJT
+    { key: "awaiting-approval", label: "Awaiting Approval (Hourly Sheet)" },
     { key: "meeting-videos",    label: "Local Meeting Video" },
     { key: "my-escalations",    label: "My Escalations" },
     { key: "store",             label: "Store" },
@@ -5877,16 +6224,12 @@ const PAGE_PERM_GROUPS = [
     { key: "pdca",              label: "PDCA / A3" },
   ]},
   { group: "Maintenance", items: [
-    { key: "maintenance-dashboard",  label: "Maintenance Dashboard" },
-    { key: "maintenance-historical", label: "Maintenance Historical Data" },
-    { key: "maintenance-capa",       label: "Maintenance CAPA" },
-    { key: "maintenance-deviations", label: "Maintenance Deviations" },
     { key: "maintenance-poka-yoke",  label: "Maintenance Poka Yoke" },
-    { key: "maintenance-logbook",    label: "Maintenance Log Book" },
-    { key: "maintenance-pm",         label: "Preventive Maintenance" },
     { key: "maintenance-predictive", label: "Predictive Maintenance" },
+    { key: "maintenance-robot-teach", label: "Robot Teach Log" },
     { key: "andon-history",          label: "Andon History" },
     { key: "line-rejection",         label: "Line Rejection" },
+    { key: "redbin-entry",           label: "Red Bin Entry" },
     { key: "admin-maintenance",      label: "Admin → Maintenance Panel" },
   ]},
   { group: "Quality", items: [
@@ -5899,6 +6242,8 @@ const PAGE_PERM_GROUPS = [
     { key: "comments-history",   label: "Comments History" },
     { key: "sa-fi-history",      label: "SA / FI History" },
     { key: "redbin-lock",        label: "Red Bin Lock" },
+    { key: "final-reject-bits",  label: "Final Reject Bits" },
+    { key: "part-status",        label: "Part Status" },
     { key: "weld-monitor",       label: "Weld Monitor" },
     { key: "admin-quality",      label: "Admin → Quality Panel" },
   ]},
@@ -5950,7 +6295,11 @@ const PERM_LEVELS = [
 
 
 export function UsersPage({ toast, readOnly = false }) {
-  const { token } = useAuth();
+  const { token, user: me } = useAuth();
+  // 21-Dec-2026 two plants: each login belongs to Bawal 1 or Bawal 2 (admin / plant head switch in the menu)
+  const plants  = Array.isArray(me?.plants) ? me.plants : [];
+  const myPlant = me?.plantId || 1;
+  const plantOf = (id) => (plants.find(p => p.id === (id || 1)) || {}).name || "";
   const [users,       setUsers]       = useState([]);
   const [lines,       setLines]       = useState([]);
   const [departments, setDepartments] = useState([]);
@@ -5958,7 +6307,7 @@ export function UsersPage({ toast, readOnly = false }) {
   const [modal,       setModal]       = useState(false);
   const [assignModal, setAssignModal] = useState(null);
   const [form,        setForm]        = useState({
-    username:"", password:"", role:"production", department_id:"",
+    emp_id:"", username:"", password:"", role:"production", department_id:"",
   });
   const [saving,      setSaving]      = useState(false);
   const [selLines,    setSelLines]    = useState([]);
@@ -5970,6 +6319,13 @@ export function UsersPage({ toast, readOnly = false }) {
   const [permMap,    setPermMap]    = useState({});
   const [permLoading,setPermLoading]= useState(false);
   const [permSaving, setPermSaving] = useState(false);
+  // 2026-12-01 (operator: "access dete hi pehle wali permissions remove ho gayi") — the dialog
+  // saves the user's WHOLE list (the server replaces it).  If the current list did not load,
+  // or the line scope did not load, the dialog must not save that half: it would wipe it.
+  const [permLoadErr, setPermLoadErr] = useState("");
+  const [permPrefilled, setPermPrefilled] = useState([]);   // role-default pages ticked for a user with no grants
+  const [scopeLoaded, setScopeLoaded] = useState(false);
+  const permReqRef = useRef(0);
 
   // 2026-08-14 — line / module scope, the second half of the same dialog.
   // scopeMap is keyed "line:12" / "machine:45" -> 'none'|'read'|'full' so one
@@ -5989,14 +6345,14 @@ export function UsersPage({ toast, readOnly = false }) {
   // Passwords stored plaintext (password_plain) per admin's explicit record-keeping
   // requirement — bcrypt hash still drives login.
   const [editModal, setEditModal] = useState(null);
-  const [editForm,  setEditForm]  = useState({ username:"", password:"", role:"production", department_id:"" });
+  const [editForm,  setEditForm]  = useState({ emp_id:"", username:"", password:"", role:"production", department_id:"" });
   const [reveal,    setReveal]    = useState({});
 
   const load = useCallback(async () => {
     try {
       const [u,l,d] = await Promise.all([
         api.get("/api/users/", token),
-        api.get("/api/lines/", token),
+        api.get("/api/lines/?all_plants=1", token),
         api.get("/api/departments/", token),
       ]);
       setUsers(Array.isArray(u)?u:[]);
@@ -6008,7 +6364,66 @@ export function UsersPage({ toast, readOnly = false }) {
 
   useEffect(() => { load(); }, [load]);
 
+  // 2026-11-26 (operator): "Id and username ke beech me ek emp id ka section … emp id unique
+  // rhegi … new user create ho tb emp id jruri ho … phle jo id h agr vo koi dale to already use
+  // aa jaye".  Same rule as the server (users.emp_key): spaces/case ignored, 0133 = 133.
+  const empKey = (s) => {
+    const v = String(s || "").trim().replace(/\s+/g, " ").toLowerCase();
+    return /^\d+$/.test(v) ? (v.replace(/^0+/, "") || "0") : v;
+  };
+  const empOwner = (emp, exceptId) => {
+    const k = empKey(emp);
+    if (!k) return null;
+    const hit = users.find(u => u.id !== exceptId && u.emp_id && empKey(u.emp_id) === k);
+    return hit ? hit.username : null;
+  };
+  const newEmpOwner  = empOwner(form.emp_id);
+  const editEmpOwner = editModal ? empOwner(editForm.emp_id, editModal.id) : null;
+  const editEmpBlank = !!(editModal && editModal.emp_id && !editForm.emp_id.trim());
+
+  // 2026-11-26 (operator): "admin panel me users id ke saamne signature ka box lagaa de jaise
+  // employee master me leader ke liye ... auto clean ... auto compress ... jab wo user apni id se
+  // login karke kisi sheet ko approve karega toh approve wale input me name ki jagah signature aaye"
+  // — one sign per login (/api/user-signatures → mes_leader_meta, read by every approval).
+  const [signs, setSigns] = useState({});
+  const [signBusy, setSignBusy] = useState(null);
+  const loadSigns = useCallback(() => {
+    api.get("/api/user-signatures", token)
+      .then(r => setSigns((r && r.signs) || {}))
+      .catch(() => { /* before the API restart: no column data */ });
+  }, [token]);
+  useEffect(() => { loadSigns(); }, [loadSigns]);
+  const uploadSign = async (u, file) => {
+    if (!file) return;
+    if (!/^image\//.test(file.type)) { toast("Select an image file", "err"); return; }
+    setSignBusy(u.id);
+    try {
+      const dataUrl = await new Promise((res, rej) => {
+        const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = rej; fr.readAsDataURL(file);
+      });
+      let small = dataUrl, cleaned = false;
+      try { ({ dataUrl: small, cleaned } = await cleanSignatureDataUrl(dataUrl)); }
+      catch { /* unreadable image: sent as is, the server checks it */ }
+      await api.put(`/api/user-signatures/${u.id}`, { signature_image: small }, token);
+      toast(cleaned ? `${u.username}: signature saved (background removed)` : `${u.username}: signature saved`);
+      loadSigns();
+    } catch (e) { toast("Signature not saved: " + ((e && e.message) || ""), "err"); }
+    finally { setSignBusy(null); }
+  };
+  const removeSign = async (u) => {
+    if (!window.confirm(`Remove ${u.username}'s signature? Approvals will show the name again.`)) return;
+    setSignBusy(u.id);
+    try {
+      await api.delete(`/api/user-signatures/${u.id}`, token);
+      toast(`${u.username}: signature removed`);
+      loadSigns();
+    } catch (e) { toast((e && e.message) || "Signature not removed", "err"); }
+    finally { setSignBusy(null); }
+  };
+
   const createUser = async () => {
+    if (!form.emp_id.trim()) { toast("Emp ID required","err"); return; }
+    if (newEmpOwner) { toast(`Emp ID ${form.emp_id.trim()} is already used by ${newEmpOwner}`,"err"); return; }
     if (!form.username||!form.password) { toast("Username and password required","err"); return; }
     if (form.role === "department" && !form.department_id) {
       toast("Pick a department for this user","err"); return;
@@ -6016,15 +6431,17 @@ export function UsersPage({ toast, readOnly = false }) {
     setSaving(true);
     try {
       const body = {
+        emp_id:   form.emp_id.trim(),
         username: form.username,
         password: form.password,
         role:     form.role,
         department_id: form.role === "department" ? Number(form.department_id) : null,
+        plant_id: Number(form.plant_id || myPlant),
       };
       await api.post("/api/users/", body, token);
       toast("User created ✓");
       setModal(false);
-      setForm({ username:"", password:"", role:"production", department_id:"" });
+      setForm({ emp_id:"", username:"", password:"", role:"production", department_id:"" });
       load();
     }
     catch(e) { toast(e.message,"err"); }
@@ -6087,32 +6504,59 @@ export function UsersPage({ toast, readOnly = false }) {
   // (scopeMap).  They are saved together too — an admin who sets one and not
   // the other has almost certainly not finished the thought.
   const openPerms = async (u) => {
+    const my = ++permReqRef.current;          // a slower answer for another user is dropped
     setPermModal(u);
     setPermTab("pages");
     setPermLoading(true);
+    setPermLoadErr("");
+    setPermPrefilled([]);
+    setScopeLoaded(false);
     setPermMap({});
     setScopeMap({});
     setExpandedLines({});
     try {
+      let scopeOk = true;
       const [rows, scope, cat] = await Promise.all([
         api.get(`/api/users/${u.id}/permissions`, token),
-        api.get(`/api/users/${u.id}/scope`, token).catch(()=>[]),
+        api.get(`/api/users/${u.id}/scope`, token).catch(() => { scopeOk = false; return []; }),
         catalog.length ? Promise.resolve(catalog)
                        : api.get(`/api/users/scope-catalog`, token).catch(()=>[]),
       ]);
+      if (my !== permReqRef.current) return;
+      if (!Array.isArray(rows)) throw new Error("unexpected answer");
       const m = {};
       for (const r of (Array.isArray(rows) ? rows : [])) {
         m[r.page_key] = r.perm_level;
       }
+      // 2026-12-01 (operator: "kisi page ka access dete hi pehle wali permissions remove ho gayi") —
+      // a user with NOTHING granted sees the role's default pages; the first grant made the granted
+      // list their complete list and those pages vanished (the panel showed them as No Access).
+      // Show them here as the user has them today (Read-only / Full CRUD as the role gives), so a
+      // page granted now is added to them.  Nothing is saved until Save.
+      const prefilled = [];
+      const hasGrant = Object.values(m).some(v => v === "read" || v === "full");
+      if (!hasGrant && u.role !== "admin" && u.role !== "plant_head") {
+        for (const g of PAGE_PERM_GROUPS) for (const it of g.items) {
+          if (m[it.key] === "none" || !roleDefaultCanAccess(u.role, u.department_slug, it.key)) continue;
+          m[it.key] = roleDefaultCanWrite(u.role, u.department_slug, it.key) ? "full" : "read";
+          prefilled.push(it.label || it.key);
+        }
+      }
+      setPermPrefilled(prefilled);
       setPermMap(m);
       const s = {};
       for (const r of (Array.isArray(scope) ? scope : [])) {
         s[`${r.scope_type}:${r.scope_id}`] = r.perm_level;
       }
       setScopeMap(s);
+      setScopeLoaded(scopeOk && Array.isArray(scope));
       if (Array.isArray(cat) && cat.length) setCatalog(cat);
-    } catch { toast?.("Failed to load permissions","err"); }
-    finally   { setPermLoading(false); }
+    } catch (e) {
+      if (my !== permReqRef.current) return;
+      setPermLoadErr(String((e && e.message) || e || "error"));
+      toast?.("Failed to load permissions","err");
+    }
+    finally   { if (my === permReqRef.current) setPermLoading(false); }
   };
 
   const setPerm = (page_key, level) => {
@@ -6178,7 +6622,7 @@ export function UsersPage({ toast, readOnly = false }) {
     line.machines.filter(mc => scopeOf("machine", mc.id) !== "none").length;
 
   const savePerms = async () => {
-    if (!permModal) return;
+    if (!permModal || permLoading || permLoadErr) return;   // never save a list that did not load
     setPermSaving(true);
     try {
       const payload = {
@@ -6190,7 +6634,7 @@ export function UsersPage({ toast, readOnly = false }) {
 
       // Admin users are global by design and the API rejects scoping them, so
       // only send the scope for everyone else.
-      if (permModal.role !== "admin") {
+      if (permModal.role !== "admin" && scopeLoaded) {
         const scopes = Object.entries(scopeMap).map(([k, perm_level]) => {
           const [scope_type, scope_id] = k.split(":");
           return { scope_type, scope_id: Number(scope_id), perm_level };
@@ -6205,22 +6649,26 @@ export function UsersPage({ toast, readOnly = false }) {
 
   // ── Edit user (username / password reset / role) ──
   const openEdit = (u) => {
-    setEditForm({ username:u.username, password:u.password_plain||"",
-                  role:u.role, department_id:u.department_id||"" });
+    setEditForm({ emp_id:u.emp_id||"", username:u.username, password:u.password_plain||"",
+                  role:u.role, department_id:u.department_id||"", plant_id:u.plant_id||1 });
     setEditModal(u);
   };
   const saveEdit = async () => {
     if (!editModal) return;
     const isAdmin = editModal.username === "admin";
+    if (editEmpBlank) { toast(`Emp ID cannot be removed (it is ${editModal.emp_id})`,"err"); return; }
+    if (editEmpOwner) { toast(`Emp ID ${editForm.emp_id.trim()} is already used by ${editEmpOwner}`,"err"); return; }
     setSaving(true);
     try {
       const body = {};
+      if (editForm.emp_id.trim() && editForm.emp_id.trim() !== (editModal.emp_id || "")) body.emp_id = editForm.emp_id.trim();
       if (!isAdmin && editForm.username && editForm.username !== editModal.username) body.username = editForm.username.trim();
       if (editForm.password) body.password = editForm.password;
       if (!isAdmin) {
         body.role = editForm.role;
         if (editForm.role === "department") body.department_id = editForm.department_id ? Number(editForm.department_id) : null;
       }
+      if (editForm.plant_id && Number(editForm.plant_id) !== (editModal.plant_id || 1)) body.plant_id = Number(editForm.plant_id);
       await api.put(`/api/users/${editModal.id}`, body, token);
       toast("User updated ✓");
       setEditModal(null);
@@ -6248,10 +6696,14 @@ export function UsersPage({ toast, readOnly = false }) {
       </div>
       <Card>
         {loading ? <Spinner /> : users.length===0 ? <EmptyState text="No users" /> : (
+          // 2026-11-26 (operator: "buttons bahar jaa rahe hai users tab me"): the table (Emp ID + Signature
+          // columns made it ~1300 px in a ~1120 px card) fits now — tighter cells, actions 2 × 2 — and if it is
+          // ever wider it scrolls inside the card instead of spilling out
+          <div style={{ overflowX:"auto" }}>
           <table style={{ width:"100%", borderCollapse:"collapse", fontSize:13 }}>
             <thead>
-              <tr>{["ID","Username","Role","Department","Password","Last Login","Actions"].map(h=>(
-                <th key={h} style={{ padding:"10px 14px", textAlign:"left", fontSize:10, fontWeight:700, letterSpacing:".08em", textTransform:"uppercase", color:"#64748b", borderBottom:"2px solid #e2e8f0" }}>{h}</th>
+              <tr>{["ID","Emp ID","Username","Role","Department","Password","Last Login","Signature","Actions"].map(h=>(
+                <th key={h} style={{ padding:"10px 9px", textAlign:"left", fontSize:10, fontWeight:700, letterSpacing:".08em", textTransform:"uppercase", color:"#64748b", borderBottom:"2px solid #e2e8f0" }}>{h}</th>
               ))}</tr>
             </thead>
             <tbody>
@@ -6259,9 +6711,20 @@ export function UsersPage({ toast, readOnly = false }) {
                 const rp = ROLE_PILL[u.role] || {};
                 return (
                 <tr key={u.id} style={{ borderBottom:"1px solid #f1f5f9" }}>
-                  <td style={{ padding:"12px 14px", fontFamily:"monospace", color:"#64748b" }}>{u.id}</td>
-                  <td style={{ padding:"12px 14px", fontWeight:600, color:"#0f172a" }}>{u.username}</td>
-                  <td style={{ padding:"12px 14px" }}>
+                  <td style={{ padding:"10px 9px", fontFamily:"monospace", color:"#64748b" }}>{u.id}</td>
+                  <td style={{ padding:"10px 9px", whiteSpace:"nowrap" }}>
+                    {u.emp_id
+                      ? <span style={{ fontFamily:"monospace", fontWeight:700, color:"#0f172a" }}>{u.emp_id}</span>
+                      : readOnly
+                        ? <span style={{ color:"#cbd5e1" }}>—</span>
+                        : <button type="button" onClick={()=>openEdit(u)} title="Emp ID not entered yet. Click to add it."
+                                  style={{ border:"1px dashed #f59e0b", background:"#fffbeb", color:"#b45309", borderRadius:6,
+                                           padding:"2px 8px", fontSize:11, fontWeight:700, cursor:"pointer" }}>+ Add</button>}
+                  </td>
+                  <td style={{ padding:"10px 9px", fontWeight:600, color:"#0f172a" }}>{u.username}
+                    {plants.length > 1 && <div style={{ fontSize:10, fontWeight:700, color:(u.plant_id || 1) === 1 ? "#64748b" : "#1d4ed8" }}>{plantOf(u.plant_id)}</div>}
+                  </td>
+                  <td style={{ padding:"10px 9px" }}>
                     {u.username==="admin"
                       ? <span style={{ padding:"3px 9px", borderRadius:99, fontSize:10, fontWeight:700, background:rp.bg||"#f1f5f9", color:rp.fg||"#475569", textTransform:"uppercase", letterSpacing:".05em" }}>admin</span>
                       : (
@@ -6275,7 +6738,7 @@ export function UsersPage({ toast, readOnly = false }) {
                       )
                     }
                   </td>
-                  <td style={{ padding:"12px 14px" }}>
+                  <td style={{ padding:"10px 9px" }}>
                     {u.role === "department" ? (
                       <select value={u.department_id || ""}
                               onChange={e => changeDept(u, e.target.value)}
@@ -6289,7 +6752,7 @@ export function UsersPage({ toast, readOnly = false }) {
                       <span style={{ color:"#cbd5e1" }}>—</span>
                     )}
                   </td>
-                  <td style={{ padding:"12px 14px", fontFamily:"monospace", fontSize:12 }}>
+                  <td style={{ padding:"10px 9px", fontFamily:"monospace", fontSize:12 }}>
                     {u.password_plain
                       ? (reveal[u.id]
                           ? <span><span style={{ color:"#0f172a" }}>{u.password_plain}</span>
@@ -6301,10 +6764,39 @@ export function UsersPage({ toast, readOnly = false }) {
                       : <span style={{ color:"#cbd5e1", fontFamily:"'Barlow',sans-serif", fontSize:11 }}
                               title="bcrypt hash — original recover nahi hota; Edit se naya set karo">— (reset to record)</span>}
                   </td>
-                  <td style={{ padding:"12px 14px", fontFamily:"monospace", fontSize:11, color:"#64748b" }}>{u.last_login?new Date(u.last_login).toLocaleString("en-IN"):"Never"}</td>
-                  <td style={{ padding:"12px 14px" }}>
-                    <div style={{ display:"flex", gap:8 }}>
-                      <Btn size="sm" onClick={()=>openEdit(u)}>Edit</Btn>
+                  <td style={{ padding:"10px 9px", fontFamily:"monospace", fontSize:11, color:"#64748b" }}>{u.last_login?fmtDateTime(u.last_login, { sec: true }):"Never"}</td>
+                  <td style={{ padding:"8px 9px" }}>
+                    <div style={{ display:"flex", alignItems:"center", gap:6, minWidth:150 }}>
+                      {signs[String(u.id)] ? (
+                        <img src={signs[String(u.id)]} alt={`${u.username} signature`}
+                             style={{ height:30, maxWidth:110, objectFit:"contain", border:"1px solid #e2e8f0",
+                                      borderRadius:6, background:"#fff", padding:"1px 4px" }} />
+                      ) : (
+                        <span style={{ fontSize:11, color:"#94a3b8" }}>No signature</span>
+                      )}
+                      {!readOnly && (
+                        <label title={signs[String(u.id)] ? "Change the signature (photo of the sign; background removed)" : "Upload a photo of the sign (background removed)"}
+                               style={{ padding:"4px 9px", borderRadius:7, border:"1px solid #cbd5e1", background:"#f8fafc",
+                                        fontSize:11, fontWeight:700, color:"#334155", whiteSpace:"nowrap",
+                                        cursor: signBusy === u.id ? "wait" : "pointer", opacity: signBusy === u.id ? 0.6 : 1 }}>
+                          {signBusy === u.id ? "Saving…" : signs[String(u.id)] ? "Change" : "Upload"}
+                          <input type="file" accept="image/*" disabled={signBusy === u.id} style={{ display:"none" }}
+                                 onChange={e => { const f = e.target.files && e.target.files[0]; e.target.value = ""; uploadSign(u, f); }} />
+                        </label>
+                      )}
+                      {!readOnly && signs[String(u.id)] && (
+                        <button data-delete onClick={() => removeSign(u)} disabled={signBusy === u.id}
+                                title={`Remove ${u.username}'s signature`} aria-label={`Remove ${u.username}'s signature`}
+                                style={{ display:"inline-flex", alignItems:"center", justifyContent:"center", width:28, height:28,
+                                         padding:0, borderRadius:7, cursor:"pointer" }}>
+                          <TrashIcon size={14} />
+                        </button>
+                      )}
+                    </div>
+                  </td>
+                  <td style={{ padding:"10px 9px" }}>
+                    <div style={{ display:"grid", gridTemplateColumns:"auto auto", gap:6, justifyContent:"start" }}>
+                      <Btn size="sm" onClick={()=>openEdit(u)} style={{ whiteSpace:"nowrap" }}>Edit</Btn>
                       {/* 2026-08-14 — was `u.role==="operator"`, which is why a
                           production / department / incharge user could not be
                           tied to a single line from this screen.  The backend
@@ -6313,20 +6805,27 @@ export function UsersPage({ toast, readOnly = false }) {
                           button was never widened, so the capability existed
                           with no way to reach it.  Admins stay global on
                           purpose: an empty assignment means "unrestricted". */}
-                      {u.role!=="admin" && <Btn size="sm" onClick={()=>openAssign(u)}>Assign Lines</Btn>}
-                      {u.username!=="admin" && <Btn size="sm" onClick={()=>openPerms(u)}>Permissions</Btn>}
-                      {u.username!=="admin" && <Btn size="sm" variant="danger" onClick={()=>deleteUser(u)}>Delete</Btn>}
+                      {u.role!=="admin" && <Btn size="sm" onClick={()=>openAssign(u)} style={{ whiteSpace:"nowrap" }}>Assign Lines</Btn>}
+                      {u.username!=="admin" && <Btn size="sm" onClick={()=>openPerms(u)} style={{ whiteSpace:"nowrap" }}>Permissions</Btn>}
+                      {u.username!=="admin" && <Btn size="sm" variant="delete" onClick={()=>deleteUser(u)} style={{ whiteSpace:"nowrap" }}>Delete</Btn>}
                     </div>
                   </td>
                 </tr>
               );})}
             </tbody>
           </table>
+          </div>
         )}
       </Card>
 
       <Modal open={modal} onClose={()=>setModal(false)} title="Add User">
         <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:16 }}>
+          <FF label="Emp ID *">
+            <Input value={form.emp_id} onChange={e=>setForm(f=>({...f,emp_id:e.target.value}))} placeholder="employee ID"
+                   style={newEmpOwner ? { borderColor:"#c30010" } : undefined}/>
+            {newEmpOwner && <div role="alert" style={{ marginTop:4, fontSize:11, fontWeight:700, color:"#c30010" }}>Already used by {newEmpOwner}</div>}
+          </FF>
+          <div />
           <FF label="Username *"><Input value={form.username} onChange={e=>setForm(f=>({...f,username:e.target.value}))} placeholder="login id"/></FF>
           <FF label="Password *"><Input type="password" value={form.password} onChange={e=>setForm(f=>({...f,password:e.target.value}))} placeholder="password"/></FF>
           <FF label="Role *">
@@ -6347,10 +6846,17 @@ export function UsersPage({ toast, readOnly = false }) {
               </Select>
             </FF>
           )}
+          {plants.length > 1 && (
+            <FF label="Plant *" hint="The login sees only this plant's lines and data.">
+              <Select value={form.plant_id || myPlant} onChange={e=>setForm(f=>({...f,plant_id:e.target.value}))}>
+                {plants.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+              </Select>
+            </FF>
+          )}
         </div>
         <ModalActions>
           <Btn onClick={()=>setModal(false)}>Cancel</Btn>
-          <Btn variant="primary" onClick={createUser} disabled={saving}>{saving?"Creating…":"Create User"}</Btn>
+          <Btn variant="primary" onClick={createUser} disabled={saving || !form.emp_id.trim() || !!newEmpOwner}>{saving?"Creating…":"Create User"}</Btn>
         </ModalActions>
       </Modal>
 
@@ -6358,6 +6864,14 @@ export function UsersPage({ toast, readOnly = false }) {
       <Modal open={!!editModal} onClose={()=>setEditModal(null)}
              title={`Edit User — ${editModal?.username || ""}`}>
         <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:16 }}>
+          <FF label={editModal?.emp_id ? "Emp ID *" : "Emp ID"} hint={editModal && !editModal.emp_id ? "Not entered yet" : ""}>
+            <Input value={editForm.emp_id} placeholder="employee ID"
+                   onChange={e=>setEditForm(f=>({...f,emp_id:e.target.value}))}
+                   style={(editEmpOwner || editEmpBlank) ? { borderColor:"#c30010" } : undefined}/>
+            {editEmpOwner && <div role="alert" style={{ marginTop:4, fontSize:11, fontWeight:700, color:"#c30010" }}>Already used by {editEmpOwner}</div>}
+            {editEmpBlank && <div role="alert" style={{ marginTop:4, fontSize:11, fontWeight:700, color:"#c30010" }}>Emp ID cannot be left blank</div>}
+          </FF>
+          <div />
           <FF label="Username" hint={editModal?.username==="admin" ? "built-in admin — locked" : ""}>
             <Input value={editForm.username} disabled={editModal?.username==="admin"}
                    onChange={e=>setEditForm(f=>({...f,username:e.target.value}))}/>
@@ -6385,10 +6899,17 @@ export function UsersPage({ toast, readOnly = false }) {
               </Select>
             </FF>
           )}
+          {plants.length > 1 && (
+            <FF label="Plant" hint="The login sees only this plant's lines and data.">
+              <Select value={editForm.plant_id || 1} onChange={e=>setEditForm(f=>({...f,plant_id:e.target.value}))}>
+                {plants.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+              </Select>
+            </FF>
+          )}
         </div>
         <ModalActions>
           <Btn onClick={()=>setEditModal(null)}>Cancel</Btn>
-          <Btn variant="primary" onClick={saveEdit} disabled={saving}>{saving?"Saving…":"Save"}</Btn>
+          <Btn variant="primary" onClick={saveEdit} disabled={saving || !!editEmpOwner || editEmpBlank}>{saving?"Saving…":"Save"}</Btn>
         </ModalActions>
       </Modal>
 
@@ -6435,8 +6956,25 @@ export function UsersPage({ toast, readOnly = false }) {
           )}
         </div>
 
-        {permLoading ? <Spinner/> : permTab === "pages" ? (
+        {permLoading ? <Spinner/> : permLoadErr ? (
+          <div style={{ padding:"18px 16px", border:"1px solid #fecaca", background:"#fef2f2", borderRadius:10,
+                        color:"#991b1b", fontSize:13, lineHeight:1.5 }}>
+            <b>This user's current access could not be loaded</b> ({permLoadErr}).  Nothing can be saved
+            until it loads, so the pages already granted are not lost.
+            <div style={{ marginTop:10 }}>
+              <Btn onClick={() => openPerms(permModal)}>↻ Try again</Btn>
+            </div>
+          </div>
+        ) : permTab === "pages" ? (
           <div style={{ maxHeight:"60vh", overflowY:"auto" }}>
+            {permPrefilled.length > 0 && (
+              <div style={{ padding:"8px 12px", marginBottom:10, border:"1px solid #bfdbfe", background:"#eff6ff",
+                            borderRadius:8, color:"#1e3a8a", fontSize:12, lineHeight:1.5 }}>
+                No page is granted to this user yet, so today they open their role's default pages.
+                These {permPrefilled.length} are ticked below as they have them now ({permPrefilled.join(", ")}).
+                <b> Save keeps them</b> together with any page you add; set a page to No Access to remove it.
+              </div>
+            )}
             {PAGE_PERM_GROUPS.map(g => (
               <div key={g.group} style={{ marginBottom:18 }}>
                 <div style={{
@@ -6546,6 +7084,13 @@ export function UsersPage({ toast, readOnly = false }) {
           </div>
         ) : (
           <div style={{ maxHeight:"60vh", overflowY:"auto" }}>
+            {permModal && permModal.role !== "admin" && !scopeLoaded && (
+              <div style={{ padding:"8px 12px", marginBottom:8, border:"1px solid #fde68a", background:"#fffbeb",
+                            borderRadius:8, color:"#92400e", fontSize:12 }}>
+                This user's line access could not be loaded, so line changes here are <b>not saved</b>
+                (the lines already set stay as they are).  Close and open Access again to change them.
+              </div>
+            )}
             <div style={{ display:"flex", justifyContent:"space-between",
                            alignItems:"center", padding:"6px 0", marginBottom:8,
                            borderBottom:"2px solid #e2e8f0" }}>
@@ -6595,7 +7140,7 @@ export function UsersPage({ toast, readOnly = false }) {
                         {line.line_name}
                       </div>
                       <div style={{ fontSize:10, color:"#94a3b8", fontFamily:"monospace" }}>
-                        {line.line_code} · {got}/{line.machines.length} machines
+                        {got}/{line.machines.length} machines
                       </div>
                     </div>
                     {PERM_LEVELS.map(p => {
@@ -6662,7 +7207,7 @@ export function UsersPage({ toast, readOnly = false }) {
 
         <ModalActions>
           <Btn onClick={()=>setPermModal(null)}>Cancel</Btn>
-          <Btn variant="primary" onClick={savePerms} disabled={permSaving}>
+          <Btn variant="primary" onClick={savePerms} disabled={permSaving || permLoading || !!permLoadErr}>
             {permSaving ? "Saving…" : "Save Permissions"}
           </Btn>
         </ModalActions>
@@ -6822,7 +7367,6 @@ export function UsersPage({ toast, readOnly = false }) {
                             <input type="checkbox" checked={checked} onChange={()=>toggleLine(l.id)} style={{ width:15, height:15, accentColor:"#1e40af" }}/>
                             <div>
                               <div style={{ fontSize:13, fontWeight:600, color:"#0f172a" }}>{l.line_name}</div>
-                              <div style={{ fontSize:10, color:"#94a3b8" }}>{l.line_code}</div>
                             </div>
                           </label>
                         );
@@ -6850,11 +7394,11 @@ export function UsersPage({ toast, readOnly = false }) {
 // nf2_camera_id        → bound NF2/CMS camera id (copy from NF2 Camera Master)
 // machine_seq          → admin-chosen display number (M-1, M-2, …) shown
 //                        as the big badge on Dashboard sub-machine tiles.
-const BLANK_MACHINE_PLC = { machine_name:"", plc_ip:"", plc_port:5002, protocol:"MC4E", ok_bit_address:"L108", ng_bit_address:"L109", status_address:"D6005", model_address:"D6048", sensor_ok_address:"", process_seq_address:"", override_address:"", ideal_cycle_time:15.0, max_allowed_cycle:16.0, ok_ng_pulse_min_gap:0.5, parent_plc_id:null, nf2_camera_id:"", machine_seq:null,
+const BLANK_MACHINE_PLC = { machine_name:"", machine_no:"", station_tag:"", plc_ip:"", plc_port:5002, protocol:"MC4E", ok_bit_address:"", ng_bit_address:"", status_address:"D6005", model_address:"D6048", sensor_ok_address:"", process_seq_address:"", override_address:"", ideal_cycle_time:15.0, max_allowed_cycle:16.0, ok_ng_pulse_min_gap:0.5, parent_plc_id:null, nf2_camera_id:"", machine_seq:null,
   // 2026-05-29 - Count mode (Final Inspection main PLC only).
   // 'bit' = legacy L108/L109 rising-edge counting.
   // 'register' = poll D-register value, increment = +N OK/NG.
-  count_mode:"bit", ok_data_register:"", ng_data_register:"", shift_reset_bit:"",
+  count_mode:"register", ok_data_register:"", ng_data_register:"", shift_reset_bit:"",
   // Semi-Auto data capture (sub-machine only, optional)
   sa_enabled:false, sa_fetch_bit:"", sa_part_code_addr:"", sa_part_code_len:null,
   sa_data_addr:"", sa_data_len:null, sa_time_addr:"", sa_time_len:null,
@@ -6889,6 +7433,8 @@ export function MachinesPage({ toast, readOnly = false }) {
   // changed) vs Close (when unchanged), instead of Clear / Add Machine.
   const [plcOriginal, setPlcOriginal] = useState(null);
   const [saving,   setSaving]   = useState(false);
+  // 10-Dec-2026 — the Final's Red Bin NG bit + bypass bits (/api/quality/final-bits/machine)
+  const [fbInfo,   setFbInfo]   = useState(null);
  
   // Status mappings (kept for potential future re-use)
   const [statuses, setStatuses]  = useState([]);
@@ -7075,11 +7621,13 @@ export function MachinesPage({ toast, readOnly = false }) {
     setSelMach(m);
     setPlcForm({
       machine_name: m.machine_name || "",
+      machine_no: m.machine_no || "",
+      station_tag: m.station_tag || "",
       plc_ip: m.plc_ip || "",
       plc_port: m.plc_port || 5002,
       protocol: m.protocol || "MC4E",
-      ok_bit_address: m.ok_bit_address || "L108",
-      ng_bit_address: m.ng_bit_address || "L109",
+      ok_bit_address: m.ok_bit_address || "",     // not shown any more; kept as saved
+      ng_bit_address: m.ng_bit_address || "",
       status_address: m.status_address || "D6005",
       model_address: m.model_address || "D6048",
       sensor_ok_address: m.sensor_ok_address || "",
@@ -7133,7 +7681,7 @@ export function MachinesPage({ toast, readOnly = false }) {
       // shows "Bit edge" on a register machine, and Save then PUTs no
       // count_mode (defaults to bit) + NULL registers, silently wiping the
       // register config.  Loading them = zero regression on edit.
-      count_mode:       m.count_mode || "bit",
+      count_mode:       m.count_mode || "register",
       ok_data_register: m.ok_data_register || "",
       ng_data_register: m.ng_data_register || "",
       shift_reset_bit:  m.shift_reset_bit || "",
@@ -7154,6 +7702,20 @@ export function MachinesPage({ toast, readOnly = false }) {
         })
         .catch(() => {});
     }
+    // 10-Dec-2026 — a main machine: its Red Bin NG bit and bypass bits (kept per line, used on the Final)
+    setFbInfo(null);
+    if (m.parent_plc_id == null) {
+      api.get(`/api/quality/final-bits/machine/${m.id}`, token)
+        .then(r => {
+          if (!r || r.plc_id !== m.id) return;
+          setFbInfo(r);
+          const extra = { fb_red_bin_bit: r.red_bin_bit || "", fb_lc_bypass_bit: r.lc_bypass_bit || "",
+                          fb_rb_bypass_bit: r.rb_bypass_bit || "" };
+          setPlcForm(f => ({ ...f, ...extra }));
+          setPlcOriginal(o => (o ? { ...o, ...extra } : o));
+        })
+        .catch(() => {});
+    }
   };
 
   // Snapshot the freshly-loaded PLC form as the clean baseline whenever a
@@ -7164,16 +7726,39 @@ export function MachinesPage({ toast, readOnly = false }) {
 
   const savePLC = async () => {
     if (!selLine) return toast("Select a line first", "err");
+    if (!plcForm.machine_no && !(selMach && !selMach.machine_no))
+      return toast("Pick the machine (zone → line → machine no.) from the maintenance master", "err");
     setSaving(true);
     try {
       // planned_takt_time + energy_per_part live on mes_lines, not on
       // mes_plc_configs.  Strip both from the machine payload so the
       // PLC PUT doesn't reject them as unknown columns, then push them
       // to the line in a follow-up call.
-      const { planned_takt_time, energy_per_part, ...plcPayload } = plcForm;
+      const { planned_takt_time, energy_per_part, fb_red_bin_bit, fb_lc_bypass_bit, fb_rb_bypass_bit, ...plcPayload } = plcForm;
+      // 16-Nov-2026 — counting is register mode only (the bit-edge option and
+      // the OK / NG bit fields are gone).  Semi-Auto machines keep what they have.
+      if (!plcPayload.sa_enabled) {
+        plcPayload.count_mode = "register";
+        if (!plcPayload.ok_data_register) { setSaving(false); return toast("OK data register required (e.g. D101)", "err"); }
+      }
+      if (!selMach) {
+        plcPayload.ok_bit_address = plcPayload.ok_data_register || "";
+        plcPayload.ng_bit_address = plcPayload.ng_data_register || "";
+      }
       if (selMach) {
         await api.put(`/api/lines/${selLine}/machines/${selMach.id}`, plcPayload, token);
         toast("Machine PLC config updated ✓");
+        // 10-Dec-2026 — Red Bin NG bit + bypass bits of the Final: only what changed
+        if (fbInfo && fbInfo.is_final && fbInfo.plc_id === selMach.id && fbInfo.can_edit) {
+          const o = plcOriginal || {}, fbBody = {};
+          if ((fb_red_bin_bit || "") !== (o.fb_red_bin_bit || "")) fbBody.red_bin_bit = fb_red_bin_bit || "";
+          if ((fb_lc_bypass_bit || "") !== (o.fb_lc_bypass_bit || "")) fbBody.lc_bypass_bit = fb_lc_bypass_bit || "";
+          if ((fb_rb_bypass_bit || "") !== (o.fb_rb_bypass_bit || "")) fbBody.rb_bypass_bit = fb_rb_bypass_bit || "";
+          if (Object.keys(fbBody).length) {
+            try { await api.put(`/api/quality/final-bits/machine/${selMach.id}`, fbBody, token); toast("Red Bin / bypass bits saved ✓"); }
+            catch (e) { toast(`Red Bin / bypass bits not saved: ${e.message}`, "err"); }
+          }
+        }
       } else {
         if (!plcForm.plc_ip) return toast("IP address required", "err");
         await api.post(`/api/lines/${selLine}/machines`, plcPayload, token);
@@ -7186,8 +7771,19 @@ export function MachinesPage({ toast, readOnly = false }) {
       const hasEnergy = energy_per_part   != null && Number(energy_per_part)   >= 0;
       if (hasTakt || hasEnergy) {
         try {
+          // 2026-12-23 (operator, YMC_RC): the line's target CT (★ Final chart) follows ONLY the Final machine.
+          // Saving any other machine used to copy ITS ideal to the line: on 22-12 Round Rec ST#2 (30.16 s,
+          // 2 stations) was saved last, so the Final chart's target line jumped to 30 s instead of 15.08 s.
+          const all = await api.get("/api/lines/", token);
+          const ln = (Array.isArray(all) ? all : []).find(x => String(x.id) === String(selLine));
+          if (!ln) throw new Error("line not found");
+          const finalId = ln.dashboard_plc_id || (fbInfo && fbInfo.final_plc_id) || null;
+          const isFinal = !!(selMach && finalId && Number(finalId) === Number(selMach.id));
+          const lineIdeal = isFinal ? Number(plcForm.ideal_cycle_time)
+                                    : (Number(ln.ideal_cycle_time) || Number(plcForm.ideal_cycle_time));
+          if (!(lineIdeal > 0)) throw new Error("line ideal CT unknown");
           const payload = {
-            ideal_ct:     Number(plcForm.ideal_cycle_time) || 15.0,
+            ideal_ct:     lineIdeal,
             recalculate:  false,
           };
           if (hasTakt)   payload.planned_takt    = Number(planned_takt_time);
@@ -7219,14 +7815,12 @@ export function MachinesPage({ toast, readOnly = false }) {
   };
  
   const mini = { ...inputStyle, padding:"8px 10px", fontSize:12 };
+  // 16-Nov-2026 — OK / NG Bit Address removed: every machine counts from the
+  // OK / NG data registers below (register mode).  Sensor OK / Override /
+  // Process Seq Address removed too: not used by MES.
   const BIT_FIELDS = [
-    { key:"ok_bit_address",      label:"OK Bit Address" },
-    { key:"ng_bit_address",      label:"NG Bit Address" },
     { key:"status_address",      label:"Status Address" },
     { key:"model_address",       label:"Model Address" },
-    { key:"sensor_ok_address",   label:"Sensor OK Address" },
-    { key:"process_seq_address", label:"Process Seq Address" },
-    { key:"override_address",    label:"Override Address" },
   ];
  
   return (
@@ -7236,10 +7830,10 @@ export function MachinesPage({ toast, readOnly = false }) {
       <Card style={{ marginBottom:20 }}>
         <div style={{ display:"flex", gap:12, flexWrap:"wrap", alignItems:"flex-end" }}>
           <FF label="Zone">
-            <select style={mini} value={selZone} onChange={e=>setSelZone(e.target.value)}>
+            <ZoneSelect style={mini} value={selZone} onChange={e=>setSelZone(e.target.value)}>
               <option value="">— Select Zone —</option>
               {zones.map(z=><option key={z.id} value={z.id}>{z.zone_name}</option>)}
-            </select>
+            </ZoneSelect>
           </FF>
           <FF label="Line">
             <select style={mini} value={selLine} onChange={e=>setSelLine(e.target.value)} disabled={!selZone}>
@@ -7303,7 +7897,7 @@ export function MachinesPage({ toast, readOnly = false }) {
                 <LiveReadButton machine={m} />
                 <Btn size="sm" onClick={()=>{ selectMachine(m); setSubPage(1); }}>Edit PLC</Btn>
                 <Btn size="sm" onClick={()=>{ selectMachine(m); setSubPage(2); }}>Monitor Config</Btn>
-                <Btn size="sm" variant="danger" onClick={()=>deleteMachine(m)}>Delete</Btn>
+                <Btn size="sm" variant="delete" onClick={()=>deleteMachine(m)}>Delete</Btn>
               </div>
             ))
           )}
@@ -7317,9 +7911,12 @@ export function MachinesPage({ toast, readOnly = false }) {
             {selMach ? `Edit PLC — ${selMach.machine_name||selMach.plc_ip}` : "Add New Machine"}
             {selLine && <span style={{ fontWeight:400, color:"#64748b", fontSize:12, marginLeft:8 }}>for {lines.find(l=>l.id===Number(selLine))?.line_name}</span>}
           </h3>
+          <div style={{ marginBottom:14 }}>
+            <MasterMachinePicker token={token} lineName={lines.find(l=>l.id===Number(selLine))?.line_name}
+                                 form={plcForm} selfId={selMach?.id} onPick={p => setPlcForm(f => ({ ...f, ...p }))}/>
+          </div>
           <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:"10px 16px" }}>
             {[
-              { k:"machine_name",      l:"Machine Name",          t:"text" },
               { k:"plc_ip",            l:"PLC IP Address",         t:"text" },
               { k:"plc_port",          l:"PLC Port",               t:"number" },
               { k:"protocol",          l:"Protocol",               t:"text" },
@@ -7342,7 +7939,7 @@ export function MachinesPage({ toast, readOnly = false }) {
           {/* Bit addresses inline */}
           <div style={{ borderTop:"1px solid #e2e8f0", marginTop:20, paddingTop:20 }}>
             <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center", marginBottom:12 }}>
-              <h4 style={{ fontSize:13, fontWeight:700, color:"#0f172a", margin:0 }}>Bit / Register Addresses</h4>
+              <h4 style={{ fontSize:13, fontWeight:700, color:"#0f172a", margin:0 }}>Status / Model Registers</h4>
             </div>
             <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:"10px 16px" }}>
               {BIT_FIELDS.map(({key,label})=>(
@@ -7362,21 +7959,10 @@ export function MachinesPage({ toast, readOnly = false }) {
                 <div style={{ fontSize:12, fontWeight:700, color:"#0f172a", marginBottom:8 }}>
                   OK / NG Counting Mode <span style={{ fontSize:10, fontWeight:500, color:"#64748b" }}>(except Semi-Auto)</span>
                 </div>
-                <div style={{ display:"flex", gap:18, marginBottom:10 }}>
-                  <label style={{ display:"flex", alignItems:"center", gap:6, fontSize:12, cursor:"pointer" }}>
-                    <input type="radio" name="count_mode"
-                           checked={(plcForm.count_mode || "bit") === "bit"}
-                           onChange={()=>setPlcForm(f=>({...f, count_mode:"bit"}))}/>
-                    <span><b>Bit edge</b> — L108 rise = +1 OK, L109 rise = +1 NG</span>
-                  </label>
-                  <label style={{ display:"flex", alignItems:"center", gap:6, fontSize:12, cursor:"pointer" }}>
-                    <input type="radio" name="count_mode"
-                           checked={plcForm.count_mode === "register"}
-                           onChange={()=>setPlcForm(f=>({...f, count_mode:"register"}))}/>
-                    <span><b>Register</b> — poll D-register value, increment = +N OK/NG</span>
-                  </label>
+                <div style={{ fontSize:12, color:"#334155", marginBottom:10 }}>
+                  <b>Register</b> — the PLC's OK / NG count registers are read; an increase = +N OK / NG.
                 </div>
-                {plcForm.count_mode === "register" && (
+                {(plcForm.count_mode || "register") === "register" && (
                   <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:"10px 16px" }}>
                     <FF label="OK Data Register">
                       <input style={mini} type="text"
@@ -7447,6 +8033,50 @@ export function MachinesPage({ toast, readOnly = false }) {
                             part's OWN cycle, not one cycle late. Blank = reject fires on count commit (unchanged).
                           </div>
                         </FF>
+                        {/* 10-Dec-2026 — Red Bin NG bit + bypass bits of this Final (also on Quality → Final Reject Bits) */}
+                        {fbInfo && fbInfo.plc_id === selMach?.id && (fbInfo.is_final ? (
+                          <>
+                            <FF label="Red Bin NG Bit (Red Bin locked part → Final)">
+                              <input style={mini} type="text" data-ap-fb="red_bin" disabled={!fbInfo.can_edit}
+                                     placeholder="e.g. L240 (blank = check off)"
+                                     value={plcForm.fb_red_bin_bit||""}
+                                     onChange={e=>setPlcForm(f=>({...f, fb_red_bin_bit:e.target.value.trim().toUpperCase()}))}/>
+                              <div style={{ fontSize:10, color:"#94a3b8", marginTop:4 }}>
+                                When a part LOCKED in the Red Bin portal reaches this Final, the collector holds this bit ON
+                                until the Final counts the part. Blank = Red Bin check off
+                                {fbInfo.red_bin_last_bit && !plcForm.fb_red_bin_bit ? ` (last bit ${fbInfo.red_bin_last_bit})` : ""}.
+                              </div>
+                            </FF>
+                            <FF label="Bypass Bits (read from this Final)">
+                              <div style={{ display:"flex", gap:6 }}>
+                                {[["fb_lc_bypass_bit", "Load Cell bypass", fbInfo.lc_bypass_state],
+                                  ["fb_rb_bypass_bit", "Red Bin bypass", fbInfo.rb_bypass_state]].map(([key, ph, st]) => (
+                                  <div key={key} style={{ flex:1 }}>
+                                    <input style={{...mini, width:"100%"}} type="text" data-ap-fb={key} disabled={!fbInfo.can_edit}
+                                           placeholder={`${ph} (e.g. L300)`}
+                                           value={plcForm[key]||""}
+                                           onChange={e=>setPlcForm(f=>({...f, [key]:e.target.value.trim().toUpperCase()}))}/>
+                                    {st && (plcForm[key]||"") === (plcOriginal?.[key]||"") && (
+                                      <div style={{ fontSize:10, marginTop:3, fontWeight:700,
+                                                    color: st.state === "ON" ? "#b91c1c" : st.state === "OFF" ? "#15803d" : "#b45309" }}>
+                                        {st.state === "ON" ? "BYPASS ON now" : st.state === "OFF" ? "not bypassed now" : "not read yet"}
+                                      </div>
+                                    )}
+                                  </div>
+                                ))}
+                              </div>
+                              <div style={{ fontSize:10, color:"#94a3b8", marginTop:4 }}>
+                                The bit that is ON when someone bypasses the Load Cell NG / Red Bin check at this machine
+                                (the same bit in both if the machine has one bypass switch). MES only reads it and shows
+                                BYPASS on Quality → Final Reject Bits. Blank = none.
+                              </div>
+                            </FF>
+                          </>
+                        ) : (
+                          <div style={{ fontSize:10, color:"#94a3b8", marginTop:4 }}>
+                            Red Bin NG and bypass bits are set on this line's Final: {fbInfo.final_machine || "—"}.
+                          </div>
+                        ))}
                       </div>
                     )}
                   </div>
@@ -7781,7 +8411,7 @@ export function MachinesPage({ toast, readOnly = false }) {
                   </p>
                 </div>
                 {monCfg && (
-                  <Btn variant="danger" size="sm" onClick={deleteMonitorConfig}>Remove Config</Btn>
+                  <Btn variant="delete" size="sm" onClick={deleteMonitorConfig}>Remove Config</Btn>
                 )}
               </div>
  
@@ -7843,7 +8473,7 @@ export function MachinesPage({ toast, readOnly = false }) {
                         <input style={{ ...mini, fontFamily:"monospace" }} type="number"
                           placeholder="e.g. 450" value={reg.desired_value ?? ""}
                           onChange={e => setDataReg(i,"desired_value",e.target.value)}/>
-                        <button onClick={() => removeDataReg(i)}
+                        <button data-delete onClick={() => removeDataReg(i)}
                           style={{ border:"none", background:"#fee2e2", color:"#dc2626", borderRadius:6,
                             width:28, height:28, cursor:"pointer", fontSize:13, fontWeight:700,
                             display:"flex", alignItems:"center", justifyContent:"center" }}>✕</button>
@@ -7899,7 +8529,7 @@ export function MachinesPage({ toast, readOnly = false }) {
                         <input style={{ ...mini, fontFamily:"monospace" }} type="number"
                           placeholder="Max" value={lc.max_value ?? ""}
                           onChange={e => setLoadcell(i,"max_value",e.target.value)}/>
-                        <button onClick={() => removeLoadcell(i)}
+                        <button data-delete onClick={() => removeLoadcell(i)}
                           style={{ border:"none", background:"#f3e8ff", color:"#7c3aed", borderRadius:6,
                             width:28, height:28, cursor:"pointer", fontSize:13, fontWeight:700,
                             display:"flex", alignItems:"center", justifyContent:"center" }}>✕</button>
@@ -8062,7 +8692,7 @@ export function MachinesPage({ toast, readOnly = false }) {
                              })}
                              style={{ width:18, height:18, cursor:"pointer", accentColor:"#1e40af" }}/>
                     </div>
-                    <Btn size="sm" variant="danger"
+                    <Btn size="sm" variant="delete"
                          onClick={() => setProcRows(rs => rs.filter((_,i) => i !== idx))}>
                       ×
                     </Btn>
@@ -8140,7 +8770,7 @@ export function MachinesPage({ toast, readOnly = false }) {
       )}
 
       {/* Bit address edit modal — now inside PLC Config sub-page */}
-      <Modal open={bitModal} onClose={()=>setBitModal(false)} title={`Edit Bit Addresses — ${selMach?.machine_name||""}`}>
+      <Modal open={bitModal} onClose={()=>setBitModal(false)} title={`Edit Status / Model Registers — ${selMach?.machine_name||""}`}>
         {selMach && (
           <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:"10px 16px" }}>
             {BIT_FIELDS.map(({key,label})=>(
@@ -8537,12 +9167,12 @@ export function DepartmentsPage({ toast, readOnly = false }) {
                     {r.description || <span style={{ color:"#cbd5e1" }}>—</span>}
                   </td>
                   <td style={{ padding:"12px 14px", fontFamily:"monospace", fontSize:11, color:"#64748b" }}>
-                    {r.created_at ? new Date(r.created_at).toLocaleDateString("en-IN") : "—"}
+                    {r.created_at ? fmtDate(r.created_at) : "—"}
                   </td>
                   <td style={{ padding:"12px 14px" }}>
                     <div style={{ display:"flex", gap:8 }}>
                       <Btn size="sm" onClick={() => openEdit(r)}>Edit</Btn>
-                      <Btn size="sm" variant="danger" onClick={() => remove(r)}>Delete</Btn>
+                      <Btn size="sm" variant="delete" onClick={() => remove(r)}>Delete</Btn>
                     </div>
                   </td>
                 </tr>
@@ -8665,7 +9295,7 @@ function NgMailConfig() {
                     color: msg.startsWith("✓") ? "#16a34a"
                          : msg.startsWith("✗") ? "#dc2626" : "#94a3b8" }}>
         {msg || (meta && meta.updated_at
-          ? `Last updated by ${meta.updated_by || "—"} · ${new Date(meta.updated_at).toLocaleString("en-IN")}`
+          ? `Last updated by ${meta.updated_by || "—"} · ${fmtDateTime(meta.updated_at, { sec: true })}`
           : "")}
       </div>
     </div>
@@ -8814,7 +9444,7 @@ export function BreakdownMailsPage({ toast, readOnly = false }) {
                             onClick={()=>sendTest(r)}>
                         {testingId===r.id ? "Sending…" : "Send Test"}
                       </Btn>
-                      <Btn size="sm" variant="danger" onClick={()=>remove(r)}>Delete</Btn>
+                      <Btn size="sm" variant="delete" onClick={()=>remove(r)}>Delete</Btn>
                     </div>
                   </td>
                 </tr>
@@ -8882,357 +9512,8 @@ export function BreakdownMailsPage({ toast, readOnly = false }) {
 }
 
 
-// ─── KPI TARGETS PAGE ─────────────────────────────────────────
-// CRUD over `mes_kpi_targets`.  line_id NULL = plant-wide default;
-// per-line rows override the plant-wide one for that line only.
-const KPI_KEYS = [
-  { key: "mtbf_hours",         label: "MTBF",                unit: "hours",   direction: "higher" },
-  { key: "mttr_minutes",       label: "MTTR",                unit: "minutes", direction: "lower"  },
-  { key: "availability_pct",   label: "Availability",        unit: "%",       direction: "higher" },
-  { key: "breakdowns_count",   label: "Total breakdowns",    unit: "count",   direction: "lower"  },
-  { key: "total_downtime_min", label: "Total downtime",      unit: "minutes", direction: "lower"  },
-  { key: "pending_closures",   label: "Pending closures",    unit: "count",   direction: "lower"  },
-];
-
-export function KpiTargetsPage({ toast, readOnly = false }) {
-  const { token } = useAuth();
-  const [rows, setRows]   = useState([]);
-  const [lines, setLines] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [modal, setModal] = useState(false);
-  const [editing, setEditing] = useState(null);
-  const [saving, setSaving] = useState(false);
-  const EMPTY = {
-    kpi_key: KPI_KEYS[0].key,
-    line_id: "",            // "" = plant-wide
-    target_value: "",
-    unit: KPI_KEYS[0].unit,
-    direction: KPI_KEYS[0].direction,
-    is_active: true,
-  };
-  const [form, setForm] = useState(EMPTY);
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      const [r, l] = await Promise.all([
-        api.get("/api/maintenance-kpi/targets", token),
-        api.get("/api/lines/", token),
-      ]);
-      setRows(Array.isArray(r) ? r : []);
-      setLines(Array.isArray(l) ? l : []);
-    } catch (e) { toast(e.message || "Load failed", "err"); }
-    finally    { setLoading(false); }
-  }, [token, toast]);
-  useEffect(() => { load(); }, [load]);
-
-  const openCreate = () => {
-    setEditing(null); setForm(EMPTY); setModal(true);
-  };
-  const openEdit = (r) => {
-    setEditing(r);
-    setForm({
-      kpi_key:      r.kpi_key,
-      line_id:      r.line_id ?? "",
-      target_value: r.target_value,
-      unit:         r.unit || "",
-      direction:    r.direction || "higher",
-      is_active:    r.is_active !== false,
-    });
-    setModal(true);
-  };
-
-  const onPickKpi = (key) => {
-    const meta = KPI_KEYS.find(k => k.key === key) || KPI_KEYS[0];
-    setForm(f => ({ ...f, kpi_key: key, unit: meta.unit, direction: meta.direction }));
-  };
-
-  const save = async () => {
-    if (!form.kpi_key || form.target_value === "" || form.target_value == null) {
-      toast("KPI + target value are required", "err"); return;
-    }
-    setSaving(true);
-    try {
-      const body = {
-        kpi_key:      form.kpi_key,
-        line_id:      form.line_id === "" ? null : Number(form.line_id),
-        target_value: Number(form.target_value),
-        unit:         form.unit || null,
-        direction:    form.direction || "higher",
-        is_active:    !!form.is_active,
-      };
-      if (editing) await api.put(`/api/maintenance-kpi/targets/${editing.id}`, body, token);
-      else         await api.post("/api/maintenance-kpi/targets", body, token);
-      toast(editing ? "Updated ✓" : "Saved ✓");
-      setModal(false);
-      load();
-    } catch (e) { toast(e.message || "Save failed", "err"); }
-    finally    { setSaving(false); }
-  };
-
-  const remove = async (r) => {
-    if (!confirm(`Delete target ${r.kpi_key} for ${r.line_id ? r.line_name|| "—" : "Plant-wide"}?`)) return;
-    try { await api.delete(`/api/maintenance-kpi/targets/${r.id}`, token); toast("Removed"); load(); }
-    catch (e) { toast(e.message || "Delete failed", "err"); }
-  };
-
-  const labelFor = (k) => (KPI_KEYS.find(x => x.key === k)?.label) || k;
-
-  return (
-    <div>
-      <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:14,gap:10,flexWrap:"wrap"}}>
-        <div>
-          <div style={{fontWeight:700,fontSize:15,color:"#0f172a"}}>Maintenance KPI Targets</div>
-          <div style={{fontSize:11,color:"#64748b",marginTop:2,maxWidth:760,lineHeight:1.5}}>
-            Targets drive the pass/fail badge on the Maintenance Dashboard's KPI cards.&nbsp;
-            <b>line_id NULL</b> = plant-wide default; add a per-line row to override the plant
-            default for a specific line.&nbsp;
-            <b>Direction</b> tells the dashboard whether higher (e.g. MTBF) or lower
-            (e.g. MTTR) is the goal.
-          </div>
-        </div>
-        <Btn variant="primary" onClick={openCreate}>+ Add Target</Btn>
-      </div>
-
-      <Card>
-        {loading ? <Spinner /> : rows.length === 0 ? (
-          <EmptyState text="No KPI targets configured" sub="Add at least one — usually plant-wide defaults for MTBF / MTTR / Availability." />
-        ) : (
-          <table style={{width:"100%",borderCollapse:"collapse",fontSize:13}}>
-            <thead>
-              <tr>{["KPI","Scope","Target","Direction","Active","Actions"].map(h=>(
-                <th key={h} style={{padding:"10px 14px",textAlign:"left",fontSize:10,fontWeight:700,letterSpacing:".08em",textTransform:"uppercase",color:"#64748b",borderBottom:"2px solid #e2e8f0"}}>{h}</th>
-              ))}</tr>
-            </thead>
-            <tbody>
-              {rows.map(r => (
-                <tr key={r.id} style={{borderBottom:"1px solid #f1f5f9", opacity: r.is_active ? 1 : 0.5}}>
-                  <td style={{padding:"10px 14px",fontWeight:700,color:"#0f172a"}}>{labelFor(r.kpi_key)}
-                    <div style={{fontSize:10,color:"#7c3aed",fontFamily:"monospace",fontWeight:600}}>{r.kpi_key}</div>
-                  </td>
-                  <td style={{padding:"10px 14px"}}>
-                    {r.line_id == null ? (
-                      <span style={{padding:"2px 9px",borderRadius:99,fontSize:10,fontWeight:700,background:"rgba(30,64,175,.10)",color:"#1e40af"}}>PLANT</span>
-                    ) : (
-                      <span style={{padding:"2px 9px",borderRadius:99,fontSize:10,fontWeight:700,background:"rgba(124,58,237,.10)",color:"#6d28d9"}}>{r.line_name || "—"}</span>
-                    )}
-                  </td>
-                  <td style={{padding:"10px 14px",fontFamily:"'Barlow Condensed',sans-serif",fontSize:18,fontWeight:800,color:"#0f172a"}}>
-                    {r.target_value} <span style={{fontSize:11,fontWeight:600,color:"#64748b",fontFamily:"inherit"}}>{r.unit}</span>
-                  </td>
-                  <td style={{padding:"10px 14px",fontWeight:700,color: r.direction==="higher" ? "#16a34a" : "#b45309"}}>
-                    {r.direction === "higher" ? "↑ higher is better" : "↓ lower is better"}
-                  </td>
-                  <td style={{padding:"10px 14px",fontWeight:700,fontSize:11,color:r.is_active?"#16a34a":"#94a3b8"}}>
-                    {r.is_active ? "Yes" : "Off"}
-                  </td>
-                  <td style={{padding:"10px 14px"}}>
-                    <div style={{display:"flex",gap:6}}>
-                      <Btn size="sm" onClick={()=>openEdit(r)}>Edit</Btn>
-                      <Btn size="sm" variant="danger" onClick={()=>remove(r)}>Delete</Btn>
-                    </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-      </Card>
-
-      <Modal open={modal} onClose={()=>setModal(false)}
-             title={editing ? "Edit KPI Target" : "Add KPI Target"} wide>
-        <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:14}}>
-          <FF label="KPI *" hint="Picks the unit + direction defaults.">
-            <Select value={form.kpi_key} onChange={e=>onPickKpi(e.target.value)}>
-              {KPI_KEYS.map(k => <option key={k.key} value={k.key}>{k.label} ({k.key})</option>)}
-            </Select>
-          </FF>
-          <FF label="Line scope" hint="Blank = plant-wide default.">
-            <Select value={form.line_id} onChange={e=>setForm(f=>({...f,line_id:e.target.value}))}>
-              <option value="">Plant-wide (all lines)</option>
-              {lines.map(l => <option key={l.id} value={l.id}>{l.line_name}</option>)}
-            </Select>
-          </FF>
-          <FF label="Target value *">
-            <Input type="number" step="any" value={form.target_value}
-                   onChange={e=>setForm(f=>({...f,target_value:e.target.value}))}/>
-          </FF>
-          <FF label="Unit">
-            <Input value={form.unit}
-                   onChange={e=>setForm(f=>({...f,unit:e.target.value}))}
-                   placeholder="hours / minutes / % / count"/>
-          </FF>
-          <FF label="Direction *" hint="Which side beats the target.">
-            <Select value={form.direction} onChange={e=>setForm(f=>({...f,direction:e.target.value}))}>
-              <option value="higher">↑ Higher is better</option>
-              <option value="lower">↓ Lower is better</option>
-            </Select>
-          </FF>
-          <div style={{ alignSelf:"end", paddingBottom:6 }}>
-            <label style={{ display:"flex", alignItems:"center", gap:8, fontSize:13, cursor:"pointer" }}>
-              <input type="checkbox" checked={!!form.is_active}
-                     onChange={e=>setForm(f=>({...f,is_active:e.target.checked}))}/>
-              Active &nbsp;<span style={{color:"#94a3b8",fontSize:11,fontWeight:400}}>
-                — uncheck to keep the row but stop using it for verdicts.
-              </span>
-            </label>
-          </div>
-        </div>
-        <ModalActions>
-          <Btn onClick={()=>setModal(false)}>Cancel</Btn>
-          <Btn variant="primary" onClick={save} disabled={saving}>
-            {saving ? "Saving…" : editing ? "Update" : "Save"}
-          </Btn>
-        </ModalActions>
-      </Modal>
-    </div>
-  );
-}
-
-
-// ─── CAPA SETTINGS PAGE ───────────────────────────────────────
-// Admin-editable Pareto cutoff %.  The /api/capa/pareto-config endpoint
-// is the single source of truth — the same value is shown (read-only)
-// on the Maintenance CAPA page's Pareto chart, and editing it here
-// instantly reflects there via the global ap-config-changed event.
-//
-// Why split this out: the user wanted the *threshold* command to live
-// in the Admin Maintenance Panel, not on the Maintenance dashboard
-// itself.  Maintenance dept users never see this tab (the Maintenance
-// section in their /admin/maintenance is rendered read-only), but they
-// see the live value in their CAPA Pareto chart.
-export function CapaSettingsPage({ toast, readOnly = false }) {
-  const { token } = useAuth();
-  // All three GLOBAL knobs come from /api/capa/pareto-config — single
-  // PUT updates them as a unit so admin has one save button.
-  const [pct,     setPct]     = useState(80);
-  const [monthly, setMonthly] = useState(120);
-  const [single,  setSingle]  = useState(60);
-  const [original, setOrig]   = useState({ pct:80, monthly:120, single:60 });
-  const [loading, setLoading] = useState(true);
-  const [saving,  setSaving]  = useState(false);
-
-  const load = useCallback(async () => {
-    try {
-      const r = await api.get("/api/capa/pareto-config", token);
-      setPct    (r.pareto_pct                     ?? 80);
-      setMonthly(r.monthly_sum_minutes_limit      ?? 120);
-      setSingle (r.single_breakdown_minutes_limit ?? 60);
-      setOrig({ pct: r.pareto_pct ?? 80,
-                monthly: r.monthly_sum_minutes_limit ?? 120,
-                single:  r.single_breakdown_minutes_limit ?? 60 });
-    } catch { toast?.("Failed to load CAPA settings", "err"); }
-    finally { setLoading(false); }
-  }, [token, toast]);
-
-  useEffect(() => { load(); }, [load]);
-
-  const save = async () => {
-    if (pct     < 1 || pct     > 100)    { toast?.("Pareto cutoff must be 1–100", "err"); return; }
-    if (monthly < 1 || monthly > 99999)  { toast?.("Monthly threshold must be 1–99999 min", "err"); return; }
-    if (single  < 1 || single  > 99999)  { toast?.("Single threshold must be 1–99999 min", "err"); return; }
-    setSaving(true);
-    try {
-      await api.put("/api/capa/pareto-config", {
-        pareto_pct: pct,
-        monthly_sum_minutes_limit:      monthly,
-        single_breakdown_minutes_limit: single,
-      }, token);
-      toast?.("CAPA settings saved ✓");
-      setOrig({ pct, monthly, single });
-    } catch (e) { toast?.(e.message || "Save failed", "err"); }
-    finally   { setSaving(false); }
-  };
-
-  const dirty = pct !== original.pct
-             || monthly !== original.monthly
-             || single  !== original.single;
-  const reset = () => { setPct(original.pct); setMonthly(original.monthly); setSingle(original.single); };
-
-  return (
-    <div className={readOnly ? "ap-readonly" : ""}>
-      <fieldset disabled={readOnly} style={{border:0, padding:0, margin:0, minWidth:0}}>
-      <Card style={{ padding: 24 }}>
-        <div style={{ fontSize:14, fontWeight:700, color:"#0f172a", marginBottom:6 }}>
-          CAPA Thresholds &amp; Auto-Mandate Cutoff
-        </div>
-        <div style={{ fontSize:12, color:"#64748b", marginBottom:22, lineHeight:1.5 }}>
-          Three numbers drive every CAPA in the plant.  Per-line and
-          per-machine rows can override these globals from <b>POST /api/capa/thresholds</b>;
-          this page edits the GLOBAL defaults that apply when no override exists.
-        </div>
-
-        {loading ? (
-          <Spinner/>
-        ) : (
-          <div style={{ display:"grid", gridTemplateColumns:"repeat(auto-fit,minmax(220px,1fr))",
-                         gap:18, marginBottom:18 }}>
-            {/* Monthly sum threshold */}
-            <FF label="Monthly Sum Threshold (min)"
-                hint="Per-machine breakdown ceiling per calendar month. Crosses this → joins the breached cohort.">
-              <Input type="number" min="1" max="99999"
-                     value={monthly}
-                     onChange={e => setMonthly(Number(e.target.value) || 0)}
-                     style={{ fontFamily:"monospace", fontWeight:700,
-                              fontSize:20, textAlign:"center" }}/>
-            </FF>
-
-            {/* Single breakdown threshold */}
-            <FF label="Single Breakdown Threshold (min)"
-                hint="Per-event ceiling. A single closed breakdown crossing this fires an immediate SINGLE_LIMIT CAPA.">
-              <Input type="number" min="1" max="99999"
-                     value={single}
-                     onChange={e => setSingle(Number(e.target.value) || 0)}
-                     style={{ fontFamily:"monospace", fontWeight:700,
-                              fontSize:20, textAlign:"center" }}/>
-            </FF>
-
-            {/* Pareto cutoff % */}
-            <FF label="Pareto Cutoff %"
-                hint="Of the breached cohort, the top N% by cumulative breakdown minutes MUST file CAPA.">
-              <Input type="number" min="1" max="100"
-                     value={pct}
-                     onChange={e => setPct(Number(e.target.value) || 0)}
-                     style={{ fontFamily:"monospace", fontWeight:700,
-                              fontSize:20, textAlign:"center" }}/>
-            </FF>
-          </div>
-        )}
-
-        <div style={{ display:"flex", gap:10, alignItems:"center" }}>
-          <Btn variant="primary" onClick={save} disabled={saving || !dirty}>
-            {saving ? "Saving…" : dirty ? "Save Changes" : "Saved ✓"}
-          </Btn>
-          {dirty && <Btn onClick={reset}>Cancel</Btn>}
-          {!dirty && !loading && (
-            <span style={{ fontSize:11, color:"#94a3b8" }}>
-              No pending changes
-            </span>
-          )}
-        </div>
-
-        <div style={{ marginTop:26, padding:14, background:"#f8fafc",
-                       border:"1px solid #e2e8f0", borderRadius:10 }}>
-          <div style={{ fontSize:11, fontWeight:700, color:"#64748b",
-                         letterSpacing:".08em", textTransform:"uppercase",
-                         marginBottom:8 }}>
-            How it works
-          </div>
-          <div style={{ fontSize:12, color:"#334155", lineHeight:1.7 }}>
-            <div>1.  The collector aggregates closed breakdown minutes per machine for the calendar month.</div>
-            <div>2.  Each calendar month resets every machine's counter to 0 on the 1st.</div>
-            <div>3.  Machines whose monthly sum &gt; <b style={{color:"#dc2626"}}>{monthly} min</b> join the breached cohort.</div>
-            <div>4.  Any single closed breakdown &gt; <b style={{color:"#dc2626"}}>{single} min</b> fires an immediate SINGLE_LIMIT CAPA.</div>
-            <div>5.  The cohort is sorted descending by total breakdown minutes.</div>
-            <div>6.  Cumulative % is computed across the breached cohort only.</div>
-            <div>7.  The top <b style={{color:"#dc2626"}}>{pct}%</b> of cumulative time → <b>must file CAPA / QPR</b>.</div>
-          </div>
-        </div>
-      </Card>
-      </fieldset>
-    </div>
-  );
-}
+// ─── KPI TARGETS / CAPA SETTINGS — removed 16-Nov-2026 with the Maintenance pages (operator);
+//     backup in /home/server/removed_maintenance_backend_20261116/originals/AdminPanel.jsx
 
 
 // ─── BREAKDOWN SLIP RAISE THRESHOLD ───────────────────────────
@@ -9531,7 +9812,7 @@ export function NewRequestsPanel({ toast, readOnly = false }) {
                               Resolve
                             </button>
                           )}
-                          <button onClick={() => onDelete(r)}
+                          <button data-delete onClick={() => onDelete(r)}
                                   style={{
                                     fontSize:10, padding:"3px 8px",
                                     background:"#fee2e2", color:"#b91c1c",
@@ -9667,6 +9948,11 @@ export function PyManualsPage({ toast, readOnly = false }) {
       }
     })();
   }, [token, toast]);
+
+  // follow the Maintenance Panel's top Line selection
+  const msel = useMaintSel();
+  useApplyOnce(msel?.lineId, lines.some(l => String(l.id) === msel?.lineId),
+               () => setLineId(lines.find(l => String(l.id) === msel.lineId).id));
 
   // Load PYs whenever line changes
   const loadPys = useCallback(async () => {
@@ -10115,11 +10401,16 @@ function ControlBoardRulesPage({ toast, readOnly = false }) {
     "4m_alarm": "4M change pending alarm",
     "ops_close_block": "Block shift close while the operator status is not filled",
     "ops_alarm": "Operator sheet pending alarm",
+    "cin_close_block": "Block shift close while a Change Information Note is not filled",
+    "cin_alarm": "Change Information Note pending alarm",
+    "cin_quality_alert": "Urgent alert to Quality",
   };
   // one card per sheet (setting keys are prefixed by sheet)
   const GROUPS = [
     { prefix: "4m_",  title: "4M Change Control Sheet" },
     { prefix: "ops_", title: "Operator Visualization Sheet" },
+    // 2026-11-17 — ● / □ first day or an operator from another line / zone
+    { prefix: "cin_", title: "Change Information Note" },
   ];
   const fmt = (iso) => { try { return new Date(iso).toLocaleString("en-GB", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }); } catch { return iso; } };
   return (
@@ -10440,6 +10731,7 @@ export function SystemMapPage({ toast }) {
     "recliner",    // "Recliner"  (also matched by "thin recliner" — see below)
     "loop pipe",   // "Loop Pipe"
     "thin recli",  // "Thin Recliner"
+    "ywd",         // 2026-11-25: maintenance master zone YWD (YWD_SS, YWD_RC, TWO_UA lines)
   ];
   // 2026-10-11 — hyphen/underscore = space: MES names the zone "Sub-Assembly",
   // which "sub assem" never matched, so the MES zone (with every PLC and camera
@@ -10651,7 +10943,7 @@ export function SystemMapPage({ toast }) {
               <div style={{padding:"14px 18px",color:"#94a3b8",fontSize:12}}>No lines</div>
             ) : z.lines.map(ln => (
               <div key={ln.id} style={{borderBottom:"1px solid #f1f5f9",padding:"10px 18px"}}>
-                <div style={{display:"flex",alignItems:"center",gap:10,marginBottom:6}}>
+                <div style={{display:"flex",alignItems:"center",gap:10,marginBottom:6,flexWrap:"wrap",rowGap:2}}>
                   <span style={{fontSize:10,fontWeight:700,letterSpacing:".15em",textTransform:"uppercase",color:"#64748b"}}>Line</span>
                   <span style={{fontSize:13,fontWeight:700,color:"#0f172a"}}>{ln.line_name || "—"}</span>
                   <span style={{fontSize:10,color:"#94a3b8",fontFamily:"monospace"}}>{ln.db_table_name || ""}</span>
@@ -10733,6 +11025,10 @@ export const ADMIN_SECTIONS = [
       // by Mail Settings (its config) and the actual events stream is
       // visible inside Poka Yoke → Matrix; a separate empty-data tab
       // was just noise.
+      // 16-Nov-2026 — first tab (operator: "model master ko sabse pehle") — per line: main machine's model register value → model name (mes_model_master)
+      { key: "modelmaster", label: "Model Master",    icon: "🧩" },
+      // 16-Nov-2026 — per line / machine / model: D-bit output, value, PY name (mes_poka_yoke_master)
+      { key: "pymaster2",   label: "Poka Yoke Master", icon: "🎯" },
       { key: "pokayoke",   label: "Poka Yoke",        icon: "⚑" },
       { key: "pyconfig",   label: "PY Config",        icon: "📋" },
       { key: "pystations", label: "PY Stations",      icon: "🔗" },
@@ -10743,6 +11039,7 @@ export const ADMIN_SECTIONS = [
       // (their panels still exist in code, just no longer reachable here):
       //   New Requests · Mail Settings · Breakdown Mails · KPI Targets ·
       //   CAPA Settings · Slip Threshold
+      // 16-Nov-2026 — KPI Targets and CAPA Settings code removed with the Maintenance pages.
     ],
   },
   {
@@ -10771,6 +11068,10 @@ export const ADMIN_SECTIONS = [
       // 2026-11-10 — Control Board document rules (4M sheet) on / off while
       // the documents are in development
       { key: "cbrules",     label: "Alarm Permission", icon: "🔔" },   // 10-Nov: renamed (operator)
+      // 2026-11-19 — local DB dump retention (days, auto-delete on/off)
+      { key: "dbbackup",    label: "DB Backup Retention", icon: "💾" },
+      // 2026-11-29 — an idle screen goes back to the chosen page (on/off, page, minutes, exceptions)
+      { key: "idleredirect", label: "Idle Page Redirect", icon: "⏱" },
       // 2026-09-13 — "Operators" moved OUT of the admin panel into its own
       // assignable page (/operators, OperatorMaster.jsx).  Removed here so it
       // isn't duplicated; the standalone page is authority-based via canAccess.
@@ -10894,7 +11195,7 @@ export function ReportsPage({ toast, readOnly = false }) {
             </div>
             <div>
               <label style={{ fontSize: 11, color: "#64748b" }}>Date</label>
-              <input type="date" value={date} onChange={e => setDate(e.target.value)}
+              <DateInput value={date} onChange={e => setDate(e.target.value)}
                      style={{ display: "block", padding: "6px 8px", fontSize: 13, border: "1px solid #cbd5e1", borderRadius: 6 }} />
             </div>
             <div>
@@ -10904,8 +11205,8 @@ export function ReportsPage({ toast, readOnly = false }) {
                 <option value="A">A</option><option value="B">B</option><option value="C">C</option>
               </select>
             </div>
-            <Btn onClick={() => downloadFile("excel")} variant="primary">📥 Excel</Btn>
-            <Btn onClick={() => downloadFile("pdf")}                 >📄 PDF</Btn>
+            <Btn dataExport onClick={() => downloadFile("excel")} variant="primary">📥 Excel</Btn>
+            <Btn dataExport onClick={() => downloadFile("pdf")}>📄 PDF</Btn>
             {!readOnly && <Btn onClick={emailNow} variant="primary">✉ Email Now</Btn>}
           </div>
         </div>
@@ -10964,7 +11265,7 @@ export function ReportsPage({ toast, readOnly = false }) {
                         color:      c.is_active ? "#166534" : "#991b1b",
                       }}>{c.is_active ? "ON" : "OFF"}</span>
                     </td>
-                    <td style={{ padding: 8, color: "#64748b" }}>{c.updated_at ? new Date(c.updated_at).toLocaleString() : ""}</td>
+                    <td style={{ padding: 8, color: "#64748b" }}>{c.updated_at ? fmtDateTime(c.updated_at, { sec: true }) : ""}</td>
                   </tr>
                 );
               })}
@@ -11146,7 +11447,7 @@ export function OEEAlarmPage({ toast, readOnly = false }) {
                         }}>{c.is_active ? "ON" : "OFF"}</span>
                       </td>
                       <td style={{ padding: 8, color: "#64748b", fontSize: 11 }}>
-                        {c.last_fired_at ? new Date(c.last_fired_at).toLocaleString() : <em>never</em>}
+                        {c.last_fired_at ? fmtDateTime(c.last_fired_at, { sec: true }) : <em>never</em>}
                       </td>
                       {!readOnly && (
                         <td style={{ padding: 8 }}>
@@ -11227,7 +11528,16 @@ export function OEEAlarmPage({ toast, readOnly = false }) {
 // ════════════════════════════════════════════════════════════════════
 //  OperatorsPage  —  badge master + per-shift productivity
 // ════════════════════════════════════════════════════════════════════
-export function OperatorsPage({ toast, readOnly = false }) {
+// placeholder badge of an OJT operator saved without an employee code (19-Nov)
+const isOjtBadge = (b) => /^OJT-\d+$/.test(String(b || ""));
+
+// 2026-12-12 (operator: "zone id ko bhi new operator add karne ka option … delete and deactivate nahi … old operator me
+// koi change nahi") — addOnly: a non-admin login with Employee Master = Full (zone logins ss / rc / lp / sa / ywd) may
+// only ADD an operator to its own zone: no Edit / Delete, no Active box.  The server enforces the same.  A new name is
+// typed and saved in capitals (every login).
+// 2026-12-12 (operator: "zone id apne apne zone ke old operator ke skill level ko edit kar sakta hai") — addOnly logins
+// also get a "Skill" button on the operators of their own zone: skill level only (PUT /api/operators/{id}/skill).
+export function OperatorsPage({ toast, readOnly = false, addOnly = false }) {
   const { token } = useAuth();
   const [operators, setOperators] = useState([]);
   const [lines,     setLines]     = useState([]);
@@ -11250,6 +11560,9 @@ export function OperatorsPage({ toast, readOnly = false }) {
   const [summary,  setSummary]  = useState([]);
   const [loadingSum, setLoadingSum] = useState(false);
   const [q, setQ] = useState("");   // 2026-09-13 — search existing operators
+  const [skillOp,  setSkillOp]  = useState(null);   // 2026-12-12 — operator whose skill level is being changed
+  const [skillNew, setSkillNew] = useState(1);
+  const [skillSaving, setSkillSaving] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -11269,10 +11582,19 @@ export function OperatorsPage({ toast, readOnly = false }) {
 
   useEffect(() => { load(); }, [load]);
 
-  const openAdd = () => { setEditId(null); setForm({ badge_code: "", full_name: "", employee_id: "", department: "", skill_level: 1, is_active: true, zone_id: "" }); setModal(true); };
+  const openAdd = () => {
+    setEditId(null);
+    // add-only login: its zone list is already scoped to its own lines -> one zone = preset
+    setForm({ badge_code: "", full_name: "", employee_id: "", department: "", skill_level: 1, is_active: true,
+              zone_id: addOnly && zones.length === 1 ? zones[0].id : "" });
+    setModal(true);
+  };
   const openEditOp = (op) => {
     setEditId(op.id);
-    setForm({ badge_code: op.badge_code || "", full_name: op.full_name || "",
+    // OJT saved without a code carries a placeholder badge (OJT-001 …): show the
+    // box empty so the real code can simply be typed in later
+    setForm({ badge_code: isOjtBadge(op.badge_code) ? "" : (op.badge_code || ""), full_name: op.full_name || "",
+               ojt_badge: isOjtBadge(op.badge_code) ? op.badge_code : "",
                employee_id: op.employee_id || "", department: op.department || "",
                skill_level: op.skill_level ?? 1, is_active: !!op.is_active,
                zone_id: op.zone_id ?? "" });
@@ -11280,12 +11602,23 @@ export function OperatorsPage({ toast, readOnly = false }) {
   };
 
   const save = async () => {
-    if (!form.badge_code || !form.full_name) { toast("Badge code and name required", "err"); return; }
-    const body = { ...form, zone_id: form.zone_id === "" ? null : Number(form.zone_id) };
+    // 2026-11-19 (operator): an OJT operator can be saved with the name only —
+    // the server gives a placeholder badge (OJT-001 …) until the code is added
+    if (!String(form.full_name || "").trim()) { toast("Name required", "err"); return; }
+    if (addOnly && form.zone_id === "") { toast("Choose the zone", "err"); return; }
+    if (!String(form.badge_code || "").trim() && Number(form.skill_level) !== 0) {
+      toast("Badge / employee code required — only an OJT operator can be saved without it", "err"); return;
+    }
+    const { ojt_badge, ...rest } = form;                          // eslint-disable-line no-unused-vars
+    const body = { ...rest, badge_code: String(form.badge_code || "").trim(),
+                   zone_id: form.zone_id === "" ? null : Number(form.zone_id) };
+    if (!editId) body.full_name = String(form.full_name || "").trim().replace(/\s+/g, " ").toUpperCase();
+    if (addOnly) body.is_active = true;
     try {
-      if (editId) await api.put(`/api/operators/${editId}`, body, token);
-      else        await api.post("/api/operators", body, token);
-      toast(editId ? "Operator updated ✓" : "Operator saved ✓");
+      const r = editId ? await api.put(`/api/operators/${editId}`, body, token)
+                       : await api.post("/api/operators", body, token);
+      const noCode = !body.badge_code && r && r.badge_code;
+      toast((editId ? "Operator updated ✓" : "Operator saved ✓") + (noCode ? ` — no employee code yet (${r.badge_code})` : ""));
       setModal(false);
       setEditId(null);
       setForm({ badge_code: "", full_name: "", employee_id: "", department: "", skill_level: 1, is_active: true, zone_id: "" });
@@ -11297,6 +11630,24 @@ export function OperatorsPage({ toast, readOnly = false }) {
     if (!confirm(`Delete operator "${op.full_name}"?`)) return;
     try { await api.delete(`/api/operators/${op.id}`, token); toast("Deleted"); load(); }
     catch (e) { toast(e.message, "err"); }
+  };
+
+  // add-only login: its zone list is scoped to its own lines -> those zones' operators get the Skill button
+  const ownZones = new Set(zones.map(z => Number(z.id)));
+  const canSkill = (op) => addOnly && op.zone_id != null && ownZones.has(Number(op.zone_id));
+  const skillName = (v) => (Number(v) === 0 ? "OJT" : `L${v ?? 1}`);
+  const openSkill = (op) => { setSkillOp(op); setSkillNew(op.skill_level ?? 1); };
+  const saveSkill = async () => {
+    if (!skillOp || skillSaving) return;
+    if (Number(skillNew) === Number(skillOp.skill_level ?? 1)) { setSkillOp(null); return; }
+    setSkillSaving(true);
+    try {
+      await api.put(`/api/operators/${skillOp.id}/skill`, { skill_level: Number(skillNew) }, token);
+      toast(`Skill updated: ${skillOp.full_name} ${skillName(skillOp.skill_level)} → ${skillName(skillNew)}`);
+      setSkillOp(null);
+      load();
+    } catch (e) { toast(e.message, "err"); }
+    finally { setSkillSaving(false); }
   };
 
   const loadSummary = async () => {
@@ -11365,7 +11716,10 @@ export function OperatorsPage({ toast, readOnly = false }) {
                   const skillColor = op.skill_level >= 4 ? "#16a34a" : op.skill_level >= 3 ? "#3b82f6" : op.skill_level >= 2 ? "#d97706" : op.skill_level === 0 ? "#dc2626" : "#94a3b8";
                   return (
                   <tr key={op.id} style={{ borderTop: "1px solid #e2e8f0" }}>
-                    <td style={{ padding: 8, fontFamily: "monospace" }}>{op.badge_code}</td>
+                    <td style={{ padding: 8, fontFamily: "monospace", color: isOjtBadge(op.badge_code) ? "#94a3b8" : undefined }}
+                        title={isOjtBadge(op.badge_code) ? "OJT — no employee code yet (add it with Edit)" : undefined}>
+                      {op.badge_code}
+                    </td>
                     <td style={{ padding: 8, fontWeight: 600 }}>{op.full_name}</td>
                     <td style={{ padding: 8 }}>{op.employee_id || "—"}</td>
                     <td style={{ padding: 8, color: op.zone_name ? undefined : "#94a3b8" }}>{op.zone_name || "—"}</td>
@@ -11383,11 +11737,16 @@ export function OperatorsPage({ toast, readOnly = false }) {
                         color:      op.is_active ? "#166534" : "#991b1b",
                       }}>{op.is_active ? "ON" : "OFF"}</span>
                     </td>
-                    {!readOnly && (
+                    {addOnly && (
+                      <td style={{ padding: 8, whiteSpace: "nowrap" }}>
+                        {canSkill(op) && <Btn size="sm" onClick={() => openSkill(op)}>Skill</Btn>}
+                      </td>
+                    )}
+                    {!readOnly && !addOnly && (
                       <td style={{ padding: 8, whiteSpace: "nowrap" }}>
                         <span style={{ display: "inline-flex", gap: 6 }}>
                           <Btn size="sm" onClick={() => openEditOp(op)}>Edit</Btn>
-                          <Btn size="sm" variant="danger" onClick={() => remove(op)}>Delete</Btn>
+                          <Btn size="sm" variant="delete" onClick={() => remove(op)}>Delete</Btn>
                         </span>
                       </td>
                     )}
@@ -11419,7 +11778,7 @@ export function OperatorsPage({ toast, readOnly = false }) {
             </div>
             <div>
               <label style={{ fontSize: 10, color: "#64748b" }}>Date</label>
-              <input type="date" value={sumDate} onChange={e => setSumDate(e.target.value)}
+              <DateInput value={sumDate} onChange={e => setSumDate(e.target.value)}
                      style={{ display: "block", padding: "6px 8px", fontSize: 13, border: "1px solid #cbd5e1", borderRadius: 6 }} />
             </div>
             <div>
@@ -11466,20 +11825,51 @@ export function OperatorsPage({ toast, readOnly = false }) {
         </div>
       </Card>
 
+      <Modal open={!!skillOp} onClose={() => setSkillOp(null)} title="Change Skill Level">
+        {skillOp && (
+          <div style={{ display: "grid", gap: 12 }}>
+            <div style={{ fontSize: 13, color: "#0f172a" }}>
+              <div style={{ fontWeight: 700 }}>{skillOp.full_name}</div>
+              <div style={{ fontSize: 11.5, color: "#64748b" }}>
+                {skillOp.badge_code}{skillOp.zone_name ? ` · ${skillOp.zone_name}` : ""} · now {skillName(skillOp.skill_level)}
+              </div>
+            </div>
+            <div>
+              <label style={{ fontSize: 11, color: "#64748b" }}>New skill level</label>
+              <select value={skillNew} onChange={e => setSkillNew(Number(e.target.value))}
+                      style={{ width: "100%", padding: "8px 10px", fontSize: 13, border: "1px solid #cbd5e1", borderRadius: 6 }}>
+                <option value={0}>OJT — On-job training</option>
+                <option value={1}>L1 — Trainee</option>
+                <option value={2}>L2 — Basic</option>
+                <option value={3}>L3 — Skilled</option>
+                <option value={4}>L4 — Multi-skilled</option>
+              </select>
+            </div>
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 6 }}>
+              <Btn onClick={() => setSkillOp(null)}>Cancel</Btn>
+              <Btn variant="primary" onClick={saveSkill} disabled={skillSaving}>{skillSaving ? "Saving…" : "Save"}</Btn>
+            </div>
+          </div>
+        )}
+      </Modal>
+
       <Modal open={modal} onClose={() => { setModal(false); setEditId(null); }}
              title={editId ? "Edit Operator" : "Add Operator"}>
         <div style={{ display: "grid", gap: 12 }}>
           <div>
-            <label style={{ fontSize: 11, color: "#64748b" }}>Badge code (scan once here)</label>
+            <label style={{ fontSize: 11, color: "#64748b" }}>
+              Badge code (scan once here){Number(form.skill_level) === 0 ? " — optional for OJT" : ""}
+            </label>
             <input autoFocus value={form.badge_code} onChange={e => setForm({ ...form, badge_code: e.target.value })}
-                   placeholder="0012345 or RFID UID"
+                   placeholder={form.ojt_badge ? `No code yet (${form.ojt_badge})` : Number(form.skill_level) === 0 ? "Leave blank if no employee code yet" : "0012345 or RFID UID"}
                    style={{ width: "100%", padding: "8px 10px", fontSize: 13, border: "1px solid #cbd5e1", borderRadius: 6, fontFamily: "monospace" }} />
           </div>
           <div>
             <label style={{ fontSize: 11, color: "#64748b" }}>Full name</label>
             <input value={form.full_name} onChange={e => setForm({ ...form, full_name: e.target.value })}
-                   placeholder="Ramesh Kumar"
-                   style={{ width: "100%", padding: "8px 10px", fontSize: 13, border: "1px solid #cbd5e1", borderRadius: 6 }} />
+                   placeholder={editId ? "Ramesh Kumar" : "RAMESH KUMAR"}
+                   style={{ width: "100%", padding: "8px 10px", fontSize: 13, border: "1px solid #cbd5e1", borderRadius: 6,
+                            textTransform: editId ? undefined : "uppercase" }} />
           </div>
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
             <div>
@@ -11500,11 +11890,11 @@ export function OperatorsPage({ toast, readOnly = false }) {
           </div>
           <div>
             <label style={{ fontSize: 11, color: "#64748b" }}>Zone</label>
-            <select value={form.zone_id} onChange={e => setForm({ ...form, zone_id: e.target.value })}
+            <ZoneSelect auto={addOnly} value={form.zone_id} onChange={e => setForm({ ...form, zone_id: e.target.value })}
                     style={{ width: "100%", padding: "8px 10px", fontSize: 13, border: "1px solid #cbd5e1", borderRadius: 6 }}>
-              <option value="">— not set —</option>
+              <option value="" disabled={addOnly}>{addOnly ? "— choose zone —" : "— not set —"}</option>
               {zones.map(z => <option key={z.id} value={z.id}>{z.zone_name}</option>)}
-            </select>
+            </ZoneSelect>
           </div>
           <div>
             <label style={{ fontSize: 11, color: "#64748b" }}>Skill Level (OJT … L4)</label>
@@ -11518,10 +11908,12 @@ export function OperatorsPage({ toast, readOnly = false }) {
               <option value={4}>L4 — Multi-skilled</option>
             </select>
           </div>
-          <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12, color: "#475569" }}>
-            <input type="checkbox" checked={form.is_active} onChange={e => setForm({ ...form, is_active: e.target.checked })} />
-            Active
-          </label>
+          {!addOnly && (
+            <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12, color: "#475569" }}>
+              <input type="checkbox" checked={form.is_active} onChange={e => setForm({ ...form, is_active: e.target.checked })} />
+              Active
+            </label>
+          )}
           <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 6 }}>
             <Btn onClick={() => { setModal(false); setEditId(null); }}>Cancel</Btn>
             <Btn variant="primary" onClick={save}>{editId ? "Update" : "Save"}</Btn>
@@ -11537,7 +11929,7 @@ export function OperatorsPage({ toast, readOnly = false }) {
 //  ProcessesPage  —  derived from Machine Master
 // ════════════════════════════════════════════════════════════════════
 //
-// Each row is automatically created from mes_machines for the line.
+// Each row is automatically created from the line's machines (mes_plc_configs).
 // The backend GET /api/manpower/processes?line_id= seeds the table on
 // every call, so renaming a machine in the Machine Master propagates
 // here on the next refresh; adding a new machine inserts a fresh row
@@ -11689,7 +12081,7 @@ export function ProcessesPage({ toast, readOnly = false }) {
                       background: dirty ? "#fef9c3" : (effective(r, "is_active") ? "transparent" : "#fafafa"),
                     }}>
                       <td style={{ padding: 8, fontFamily: "monospace", color: "#475569" }}>
-                        {r.machine_no != null ? `M-${r.machine_no}` : "—"}
+                        {r.machine_no || "—"}
                       </td>
                       <td style={{ padding: 8, fontWeight: 600 }}>
                         {r.process_name}
@@ -11929,11 +12321,11 @@ export function renderAdminTab(sectionKey, tabKey, props) {
     case "maintenance/pyconfig":     return <PyConfigEditor {...t} />;
     case "maintenance/pymanuals":    return <PyManualsPage  {...t} />;
     case "maintenance/faultcfg":     return <FaultConfigPanel {...t} />;
+    case "maintenance/modelmaster":  return <ModelMasterTab {...t} />;
+    case "maintenance/pymaster2":    return <PokaYokeMasterTab {...t} />;
     case "maintenance/newrequests":  return <NewRequestsPanel {...t} />;
     case "maintenance/pymail":       return <MailConfigPage {...t} kindFilter={["bypass","health"]} />;
     case "maintenance/bdmail":       return <BreakdownMailsPage {...t} />;
-    case "maintenance/kpitarget":    return <KpiTargetsPage  {...t} />;
-    case "maintenance/capacfg":      return <CapaSettingsPage {...t} />;
     case "maintenance/slipth":       return <BreakdownSlipThresholdPage {...t} />;
     // Quality
     case "quality/pyescalation":     return <BreakdownMailsPage {...t} />;
@@ -11945,6 +12337,8 @@ export function renderAdminTab(sectionKey, tabKey, props) {
     case "admin/users":       return <UsersPage       {...t} />;
     case "admin/agents":      return <AgentsPanel     {...t} />;
     case "admin/cbrules":     return <ControlBoardRulesPage {...t} />;
+    case "admin/dbbackup":    return <DbBackupRetentionPage {...t} />;
+    case "admin/idleredirect": return <IdleRedirectPage {...t} />;
     case "admin/operators":   return <OperatorsPage   {...t} />;
     default: return null;
   }
@@ -11982,7 +12376,6 @@ const ADMIN_TABS = [
   { key: "cameras",     label: "Camera List",      icon: "📷" },
   { key: "mail",        label: "Mail Config",      icon: "📧" },
   { key: "bdmail",      label: "Breakdown Mails",  icon: "🚨" },
-  { key: "kpitarget",   label: "KPI Targets",      icon: "🎯" },
 ];
 
 // Inline shared CSS used by both AdminPanel (full-write) and DepartmentPanel
@@ -12008,6 +12401,9 @@ export const ADMIN_PANEL_CSS = `
   .admin-tab:hover { color:#334155; }
   .admin-tab.active { color: var(--sec-color, #1e40af); border-bottom-color: var(--sec-color, #1e40af); }
   .admin-body { padding:30px 40px 0; max-width:1180px; margin:0 auto; }
+  /* 19-Dec-2026 (operator, Standard Data → Retro: "scroll karna pad raha hai, itna sara khali space pada hai"):
+     Standard Data uses the screen width, so its wide tables need no side scroll. */
+  .admin-body.admin-body-wide { max-width:1800px; }
 
   /* Read-only mode — Department / Production users see the same panels
      but every create/update/delete affordance is hidden so they truly
@@ -12062,6 +12458,11 @@ export function AdminShell({
   rightTopbar = null,
 }) {
   const [showToast, toastEl] = useToast();
+  const { token: shellToken } = useAuth() || {};
+  // 16-Nov-2026 — Maintenance Panel: one Zone → Line → Machine No selection
+  // at the top that every tab follows (components/MaintSelect.jsx).
+  const [maintSel, setMaintSel] = useState(loadMaintSel);
+  const onMaintSel = (s) => { setMaintSel(s); saveMaintSel(s); };
 
   // URL hash format: #<section>/<tab> e.g. "#maintenance/pokayoke"
   const parseHash = () => {
@@ -12159,6 +12560,10 @@ export function AdminShell({
           </div>
         )}
 
+        {sec.key === "maintenance" && (
+          <MaintSelectorBar token={shellToken} sel={maintSel} onChange={onMaintSel} />
+        )}
+
         <div className="admin-tabs" style={!showSectionBar ? { top: 60 } : undefined}>
           {sec.tabs.map(t => (
             <button
@@ -12171,8 +12576,22 @@ export function AdminShell({
           ))}
         </div>
 
-        <div className="admin-body">
-          {renderAdminTab(active.section, active.tab, { toast: showToast, readOnly })}
+        <div className={`admin-body${active.tab === "standarddata" ? " admin-body-wide" : ""}`}>
+          {/* 16-Nov-2026 — Maintenance Panel: every tab after the first has a
+              Back button to the first page (Model Master). */}
+          {sec.key === "maintenance" && active.tab !== sec.tabs[0].key && (
+            <button type="button"
+                    onClick={() => setActive(a => ({ ...a, tab: sec.tabs[0].key }))}
+                    style={{ display:"inline-flex", alignItems:"center", gap:6, marginBottom:14,
+                             padding:"7px 14px", borderRadius:8, border:"1px solid #cbd5e1",
+                             background:"#fff", color:"#0f172a", fontSize:13, fontWeight:700,
+                             cursor:"pointer", boxShadow:"0 1px 2px rgba(0,0,0,.05)" }}>
+              ← Back to {sec.tabs[0].label}
+            </button>
+          )}
+          <MaintSelContext.Provider value={sec.key === "maintenance" ? maintSel : null}>
+            {renderAdminTab(active.section, active.tab, { toast: showToast, readOnly })}
+          </MaintSelContext.Provider>
         </div>
       </div>
 

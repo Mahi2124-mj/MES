@@ -19,6 +19,7 @@ from typing import Optional
 
 import psycopg2
 import psycopg2.extras
+import maint_compat              # 25-Nov-2026: maintenance_db schema change -> old column names via maint_compat.src()
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from auth import get_current_user, get_current_user_optional, FLOOR_SCOPED_ROLES
@@ -88,7 +89,31 @@ def _maint_conn():
             pass
 
 
-def _build_where(date_from, date_to, zone, line, priority, call_type, scope_names=None):
+# 16-Nov-2026 — the maintenance team dropped `model` and `fault` from
+# maintenance_db.andon_history / andon_system (~12:15; data intact).  Reading a
+# column that is not there 500-ed Andon History, the live Andon card, the slip
+# andon lookups and Plant Overview.  andon_col() returns the column when the
+# table has it and a typed NULL otherwise, so the pages work either way and pick
+# the column up again by themselves if it comes back (60 s cache).
+_ANDON_COLS = {"at": 0.0, "cols": {}}
+
+
+def andon_col(conn, table, col):
+    import time as _t
+    if _t.time() - _ANDON_COLS["at"] > 60 or not _ANDON_COLS["cols"]:
+        k = conn.cursor()
+        k.execute("""SELECT table_name, column_name FROM information_schema.columns
+                      WHERE table_name IN ('andon_history', 'andon_system')""")
+        cols = {}
+        for t, c in k.fetchall():
+            cols.setdefault(t, set()).add(c)
+        k.close()
+        _ANDON_COLS.update(at=_t.time(), cols=cols)
+    return col if col in _ANDON_COLS["cols"].get(table, set()) else f"NULL::text AS {col}"
+
+
+def _build_where(date_from, date_to, zone, line, priority, call_type, scope_names=None,
+                 machine_no=None):
     where, params = [], []
     if date_from:
         where.append("started_at >= %s");            params.append(date_from)
@@ -102,6 +127,8 @@ def _build_where(date_from, date_to, zone, line, priority, call_type, scope_name
         where.append("priority = %s");               params.append(priority)
     if call_type:
         where.append("display_name = %s");           params.append(call_type)
+    if machine_no:
+        where.append("machine_no = %s");             params.append(machine_no)
     # Per-line scope: match the normalised andon line against the user's assigned
     # line names.  scope_names=None → no scope (admin / head); [] → matches
     # nothing (floor role, unassigned).
@@ -127,15 +154,27 @@ def andon_options(user=Depends(get_current_user)):
                    array_agg(DISTINCT line)         FILTER (WHERE line IS NOT NULL)         AS lines,
                    array_agg(DISTINCT display_name) FILTER (WHERE display_name IS NOT NULL) AS types,
                    array_agg(DISTINCT priority)     FILTER (WHERE priority IS NOT NULL)     AS priorities
-              FROM andon_history
+              FROM {maint_compat.src(conn, "andon_history")}
               {wsql}
         """, params)
         r = cur.fetchone() or {}
+        # 16-Nov-2026 — zone → line → machine_no cascade: which line belongs to
+        # which zone, and which machine numbers each line has calls for.
+        cur.execute(f"""
+            SELECT zone, line, array_agg(DISTINCT machine_no) FILTER (WHERE machine_no IS NOT NULL
+                                                                   AND btrim(machine_no) <> '') AS machines
+              FROM {maint_compat.src(conn, "andon_history")}
+              {wsql}
+             GROUP BY zone, line
+        """, params)
+        pairs = cur.fetchall()
     return {
         "zones":      sorted(r.get("zones") or []),
         "lines":      sorted(r.get("lines") or []),
         "types":      sorted(r.get("types") or []),
         "priorities": sorted(r.get("priorities") or []),
+        "pairs":      [{"zone": p["zone"], "line": p["line"], "machines": sorted(p["machines"] or [])}
+                       for p in pairs if p["line"]],
     }
 
 
@@ -147,6 +186,7 @@ def andon_history(
     line:      Optional[str] = None,
     priority:  Optional[str] = None,
     call_type: Optional[str] = Query(None, alias="type"),
+    machine_no: Optional[str] = None,
     limit:     int = Query(1000, ge=1, le=10000),
     user=Depends(get_current_user),
 ):
@@ -160,14 +200,16 @@ def andon_history(
     if mode == "none":
         return _empty                      # floor role, no assignment → sees nothing
     wsql, params = _build_where(date_from, date_to, zone, line, priority, call_type,
-                                scope_names=(names if mode == "some" else None))
+                                scope_names=(names if mode == "some" else None),
+                                machine_no=machine_no)
     with _maint_conn() as conn:
         cur = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
 
+        _m, _f = andon_col(conn, "andon_history", "model"), andon_col(conn, "andon_history", "fault")
         cur.execute(f"""
             SELECT id, started_at, ended_at, duration_seconds, response_seconds,
-                   display_name, priority, zone, line, machine_no, model, fault
-              FROM andon_history
+                   display_name, priority, zone, line, machine_no, {_m}, {_f}
+              FROM {maint_compat.src(conn, "andon_history")}
               {wsql}
              ORDER BY started_at DESC NULLS LAST
              LIMIT %s
@@ -180,7 +222,7 @@ def andon_history(
                    COALESCE(ROUND(AVG(duration_seconds))::int, 0) AS avg_duration,
                    COALESCE(MAX(duration_seconds), 0)             AS max_duration,
                    COALESCE(SUM(duration_seconds), 0)             AS total_duration
-              FROM andon_history
+              FROM {maint_compat.src(conn, "andon_history")}
               {wsql}
         """, params)
         summary = cur.fetchone() or {}
@@ -189,7 +231,7 @@ def andon_history(
             SELECT display_name AS name, COUNT(*) AS n,
                    COALESCE(ROUND(AVG(response_seconds))::int, 0) AS avg_response,
                    COALESCE(SUM(duration_seconds), 0)            AS total_duration
-              FROM andon_history
+              FROM {maint_compat.src(conn, "andon_history")}
               {wsql}
              GROUP BY display_name
              ORDER BY n DESC
@@ -198,7 +240,7 @@ def andon_history(
 
         cur.execute(f"""
             SELECT priority AS name, COUNT(*) AS n
-              FROM andon_history
+              FROM {maint_compat.src(conn, "andon_history")}
               {wsql}
              GROUP BY priority
              ORDER BY n DESC
@@ -235,9 +277,10 @@ def andon_active(user=Depends(get_current_user)):
     wsql = "WHERE " + " AND ".join(where)
     with _maint_conn() as conn:
         cur = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+        _m, _f = andon_col(conn, "andon_system", "model"), andon_col(conn, "andon_system", "fault")
         cur.execute(f"""
             SELECT id, started_at, acknowledged_at, display_name, priority,
-                   zone, line, machine_no, model, fault, state,
+                   zone, line, machine_no, {_m}, {_f}, state,
                    EXTRACT(EPOCH FROM (now() - started_at))::int AS elapsed_seconds,
                    CASE WHEN acknowledged_at IS NOT NULL
                         THEN EXTRACT(EPOCH FROM (acknowledged_at - started_at))::int
@@ -283,18 +326,23 @@ ANDON_LOSS_OF = {
     "Maintenance": "breakdown",
     "Toolroom":    "breakdown",
     "Quality":     "quality",
-    "Model Setup": "setup",
+    # 2026-12-12 (operator: "Model setup ko change over me count karna hai"): the andon Model Setup button is a
+    # change over.  The collector's own shift-start setup (first 5 min, PLC) stays "setup".
+    "Model Setup": "change_over",
     "Material":    "material",
     "Other Loss":  "others",
 }
 # Calls of different types that overlap are charged ONCE, to the first bucket
 # in this order (a breakdown outranks the material wait it causes).
-ANDON_LOSS_ORDER = ("breakdown", "quality", "setup", "material", "others")
+ANDON_LOSS_ORDER = ("breakdown", "quality", "change_over", "setup", "material", "others")
+# every andon bucket that is added on top of the collector's own value (breakdown is replaced, not added)
+ANDON_NONBD = tuple(c for c in ANDON_LOSS_ORDER if c != "breakdown")
 # MES status per bucket — the same names the collector's status_map uses, so
 # every dashboard already colours and labels them.
 ANDON_LOSS_STATUS = {
     "breakdown": "BREAKDOWN",
     "quality":   "QUALITY_ISSUE",
+    "change_over": "MODEL_SETUP",          # 2026-12-12: the Model Setup button (status name unchanged)
     "setup":     "MODEL_SETUP",
     "material":  "MATERIAL_WAIT",
     "others":    "OTHER_LOSS",
@@ -398,13 +446,17 @@ def andon_line_set():
     try:
         with _maint_conn() as conn:
             cur = conn.cursor()
-            cur.execute("""SELECT line FROM andon_history WHERE line IS NOT NULL
+            cur.execute(f"""SELECT line FROM {maint_compat.src(conn, "andon_history")} WHERE line IS NOT NULL
                            UNION
                            SELECT line FROM andon_system  WHERE line IS NOT NULL""")
             val = set()
             for (ln,) in cur.fetchall():
                 n = _norm(ln)
                 if n:
+                    # 16-Nov-2026: MES lines now carry the maintenance names, which
+                    # ARE the andon box names (LOOP_PIPE_1, YMC_RC …) — keep both
+                    # spellings so the check holds before and after the rename.
+                    val.add(n)
                     val.add(ANDON_LINE_ALIAS.get(n, n))
         _andon_lines_cache.update(ts=now, val=val)
         return val
@@ -454,7 +506,7 @@ def _andon_raw_calls(line_name, start_dt, end_dt):
         cur.execute(f"""
             SELECT display_name, GREATEST(started_at, %s),
                    LEAST(COALESCE(ended_at, LOCALTIMESTAMP), %s)
-              FROM andon_history
+              FROM {maint_compat.src(conn, "andon_history")}
              WHERE {_NORM_SQL} = ANY(%s)
                AND started_at < %s AND COALESCE(ended_at, LOCALTIMESTAMP) > %s
             UNION ALL
@@ -807,13 +859,12 @@ def recompute_oee_with_andon(line_name, row, start_dt, end_dt):
                 return float(v or 0)
             except Exception:
                 return 0.0
-        old = {c: f(f"loss_{c}_seconds") for c in ANDON_LOSS_ORDER}
-        co = f("loss_change_over_seconds")
+        old = {c: f(f"loss_{c}_seconds") for c in ANDON_LOSS_ORDER}     # change over included (2026-12-12)
         new = {"breakdown": al.get("breakdown", 0.0)}
-        for c in ("quality", "setup", "material", "others"):
+        for c in ANDON_NONBD:
             new[c] = old[c] + al.get(c, 0.0)
-        old_avail_losses = sum(old.values()) + co
-        new_avail_losses = sum(new.values()) + co
+        old_avail_losses = sum(old.values())
+        new_avail_losses = sum(new.values())
         speed = f("loss_speed_seconds")
         # the collector's speed loss already holds `moved` seconds of the stops
         # now charged to an andon bucket — take them out of speed, not twice.
@@ -902,17 +953,19 @@ def andon_calls_for(line_name, start_dt, end_dt):
     try:
         with _maint_conn() as conn:
             cur = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
-            cur.execute("""
+            _hf, _hm = andon_col(conn, "andon_history", "fault"), andon_col(conn, "andon_history", "model")
+            _sf, _sm = andon_col(conn, "andon_system", "fault"), andon_col(conn, "andon_system", "model")
+            cur.execute(f"""
                 SELECT machine_no, display_name AS ctype, priority,
-                       duration_seconds AS dur, started_at, ended_at, fault, model,
+                       duration_seconds AS dur, started_at, ended_at, {_hf}, {_hm},
                        FALSE AS ongoing
-                  FROM andon_history
+                  FROM {maint_compat.src(conn, "andon_history")}
                  WHERE UPPER(REGEXP_REPLACE(COALESCE(line,''),'[^A-Za-z0-9]','','g')) = ANY(%s)
                    AND started_at < %s AND COALESCE(ended_at, LOCALTIMESTAMP) > %s
                 UNION ALL
                 SELECT machine_no, display_name, priority,
                        EXTRACT(EPOCH FROM (LOCALTIMESTAMP - started_at))::int,
-                       started_at, NULL, fault, model, TRUE
+                       started_at, NULL, {_sf}, {_sm}, TRUE
                   FROM andon_system
                  WHERE state = 'OPEN'
                    AND UPPER(REGEXP_REPLACE(COALESCE(line,''),'[^A-Za-z0-9]','','g')) = ANY(%s)
@@ -1020,7 +1073,190 @@ def _ensure_call_remarks_table(mconn):
         cur.execute("SET LOCAL lock_timeout = '3s'")
         cur.execute(f"ALTER TABLE {REMARKS_TABLE} ADD COLUMN IF NOT EXISTS andon_history_id INTEGER")
         mconn.commit()
+    # 2026-12-11 — Category of the call: Poka Yoke / Normal Call (operator)
+    cur.execute("""SELECT COUNT(*) FROM information_schema.columns
+                    WHERE table_name=%s AND column_name='category'""", (REMARKS_TABLE,))
+    if cur.fetchone()[0] < 1:
+        cur.execute("SET LOCAL lock_timeout = '3s'")
+        cur.execute(f"ALTER TABLE {REMARKS_TABLE} ADD COLUMN IF NOT EXISTS category TEXT")
+        mconn.commit()
     _call_remarks_ready = True
+
+
+# 2026-12-11 (operator: "category: Poka Yoke aur Normal Call; jo PY select ho vo automatic ek new table py call
+# records ke naam se bana ke usme daal de; bas category divide ki hai aur kuch nahi").  A call saved with Category
+# Poka Yoke is copied to energydb py_call_records (kept in step: changed to Normal Call -> removed from it).
+CATEGORIES = ("Poka Yoke", "Normal Call")
+PY_TABLE = "py_call_records"
+_py_ready = False
+
+# 2026-12-19 (operator: "others losses ke liye drop-down … Open House Meeting, Health Checkup, Blood Donation Camp …
+# hourly me reflect … calculation 32 number me … track record sheet me calculation se minus … manual type loss ke
+# liye nahi").  An Other Loss call whose Remarks is one of these (picked from the list, or the same words typed) is a
+# plant event: its loss stays under Others, the Hourly Sheet puts its man-hours in row 32 (Leave with Paid Hrs) and
+# the Track Record takes its minutes out of the working time.  Any other remark is an ordinary Others loss.
+# 2026-12-25 (operator): + POSH Training; an event row needs only the event (the whole line stops: no Machine No.,
+# Category or Attended by).
+OTHERS_EVENTS = ("Open House Meeting", "Health Checkup", "Blood Donation Camp", "POSH Training")
+_EVENT_OF = {" ".join(e.split()).upper(): e for e in OTHERS_EVENTS}
+
+
+def others_event(remark) -> str:
+    """The event name when `remark` is one of OTHERS_EVENTS (case and spaces aside), else ""."""
+    return _EVENT_OF.get(" ".join(str(remark or "").split()).upper(), "")
+
+
+def others_event_calls(line_id, line_name, start_dt, end_dt) -> list:
+    """[(start, end, event)] — the line's Other Loss calls over [start_dt, end_dt] whose Remarks is an event, clipped
+    to the window (open calls up to now).  Read-only (maintenance_db); [] when there are none or on any error."""
+    from datetime import datetime as _dt
+    keys = andon_keys(line_name) if line_name else []
+    if not keys or not line_id:
+        return []
+    try:
+        with _maint_conn() as conn:
+            cur = conn.cursor()
+            cur.execute("SELECT to_regclass(%s)", (REMARKS_TABLE,))
+            if not (cur.fetchone() or [None])[0]:
+                conn.rollback()
+                return []
+            cur.execute(f"""SELECT call_type, machine_no, started_at, remark FROM {REMARKS_TABLE}
+                             WHERE line_id = %s AND started_at < %s AND started_at > %s""",
+                        (int(line_id), end_dt, start_dt - _td(days=1)))
+            ev = {(t, m or "", s): others_event(r) for t, m, s, r in cur.fetchall()
+                  if s is not None and _loss_of(t) == "others" and others_event(r)}
+            if not ev:
+                conn.rollback()
+                return []
+            starts = sorted({s for _t, _m, s in ev})
+            cur.execute(f"""
+                SELECT display_name, machine_no, started_at, ended_at
+                  FROM {maint_compat.src(conn, "andon_history")}
+                 WHERE {_NORM_SQL} = ANY(%s) AND started_at = ANY(%s)
+                UNION ALL
+                SELECT display_name, machine_no, started_at, NULL
+                  FROM andon_system
+                 WHERE state = 'OPEN' AND {_NORM_SQL} = ANY(%s) AND started_at = ANY(%s)
+            """, (keys, starts, keys, starts))
+            rows = cur.fetchall()
+            conn.rollback()
+    except Exception as exc:
+        print(f"[ANDON] others events not read for {line_name}: {str(exc)[:160]}")
+        return []
+    now, out, seen = _dt.now(), [], set()
+    for name, mach, s, e in rows:
+        k = (name, mach or "", s)
+        if k not in ev or k in seen:
+            continue
+        seen.add(k)
+        a, b = max(s, start_dt), min(e or now, end_dt)
+        if b > a:
+            out.append((a, b, ev[k]))
+    return sorted(out)
+
+
+def event_pieces(lost, events) -> list:
+    """[(start, end, event)] — the Others part of `lost` ((start, end, bucket) segments, what the line really lost)
+    that falls inside the event calls `events` ((start, end, event)).  Overlapping event calls count once."""
+    if not lost or not events:
+        return []
+    union = []
+    for a, b, n in sorted(events):
+        if union and a <= union[-1][1]:
+            if b > union[-1][1]:
+                union[-1] = (union[-1][0], b, union[-1][2])
+        elif b > a:
+            union.append((a, b, n))
+    out = []
+    for a, b, c in lost:
+        if c != "others":
+            continue
+        for x, y, n in union:
+            lo, hi = max(a, x), min(b, y)
+            if hi > lo:
+                out.append((lo, hi, n))
+    return sorted(out)
+
+
+def _ensure_py_table(cur) -> None:
+    global _py_ready
+    if _py_ready:
+        return
+    cur.execute("SELECT to_regclass(%s) IS NOT NULL AS ok", (PY_TABLE,))
+    r = cur.fetchone()
+    if not (r["ok"] if isinstance(r, dict) else r[0]):
+        cur.execute("SET LOCAL lock_timeout = '3s'")
+        cur.execute(f"""CREATE TABLE IF NOT EXISTS {PY_TABLE} (
+                            id            BIGSERIAL PRIMARY KEY,
+                            line_id       INTEGER   NOT NULL,
+                            line_name     TEXT,
+                            record_date   DATE,
+                            shift_name    TEXT,
+                            slot_label    TEXT,
+                            loss_type     TEXT,
+                            call_type     TEXT      NOT NULL,
+                            machine_no    TEXT      NOT NULL DEFAULT '',
+                            started_at    TIMESTAMP NOT NULL,
+                            ended_at      TIMESTAMP,
+                            total_seconds INTEGER,
+                            bd_machine    TEXT,
+                            department    TEXT,
+                            sub_dept      TEXT,
+                            attended_by   TEXT,
+                            remark        TEXT,
+                            action        TEXT,
+                            andon_history_id INTEGER,
+                            entered_by    TEXT,
+                            created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                            updated_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                            UNIQUE (line_id, call_type, machine_no, started_at))""")
+        cur.connection.commit()
+    _py_ready = True
+
+
+def _sync_py_records(rows: list, line_id: int, lname, date_s: str, shift, slot: str, lt: str, author: str) -> None:
+    """Saved calls with a Category: Poka Yoke -> upsert into py_call_records, Normal Call -> remove from it.
+    Rows without a category (an old page that does not send one) are left as they are."""
+    # 25-Dec: "" = a planned event, its Category cleared -> removed like a Normal Call
+    todo = [r for r in rows if r.get("category") in CATEGORIES or r.get("category") == ""]
+    if not todo:
+        return
+    try:
+        with get_conn() as conn:
+            cur = conn.cursor()
+            _ensure_py_table(cur)
+            cur.execute("SET LOCAL lock_timeout = '3s'")
+            for r in todo:
+                key = (line_id, r["type"], r["machine"], r["started"])
+                if r["category"] == "Poka Yoke":
+                    cur.execute(f"""
+                        INSERT INTO {PY_TABLE} (line_id, line_name, record_date, shift_name, slot_label, loss_type,
+                                                call_type, machine_no, started_at, ended_at, total_seconds, bd_machine,
+                                                department, sub_dept, attended_by, remark, action, andon_history_id,
+                                                entered_by, updated_at)
+                        VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s, NOW())
+                        ON CONFLICT (line_id, call_type, machine_no, started_at) DO UPDATE SET
+                            line_name = EXCLUDED.line_name, record_date = EXCLUDED.record_date,
+                            shift_name = EXCLUDED.shift_name, slot_label = EXCLUDED.slot_label,
+                            loss_type = EXCLUDED.loss_type,
+                            ended_at = COALESCE(EXCLUDED.ended_at, {PY_TABLE}.ended_at),
+                            total_seconds = COALESCE(EXCLUDED.total_seconds, {PY_TABLE}.total_seconds),
+                            bd_machine = EXCLUDED.bd_machine, department = EXCLUDED.department,
+                            sub_dept = EXCLUDED.sub_dept, attended_by = EXCLUDED.attended_by,
+                            remark = EXCLUDED.remark, action = EXCLUDED.action,
+                            andon_history_id = COALESCE(EXCLUDED.andon_history_id, {PY_TABLE}.andon_history_id),
+                            entered_by = EXCLUDED.entered_by, updated_at = NOW()""",
+                                (line_id, lname, date_s or None, shift or None, slot or None, lt,
+                                 r["type"], r["machine"], r["started"], r.get("ended_at"), r.get("total_seconds"),
+                                 r["bd_machine"] or None, r["filled_by"] or None, r["sub_dept"] or None,
+                                 r["attended_by"] or None, r["remark"] or None, r["action"] or None,
+                                 r.get("andon_history_id"), author))
+                else:
+                    cur.execute(f"""DELETE FROM {PY_TABLE}
+                                     WHERE line_id=%s AND call_type=%s AND machine_no=%s AND started_at=%s""", key)
+            conn.commit()
+    except Exception as exc:                     # the remark itself is saved; log, never fail the save
+        print(f"[ANDON] py_call_records sync failed: {str(exc)[:160]}", flush=True)
 
 
 def _slot_window(line_id, date, slot, shift=None):
@@ -1128,14 +1364,15 @@ def _slot_calls(line_id, lname, st, en):
     try:
         with _maint_conn() as conn:
             c2 = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+            _hf, _sf = andon_col(conn, "andon_history", "fault"), andon_col(conn, "andon_system", "fault")
             c2.execute(f"""
-                SELECT display_name, priority, machine_no, fault, started_at,
+                SELECT display_name, priority, machine_no, {_hf}, started_at,
                        ended_at, FALSE AS ongoing, line, id AS andon_history_id
-                  FROM andon_history
+                  FROM {maint_compat.src(conn, "andon_history")}
                  WHERE {_NORM_SQL} = ANY(%s)
                    AND started_at < %s AND COALESCE(ended_at, LOCALTIMESTAMP) > %s
                 UNION ALL
-                SELECT display_name, priority, machine_no, fault, started_at,
+                SELECT display_name, priority, machine_no, {_sf}, started_at,
                        NULL, TRUE, line, NULL::integer
                   FROM andon_system
                  WHERE state = 'OPEN' AND {_NORM_SQL} = ANY(%s) AND started_at < %s
@@ -1185,7 +1422,7 @@ def _slot_calls(line_id, lname, st, en):
                 cur = mconn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
                 cur.execute(f"""SELECT call_type, machine_no, started_at, remark,
                                        filled_by, attended_by, bd_machine, sub_dept, entered_by, updated_at,
-                                       action, action_by
+                                       action, action_by, category
                                   FROM {REMARKS_TABLE}
                                  WHERE line_id=%s AND started_at = ANY(%s)""",
                             (line_id, [_dt.fromisoformat(c["start"]) for c in calls]))
@@ -1199,6 +1436,9 @@ def _slot_calls(line_id, lname, st, en):
                 c["attended_by"] = (r or {}).get("attended_by") or ""
                 c["bd_machine"]  = (r or {}).get("bd_machine") or ""
                 c["sub_dept"]    = (r or {}).get("sub_dept") or ""
+                c["category"]    = (r or {}).get("category") or ""      # 2026-12-11 Poka Yoke / Normal Call
+                # 2026-12-19: an Other Loss call whose Remarks is a plant event (OTHERS_EVENTS)
+                c["event"]       = others_event(c["remark"]) if c["bucket"] == "others" else ""
                 # 2026-10-28 — production's own action on a breakdown call whose
                 # Sub Department is Production (maintenance writes `action` on
                 # its own rows from the maintenance app — not shown here).
@@ -1229,6 +1469,8 @@ def andon_slot_calls(line_id: int = Query(...),
            "covered": _norm(lname) in andon_line_set(),
            "andon_bucket": lt in ANDON_LOSS_ORDER if lt else True,
            "by_type": [], "calls": []}
+    if lt in (None, "others"):
+        out["event_options"] = list(OTHERS_EVENTS)    # 2026-12-19: the Others Remarks pick list
     if not out["covered"] or not out["andon_bucket"]:
         return out
     calls = _slot_calls(line_id, lname, st, en)
@@ -1282,6 +1524,124 @@ def andon_slot_calls(line_id: int = Query(...),
     return out
 
 
+def _slip_threshold_mins():
+    """{'Maintenance': min, 'Toolroom': min}: the call length after which Maintenance_DX makes a
+    breakdown slip (maintenance_slip_config GLOBAL; its own default 2 when unset).  Read-only."""
+    out = {"Maintenance": 2, "Toolroom": 2}
+    try:
+        with _maint_conn() as mc:
+            c = mc.cursor()
+            c.execute("SELECT slip_threshold_min, toolroom_threshold_min FROM maintenance_slip_config "
+                      "WHERE scope = 'GLOBAL'")
+            r = c.fetchone()
+            mc.rollback()
+        if r and r[0] is not None:
+            out = {"Maintenance": int(r[0]), "Toolroom": int(r[1] if r[1] is not None else r[0])}
+    except Exception as exc:
+        print(f"[ANDON] slip threshold not read: {str(exc)[:120]}")
+        out["unknown"] = True
+    return out
+
+
+# 2026-12-10 (operator: "control board me losses dikhata hai, us no par click karne par breakdown window with
+# each call and slip generated or not, tabular format, full detail") — every call of one loss bucket over a
+# whole shift: its window, how long it was open, the loss it accounts for, and (breakdown) its slip or why
+# there is none.  Same calls, slip match and loss rule as /slot-calls.  Read-only.
+@router.get("/shift-calls")
+def andon_shift_calls(line_id: int = Query(...),
+                      date: str = Query(..., description="record date YYYY-MM-DD"),
+                      shift: str = Query(...),
+                      loss_type: str = Query("breakdown"),
+                      end: Optional[str] = Query(None, description="HH:MM window end when OT ran (default: shift end)"),
+                      user=Depends(get_current_user_optional)):
+    from datetime import datetime as _dt
+    lt = (loss_type or "breakdown").strip().lower()
+    if lt not in ANDON_LOSS_ORDER:
+        raise HTTPException(400, "loss_type must be one of " + ", ".join(ANDON_LOSS_ORDER))
+    with get_conn() as conn:
+        cur = dict_cursor(conn)
+        cur.execute("SELECT start_time, end_time FROM mes_shift_configs WHERE line_id=%s AND shift_name=%s",
+                    (line_id, shift))
+        sc = cur.fetchone()
+        cur.execute("""SELECT slot_label, start_time, end_time FROM mes_hourly_slots
+                        WHERE line_id=%s AND shift_name=%s ORDER BY slot_order""", (line_id, shift))
+        slots = cur.fetchall()
+        conn.rollback()
+    if not sc or not sc["start_time"] or not sc["end_time"]:
+        raise HTTPException(404, "shift timing not configured for this line")
+    e = (end or "").strip()
+    if not re.fullmatch(r"\d{1,2}:\d{2}", e):
+        e = sc["end_time"].strftime("%H:%M")
+    lname, sh, st, en, sh_start = _slot_window(line_id, date, f"{sc['start_time']:%H:%M}-{e}", shift)
+    thr = _slip_threshold_mins()
+    out = {"line_id": line_id, "line_name": lname, "shift": sh, "date": str(date)[:10], "loss_type": lt,
+           "start": st.isoformat(), "end": en.isoformat(),
+           "covered": _norm(lname) in andon_line_set(),
+           "slip_threshold_min": {k: v for k, v in thr.items() if k != "unknown"},
+           "calls": [], "summary": {}}
+    if not out["covered"]:
+        return out
+    calls = sorted((c for c in _slot_calls(line_id, lname, st, en) if c["bucket"] == lt),
+                   key=lambda c: c["start"])
+
+    # each call's own share of the loss: the time the line made no parts while it was open (breaks
+    # out, the shift-start setup rule of /slot-calls), overlapping calls charged once (earliest first)
+    segs = [(a, b, stt) for a, b, stt, _c in andon_status_intervals(lname, st, en)]
+    (lost, _slow), _ok = _cut_production(lname, segs)
+    if sh_start:
+        until = sh_start + _td(seconds=SHIFT_START_SETUP_S)
+        lost = [(a, b, t) if t in BREAKDOWN_STATUSES else (max(a, until), b, t) for a, b, t in lost]
+        lost = [(a, b, t) for a, b, t in lost if b > a]
+    now, taken = _dt.now(), []
+    for c in calls:
+        a0 = max(_dt.fromisoformat(c["start"]), st)
+        b0 = min(_dt.fromisoformat(c["end"]) if c["end"] else now, en)
+        mine = [(max(a, a0), min(b, b0), t) for a, b, t in lost
+                if t == c["status"] and min(b, b0) > max(a, a0)]
+        mine = _subtract(mine, taken)
+        c["lost_s"] = int(round(sum((b - a).total_seconds() for a, b, _t in mine)))
+        taken += [(a, b) for a, b, _t in mine]
+        t0 = _dt.fromisoformat(c["start"])
+        c["full_s"] = int(round(((_dt.fromisoformat(c["end"]) if c["end"] else now) - t0).total_seconds()))
+        c["start_slot"] = next((s["slot_label"] for s in slots
+                                if ((s["start_time"] <= t0.time() < s["end_time"]) if s["start_time"] < s["end_time"]
+                                    else (t0.time() >= s["start_time"] or t0.time() < s["end_time"]))), "")
+        # slip: yes / short (closed before the threshold) / open (still open) / missing (long enough, none found)
+        lim = thr.get("Toolroom" if c["status"] == "TOOLROOM" else "Maintenance", 5)
+        if lt != "breakdown":
+            c["slip_state"] = "na"
+        elif c.get("slip"):
+            c["slip_state"] = "yes"
+        elif c["ongoing"]:
+            c["slip_state"] = "open"
+        elif c["full_s"] < lim * 60:
+            c["slip_state"] = "short"
+        else:
+            c["slip_state"] = "missing"
+        c["slip_threshold_min"] = lim
+    out["calls"] = calls
+    by_dept = {}
+    for c in calls:
+        g = by_dept.setdefault(c["type"], {"type": c["type"], "status": c["status"], "count": 0,
+                                           "with_slip": 0, "open_s": 0, "lost_s": 0})
+        g["count"] += 1
+        g["with_slip"] += c["slip_state"] == "yes"
+        g["open_s"] += c["open_s"]
+        g["lost_s"] += c["lost_s"]
+    out["summary"] = {
+        "calls": len(calls),
+        "with_slip": sum(c["slip_state"] == "yes" for c in calls),
+        "short": sum(c["slip_state"] == "short" for c in calls),
+        "open": sum(c["slip_state"] == "open" for c in calls),
+        "missing": sum(c["slip_state"] == "missing" for c in calls),
+        "open_s": sum(c["open_s"] for c in calls),
+        "lost_s": sum(c["lost_s"] for c in calls),
+        "by_type": sorted(by_dept.values(), key=lambda g: _STATUS_RANK.get(g["status"], 99)),
+    }
+    out["production_checked"] = bool(_ok)
+    return out
+
+
 @router.get("/slot-pickers")
 def andon_slot_pickers(line_id: int = Query(...), user=Depends(get_current_user)):
     """Pick lists for the breakdown minor-stoppage table (2026-10-16):
@@ -1325,8 +1685,8 @@ def andon_slot_pickers(line_id: int = Query(...), user=Depends(get_current_user)
     try:
         with _maint_conn() as mc:
             c2 = mc.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
-            c2.execute("""
-                SELECT machine_no, machine_name FROM maintenance_machines
+            c2.execute(f"""
+                SELECT machine_no, machine_name FROM {maint_compat.src(mc, "maintenance_machines")}
                  WHERE COALESCE(is_active, TRUE)
                    AND UPPER(REGEXP_REPLACE(COALESCE(line_name,''),'[^A-Za-z0-9]','','g')) = ANY(%s)
                  ORDER BY serial_no NULLS LAST, machine_no""", (sorted(keys),))
@@ -1393,7 +1753,9 @@ def save_andon_call_remarks(body: dict, user=Depends(get_current_user)):
                "attended_by": str(it.get("attended_by") or "").strip()[:160],
                "bd_machine": str(it.get("bd_machine") or "").strip()[:80],
                "sub_dept": str(it.get("sub_dept") or "").strip()[:40],
-               "action": str(it.get("action") or "").strip()[:2000]}
+               "action": str(it.get("action") or "").strip()[:2000],
+               # 2026-12-11: None = not sent (a page from before the Category column): keep what is saved
+               "category": (str(it.get("category") or "").strip() if "category" in it else None)}
         if not row["type"]:
             continue
         # 2026-10-21 — Department is fixed: a breakdown call is its own button's
@@ -1415,8 +1777,21 @@ def save_andon_call_remarks(body: dict, user=Depends(get_current_user)):
             row["sub_dept"] = ""
         if row["sub_dept"] != "Production" or lt != "breakdown":
             row["action"] = ""                     # action is only production's, on breakdown
-        if need_all and not (row["remark"] and row["attended_by"] and row["bd_machine"]):
+        # 2026-12-19: an Others plant event (Open House Meeting …) has no machine and no Category
+        ev = lt == "others" and bool(others_event(row["remark"]))
+        if ev:
+            row["remark"] = others_event(row["remark"])    # one spelling for every report
+        if need_all and not (row["remark"] and ((row["attended_by"] and row["bd_machine"]) or ev)):
             raise HTTPException(400, "Fill Machine No., Attended by and Remarks for every call")
+        if row["category"] is not None:
+            if not need_all:
+                row["category"] = None                 # only the breakdown / others table has a Category
+            elif ev and not row["category"]:
+                # 25-Dec (operator: picking a planned event clears the fields before it): an event has no
+                # Category - a saved one is cleared ("" stored), and the call leaves py_call_records
+                row["category"] = ""
+            elif row["category"] not in CATEGORIES:
+                raise HTTPException(400, "Pick the Category (Poka Yoke / Normal Call) for every call")
         if row["remark"]:
             clean.append(row)
     # End Time / Total Time of each call come from the andon data itself (not
@@ -1435,15 +1810,19 @@ def save_andon_call_remarks(body: dict, user=Depends(get_current_user)):
             ctype, mach, started, txt = it["type"], it["machine"], it["started"], it["remark"]
             end_at, total_s, hist_id = ends.get((ctype, mach, started.isoformat()), (None, None, None))
             cur.execute(f"""SELECT remark, filled_by, attended_by, bd_machine, sub_dept, entered_by, audit_trail,
-                                   ended_at, andon_history_id, action
+                                   ended_at, andon_history_id, action, category
                               FROM {REMARKS_TABLE}
                              WHERE line_id=%s AND call_type=%s AND machine_no=%s AND started_at=%s""",
                         (line_id, ctype, mach, started))
             ex = cur.fetchone()
+            it["ended_at"], it["total_seconds"], it["andon_history_id"] = end_at, total_s, hist_id
+            if it["category"] is None:                 # not sent: the saved one stands
+                it["category"] = (ex or {}).get("category") or None
             if ex and ((ex.get("remark") or ""), (ex.get("filled_by") or ""), (ex.get("attended_by") or ""),
                        (ex.get("bd_machine") or ""), (ex.get("sub_dept") or ""),
-                       ((ex.get("action") or "") if it["action"] else "")) \
-                    == (txt, it["filled_by"], it["attended_by"], it["bd_machine"], it["sub_dept"], it["action"]):
+                       ((ex.get("action") or "") if it["action"] else ""), (ex.get("category") or "")) \
+                    == (txt, it["filled_by"], it["attended_by"], it["bd_machine"], it["sub_dept"], it["action"],
+                        it["category"] or ""):
                 if (end_at and ex.get("ended_at") is None) or (hist_id and ex.get("andon_history_id") is None):
                     # call closed since: times + andon_history id only, no audit entry
                     cur.execute(f"""UPDATE {REMARKS_TABLE}
@@ -1458,14 +1837,14 @@ def save_andon_call_remarks(body: dict, user=Depends(get_current_user)):
                 trail.append({"remark": ex["remark"], "filled_by": ex.get("filled_by"),
                               "attended_by": ex.get("attended_by"), "bd_machine": ex.get("bd_machine"),
                               "sub_dept": ex.get("sub_dept"), "entered_by": ex.get("entered_by"),
-                              "action": ex.get("action"),
+                              "action": ex.get("action"), "category": ex.get("category"),
                               "replaced_at": _dt.utcnow().isoformat() + "Z"})
             cur.execute(f"""
                 INSERT INTO {REMARKS_TABLE}
                        (line_id, line_name, call_type, machine_no, started_at, ended_at, total_seconds,
                         remark, filled_by, attended_by, bd_machine, sub_dept, entered_by, audit_trail,
-                        andon_history_id, updated_at)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NOW())
+                        andon_history_id, category, updated_at)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NOW())
                 ON CONFLICT (line_id, call_type, machine_no, started_at) DO UPDATE SET
                        line_name = EXCLUDED.line_name,
                        ended_at = COALESCE(EXCLUDED.ended_at, {REMARKS_TABLE}.ended_at),
@@ -1475,10 +1854,11 @@ def save_andon_call_remarks(body: dict, user=Depends(get_current_user)):
                        sub_dept = EXCLUDED.sub_dept, entered_by = EXCLUDED.entered_by,
                        audit_trail = EXCLUDED.audit_trail,
                        andon_history_id = COALESCE(EXCLUDED.andon_history_id, {REMARKS_TABLE}.andon_history_id),
+                       category = COALESCE(EXCLUDED.category, {REMARKS_TABLE}.category),
                        updated_at = NOW()
             """, (line_id, lname, ctype, mach, started, end_at, total_s, txt, it["filled_by"] or None,
                   it["attended_by"] or None, it["bd_machine"] or None, it["sub_dept"] or None, author,
-                  psycopg2.extras.Json(trail), hist_id))
+                  psycopg2.extras.Json(trail), hist_id, it["category"]))
             # 2026-10-28 — production's Action (Sub Department = Production).  Only
             # written when given, so a maintenance-app action is never blanked.
             if it["action"]:
@@ -1489,6 +1869,7 @@ def save_andon_call_remarks(body: dict, user=Depends(get_current_user)):
                             (it["action"], author, line_id, ctype, mach, started, it["action"]))
             saved += 1
         conn.commit()
+    _sync_py_records(clean, line_id, lname, date_s, sh, slot, lt, author)      # 2026-12-11 Poka Yoke calls
 
     # combined slot remark for the reports (a slip call without a remark of its
     # own is listed by its slip number + the problem production reported)

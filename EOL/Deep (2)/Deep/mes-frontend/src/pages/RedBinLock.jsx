@@ -11,6 +11,8 @@ import { useEffect, useMemo, useState } from "react";
 import { api } from "../api/client";
 import { useAuth } from "../context/AuthContext";
 import LineSelect from "../components/LineSelect";
+import { LanRefreshSlot } from "../components/LanRefresh";
+import DateInput from "../components/DateInput";
 
 const pad2     = (n) => String(n).padStart(2, "0");
 const localYmd = (d) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
@@ -177,9 +179,9 @@ function BlocksTab({ token, lines, onCount }) {
       <div style={card}>
         <div style={{ display: "flex", flexWrap: "wrap", gap: 12, alignItems: "flex-end" }}>
           <div style={field}><label style={lbl}>FROM</label>
-            <input style={inp} type="date" value={from} max={todayStr()} onChange={e => setFrom(e.target.value)} /></div>
+            <DateInput style={inp} value={from} max={todayStr()} onChange={e => setFrom(e.target.value)} /></div>
           <div style={field}><label style={lbl}>TO</label>
-            <input style={inp} type="date" value={to} max={todayStr()} onChange={e => setTo(e.target.value)} /></div>
+            <DateInput style={inp} value={to} max={todayStr()} onChange={e => setTo(e.target.value)} /></div>
           <div style={field}><label style={lbl}>LINE</label>
             <LineSelect style={inp} value={lineId} onChange={e => setLineId(e.target.value)}>
               <option value="">All lines</option>
@@ -364,9 +366,13 @@ export default function RedBinLock() {
 
   return (
     <div style={{ padding: "18px 22px", maxWidth: 1500, margin: "0 auto" }}>
-      <h2 className="m-navclear" style={{ fontSize: 20, fontWeight: 900, color: "#0f172a", margin: "0 0 3px" }}>
-        Red Bin Lock
-      </h2>
+      {/* 2026-11-22 — LAN app: Refresh here, in the header (renders nothing on the website), at the end of the title row */}
+      <div style={{ display: "flex", alignItems: "center", gap: 12, margin: "0 0 3px" }}>
+        <h2 className="m-navclear" style={{ fontSize: 20, fontWeight: 900, color: "#0f172a", margin: 0, flex: "1 1 auto", minWidth: 0 }}>
+          Red Bin Lock
+        </h2>
+        <LanRefreshSlot />
+      </div>
       <div style={{ fontSize: 12, color: "#64748b", marginBottom: 14 }}>
         Parts locked in the Red Bin portal are rejected at Final Inspection
         {checkedLines.length ? ` · checked on ${checkedLines.filter(r => r.enabled).length} line(s)` : ""}

@@ -6,6 +6,7 @@ import { useState, useEffect } from "react";
 import { useAuth } from "../context/AuthContext";
 import PeffDetails from "../components/PeffDetails";
 import LineSelect from "../components/LineSelect";
+import DateInput from "../components/DateInput";
 
 const today = () => new Date().toISOString().split("T")[0];
 
@@ -58,7 +59,7 @@ export default function PeffDetailsPage() {
         </div>
         <div style={fld}>
           <span style={lbl}>Date</span>
-          <input type="date" value={date} max={today()}
+          <DateInput value={date} max={today()}
                  onChange={e => setDate(e.target.value)} style={inp} />
         </div>
         <div style={fld}>

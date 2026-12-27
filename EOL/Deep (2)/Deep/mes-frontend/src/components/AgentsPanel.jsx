@@ -98,7 +98,7 @@ function AgentCard({ a, onChanged, say }) {
         )}
         {ask && (
           <>
-            <input type="password" autoFocus placeholder="Agent password" value={pw} onChange={e => setPw(e.target.value)}
+            <input type="password" autoFocus placeholder="Admin password" value={pw} onChange={e => setPw(e.target.value)}
                    onKeyDown={e => e.key === "Enter" && go()}
                    style={{ padding: "7px 10px", borderRadius: 8, border: "1px solid #cbd5e1", fontSize: 13 }} />
             <button type="button" disabled={busy || !pw} onClick={go}
@@ -155,7 +155,11 @@ export default function AgentsPanel({ toast }) {
             {data ? `${on} of ${data.agents.length} on · updated ${when(data.generated_at)} · refreshes every 10 s` : "Loading…"}
           </div>
         </div>
-        {data?.password_set && (
+        {data?.password_is === "admin" && (
+          <span style={{ marginLeft: "auto", fontSize: 12.5, color: "#475569", fontWeight: 600 }}>
+            🔒 On / Off asks for the admin login password</span>
+        )}
+        {data?.password_set && data?.password_is !== "admin" && (
           <button type="button" onClick={() => setPwOpen(!pwOpen)}
                   style={{ marginLeft: "auto", padding: "7px 12px", borderRadius: 8, border: "1px solid #cbd5e1", background: "#fff", fontWeight: 700, cursor: "pointer" }}>
             {pwOpen ? "Close" : "Change agent password"}

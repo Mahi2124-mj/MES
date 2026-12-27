@@ -13,6 +13,8 @@
 import { useEffect, useState, useCallback } from "react";
 import { api } from "../api/client";
 import { useAuth } from "../context/AuthContext";
+import { useMaintSel, useApplyOnce } from "../components/MaintSelect";
+import ZoneSelect from "../components/ZoneSelect";   // 25-Dec-2026: one zone = picked + fixed
 
 const lbl = { fontSize: 11, fontWeight: 700, color: "#475569",
               textTransform: "uppercase", letterSpacing: ".05em", marginBottom: 4, display: "block" };
@@ -50,6 +52,14 @@ export default function FaultConfigPanel({ toast }) {
   }, [token]);
 
   const shownLines = zoneId ? lines.filter(l => String(l.zone_id) === String(zoneId)) : lines;
+
+  // 16-Nov-2026 — follow the Maintenance Panel's top Zone → Line → Machine No selection.
+  const msel = useMaintSel();
+  useApplyOnce(msel?.zoneId, zones.some(z => String(z.id) === msel?.zoneId), () => setZoneId(msel.zoneId));
+  useApplyOnce(msel?.lineId, lines.some(l => String(l.id) === msel?.lineId), () => setLineId(msel.lineId));
+  useApplyOnce(msel?.plcId && `${msel.lineId}|${msel.plcId}`,
+               String(lineId) === msel?.lineId && machines.some(m => String(m.id) === msel?.plcId),
+               () => setMachineId(msel.plcId));
 
   // machines for the chosen line
   useEffect(() => {
@@ -125,15 +135,15 @@ export default function FaultConfigPanel({ toast }) {
                     gap: 12, marginBottom: 14, maxWidth: 720 }}>
         <div>
           <label style={lbl}>Zone</label>
-          <select style={inp} value={zoneId} onChange={e => { setZoneId(e.target.value); setLineId(""); }}>
-            <option value="">All zones</option>
+          <ZoneSelect style={inp} value={zoneId} onChange={e => { setZoneId(e.target.value); setLineId(""); }}>
+            <option value="">Select zone…</option>
             {zones.map(z => <option key={z.id} value={z.id}>{z.zone_name || z.name || `Zone ${z.id}`}</option>)}
-          </select>
+          </ZoneSelect>
         </div>
         <div>
           <label style={lbl}>Line</label>
-          <select style={inp} value={lineId} onChange={e => setLineId(e.target.value)}>
-            <option value="">Select line…</option>
+          <select style={inp} value={lineId} onChange={e => setLineId(e.target.value)} disabled={!zoneId}>
+            <option value="">{zoneId ? "Select line…" : "Pick a zone first"}</option>
             {shownLines.map(l => <option key={l.id} value={l.id}>{l.line_name || l.line_code || "—"}</option>)}
           </select>
         </div>
@@ -198,7 +208,7 @@ export default function FaultConfigPanel({ toast }) {
                            onChange={e => setRow(i, { trigger_value: e.target.value })} />
                   </td>
                   <td style={{ ...td, textAlign: "center" }}>
-                    <button onClick={() => delRow(i)} title="Remove"
+                    <button data-delete="icon" onClick={() => delRow(i)} title="Remove"
                             style={{ background: "none", border: "none", cursor: "pointer",
                                      color: "#ef4444", fontSize: 18, lineHeight: 1 }}>×</button>
                   </td>

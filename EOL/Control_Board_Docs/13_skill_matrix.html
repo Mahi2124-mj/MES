@@ -1,0 +1,653 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>OPERATOR SKILL MATRIX (FLEXIBILITY CHART)</title>
+    <style>
+        * {
+            box-sizing: border-box;
+            font-family: "Calibri", "Arial", sans-serif;
+        }
+
+        body {
+            background: #e9ecef;
+            margin: 0;
+            padding: 14px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+
+        .toolbar {
+            width: 100%;
+            max-width: 1420px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            background: #fff;
+            padding: 10px 18px;
+            border: 1px solid #ccc;
+            margin-bottom: 14px;
+            box-shadow: 0 2px 5px rgba(0, 0, 0, 0.08);
+        }
+
+        .toolbar button {
+            padding: 6px 16px;
+            font-weight: bold;
+            cursor: pointer;
+            border: 1px solid #333;
+            margin-left: 8px;
+        }
+
+        .page-container {
+            width: 1420px;
+            background: #fff;
+            padding: 12px;
+            border: 2px solid #000;
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12);
+            font-size: 10.5px;
+        }
+
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            border: 2px solid #000;
+            table-layout: fixed;
+        }
+
+        th,
+        td {
+            border: 1px solid #000;
+            padding: 2px 3px;
+            vertical-align: middle;
+            text-align: center;
+            word-wrap: break-word;
+        }
+
+        .bold {
+            font-weight: bold;
+        }
+
+        .left {
+            text-align: left;
+            padding-left: 6px;
+        }
+
+        .bg-head {
+            background: #f2f2f2;
+        }
+
+        /* Top Company Header */
+        .company-title {
+            font-size: 19px;
+            font-weight: bold;
+            letter-spacing: 0.6px;
+        }
+
+        .sheet-title {
+            font-size: 14px;
+            font-weight: bold;
+            letter-spacing: 0.4px;
+        }
+
+        /* Vertical text for PLAN / ACTUAL & Process Names */
+        .v-text {
+            writing-mode: vertical-rl;
+            transform: rotate(180deg);
+            white-space: nowrap;
+            margin: 0 auto;
+            font-weight: bold;
+            font-size: 10.5px;
+            letter-spacing: 0.5px;
+        }
+
+        .v-proc-cell {
+            padding: 4px 1px;
+            vertical-align: middle;
+            height: 115px;
+        }
+
+        .v-proc {
+            writing-mode: vertical-rl;
+            transform: rotate(180deg);
+            margin: 0 auto;
+            font-weight: bold;
+            font-size: 10.5px;
+            line-height: 1.15;
+            min-height: 95px;
+            max-height: 110px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            outline: none;
+            cursor: text;
+            white-space: nowrap;
+        }
+
+        .v-proc:focus {
+            background: #fff9c4;
+        }
+
+        /* Inputs */
+        .inp {
+            width: 100%;
+            height: 100%;
+            border: none;
+            outline: none;
+            background: transparent;
+            font-size: 11px;
+            font-family: inherit;
+            text-align: center;
+            padding: 1px;
+        }
+
+        .inp-left {
+            text-align: left;
+            padding-left: 5px;
+        }
+
+        .inp-bold {
+            font-weight: bold;
+        }
+
+        .inp:focus {
+            background: #fff9c4;
+        }
+
+        /* Interactive Skill Circle */
+        .skill-cell {
+            cursor: pointer;
+            user-select: none;
+            padding: 3px;
+        }
+
+        .skill-cell:hover {
+            background: #eef5ff;
+        }
+
+        .skill-svg {
+            width: 30px;
+            height: 30px;
+            display: block;
+            margin: 0 auto;
+        }
+
+        .guide-svg {
+            width: 20px;
+            height: 20px;
+            display: block;
+            margin: 0 auto;
+        }
+
+        /* Operator Rows (Increased Height for Photo) */
+        .op-row {
+            height: 36px;
+            font-size: 10.5px;
+        }
+
+        /* 2 sub-rows = 72px total per operator */
+        .pa-row {
+            height: 22px;
+            font-size: 9.5px;
+        }
+
+        .pa-label {
+            font-weight: bold;
+            font-size: 9px;
+        }
+
+        /* Photo upload cell */
+        .photo-cell {
+            cursor: pointer;
+            padding: 3px;
+            height: 72px;
+        }
+
+        .photo-cell:hover {
+            background: #f5f5f5;
+        }
+
+        .photo-preview {
+            width: 56px;
+            height: 64px;
+            object-fit: cover;
+            display: block;
+            margin: 0 auto;
+            border: 1px solid #666;
+        }
+
+        .photo-placeholder {
+            font-size: 9px;
+            color: #888;
+        }
+
+        /* Guidelines & Notes */
+        .guide-desc {
+            text-align: left;
+            padding: 2px 6px;
+            font-size: 9.5px;
+            line-height: 1.25;
+            font-weight: bold;
+        }
+
+        .notes-box {
+            text-align: left;
+            vertical-align: top;
+            padding: 6px 10px;
+            font-size: 10px;
+            line-height: 1.45;
+            font-weight: bold;
+        }
+
+        /* Bottom Signature Row */
+        .sign-footer {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 20px 30px 6px 30px;
+            font-weight: bold;
+            font-size: 12px;
+        }
+
+        .sign-item {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+
+        .sign-line {
+            border: none;
+            border-bottom: 1px solid #000;
+            width: 190px;
+            outline: none;
+            font-size: 11px;
+        }
+
+        @media print {
+            body {
+                padding: 0;
+                background: #fff;
+            }
+
+            .toolbar {
+                display: none;
+            }
+
+            .page-container {
+                border: none;
+                box-shadow: none;
+                padding: 0;
+                width: 100%;
+                max-width: 100%;
+            }
+
+            .bg-head {
+                -webkit-print-color-adjust: exact;
+                print-color-adjust: exact;
+            }
+
+            .photo-placeholder {
+                display: none;
+            }
+
+            @page {
+                size: A3 landscape;
+                margin: 6mm;
+            }
+        }
+    </style>
+</head>
+
+<body>
+
+    <div class="toolbar">
+        <div>
+            <strong>OPERATOR SKILL MATRIX (FLEXIBILITY CHART) — A3</strong>
+            <span style="font-size:12px; color:#555; margin-left:10px;">(Process Name par click karke edit karein |
+                Circles par click karke Level 0–4 set karein)</span>
+        </div>
+        <div>
+            <button onclick="location.reload()">Clear Data</button>
+            <button onclick="window.print()" style="background:#0056b3; color:#fff;">Print / Save PDF (A3)</button>
+        </div>
+    </div>
+
+    <div class="page-container">
+        <table>
+            <colgroup>
+                <col style="width: 3.0%;"> <!-- A: S.NO -->
+                <col style="width: 12.5%;"> <!-- B: OPERATOR NAME -->
+                <col style="width: 7.0%;"> <!-- C: OPERATOR PHOTO -->
+                <!-- D to O: 6 Process Blocks x 2 vertical sub-columns = 12 cols -->
+                <script>
+                    for (let p = 0; p < 12; p++) document.write(`<col style="width: 3.4%;">`);
+                </script>
+                <!-- P, Q: PLAN / ACTUAL -->
+                <col style="width: 2.8%;">
+                <col style="width: 2.8%;">
+                <!-- R: PLAN / ACTUAL label -->
+                <col style="width: 4.4%;">
+                <!-- S to AD: 12 Compact Months (APR to MAR) -->
+                <script>
+                    for (let m = 0; m < 12; m++) document.write(`<col style="width: 2.225%;">`);
+                </script>
+            </colgroup>
+
+            <thead>
+                <!-- Row 1 & 2: Logo + Company Title + Subtitle -->
+                <tr style="height: 30px;">
+                    <td rowspan="2" style="padding: 2px;">
+                        <svg viewBox="0 0 80 46" width="44" height="28" style="display:block; margin:0 auto;">
+                            <path d="M8,8 L46,8 L34,20 L26,20 L20,34 L12,34 L18,16 L8,16 Z" fill="#d32f2f" />
+                            <path d="M44,12 C56,10 66,14 64,20 C62,25 50,26 40,25 Z" fill="#d32f2f" />
+                            <path d="M36,27 C50,26 62,28 60,34 C58,40 42,41 30,39 Z" fill="#d32f2f" />
+                            <text x="40" y="45" text-anchor="middle" font-size="7.5" font-weight="bold"
+                                fill="#111">TOYOTA BOSHOKU</text>
+                        </svg>
+                    </td>
+                    <td colspan="29" class="company-title">TOYOTA BOSHOKU DEVICE INDIA PVT. LTD.</td>
+                </tr>
+                <tr style="height: 24px;">
+                    <td colspan="29" class="sheet-title">OPERATOR SKILL MATRIX (FLEXIBILITY CHART)</td>
+                </tr>
+
+                <!-- Row 3: NATURE OF PROCESS -->
+                <tr style="height: 24px;">
+                    <td rowspan="5" class="bold">S.NO.</td>
+                    <td colspan="2" class="bold left">NATURE OF PROCESS</td>
+                    <td colspan="2"><input type="text" class="inp inp-bold"></td>
+                    <td colspan="2"><input type="text" class="inp inp-bold"></td>
+                    <td colspan="2"><input type="text" class="inp inp-bold"></td>
+                    <td colspan="2"><input type="text" class="inp inp-bold"></td>
+                    <td colspan="2"><input type="text" class="inp inp-bold"></td>
+                    <td colspan="2"><input type="text" class="inp inp-bold"></td>
+                    <td colspan="2" rowspan="2" class="bold" style="font-size:8.5px; line-height:1.15;">NUMBER OF
+                        PROCESSES PER PERSON</td>
+                    <td colspan="13" class="bold">SKILL UPGRADATION PLAN</td>
+                </tr>
+
+                <!-- Row 4: PROCESS NUMBER -->
+                <tr style="height: 24px;">
+                    <td colspan="2" class="bold left">PROCESS NUMBER</td>
+                    <td colspan="2"><input type="text" class="inp inp-bold"></td>
+                    <td colspan="2"><input type="text" class="inp inp-bold"></td>
+                    <td colspan="2"><input type="text" class="inp inp-bold"></td>
+                    <td colspan="2"><input type="text" class="inp inp-bold"></td>
+                    <td colspan="2"><input type="text" class="inp inp-bold"></td>
+                    <td colspan="2"><input type="text" class="inp inp-bold"></td>
+                    <td colspan="13" class="bold left">
+                        <div style="display:flex; align-items:center; gap:6px;">
+                            <span style="white-space:nowrap;">DEPT/ LINE:</span>
+                            <input type="text" class="inp inp-left inp-bold">
+                        </div>
+                    </td>
+                </tr>
+
+                <!-- Row 5: MIN. DESIRED - SKILL LEVEL -->
+                <tr style="height: 36px;">
+                    <td colspan="2" class="bold left">MIN. DESIRED - SKILL LEVEL</td>
+                    <td colspan="2" class="skill-cell" data-level="2" onclick="cycleSkill(this)"></td>
+                    <td colspan="2" class="skill-cell" data-level="2" onclick="cycleSkill(this)"></td>
+                    <td colspan="2" class="skill-cell" data-level="2" onclick="cycleSkill(this)"></td>
+                    <td colspan="2" class="skill-cell" data-level="2" onclick="cycleSkill(this)"></td>
+                    <td colspan="2" class="skill-cell" data-level="2" onclick="cycleSkill(this)"></td>
+                    <td colspan="2" class="skill-cell" data-level="2" onclick="cycleSkill(this)"></td>
+                    <td></td>
+                    <td></td>
+                    <td colspan="13"><input type="text" class="inp inp-left inp-bold"></td>
+                </tr>
+
+                <!-- Row 6: PROCESS NAME -> (2 vertical parts per process block) -->
+                <tr style="height: 60px;">
+                    <td colspan="2" class="bold left">PROCESS NAME &nbsp;&nbsp;&nbsp;&rarr;</td>
+                    <td rowspan="2" class="v-proc-cell">
+                        <div class="v-proc" contenteditable="true"></div>
+                    </td>
+                    <td rowspan="2" class="v-proc-cell">
+                        <div class="v-proc" contenteditable="true"></div>
+                    </td>
+                    <td rowspan="2" class="v-proc-cell">
+                        <div class="v-proc" contenteditable="true"></div>
+                    </td>
+                    <td rowspan="2" class="v-proc-cell">
+                        <div class="v-proc" contenteditable="true"></div>
+                    </td>
+                    <td rowspan="2" class="v-proc-cell">
+                        <div class="v-proc" contenteditable="true"></div>
+                    </td>
+                    <td rowspan="2" class="v-proc-cell">
+                        <div class="v-proc" contenteditable="true"></div>
+                    </td>
+                    <td rowspan="2" class="v-proc-cell">
+                        <div class="v-proc" contenteditable="true"></div>
+                    </td>
+                    <td rowspan="2" class="v-proc-cell">
+                        <div class="v-proc" contenteditable="true"></div>
+                    </td>
+                    <td rowspan="2" class="v-proc-cell">
+                        <div class="v-proc" contenteditable="true"></div>
+                    </td>
+                    <td rowspan="2" class="v-proc-cell">
+                        <div class="v-proc" contenteditable="true"></div>
+                    </td>
+                    <td rowspan="2" class="v-proc-cell">
+                        <div class="v-proc" contenteditable="true"></div>
+                    </td>
+                    <td rowspan="2" class="v-proc-cell">
+                        <div class="v-proc" contenteditable="true"></div>
+                    </td>
+                    <td rowspan="2">
+                        <div class="v-text">PLAN</div>
+                    </td>
+                    <td rowspan="2">
+                        <div class="v-text">ACTUAL</div>
+                    </td>
+                    <td colspan="13" class="bold left">
+                        <div style="display:flex; align-items:center; gap:6px;">
+                            <span style="white-space:nowrap;">YEAR:</span>
+                            <input type="text" class="inp inp-left inp-bold" value="2025/2026" style="width:120px;">
+                        </div>
+                    </td>
+                </tr>
+
+                <!-- Row 7: OPERATOR NAME | OPERATOR PHOTO | 12 Months -->
+                <tr style="height: 55px;" class="bold">
+                    <td>OPERATOR NAME&darr;</td>
+                    <td style="font-size:9px;">OPERATOR PHOTO&darr;</td>
+                    <td></td>
+                    <td>APR</td>
+                    <td>MAY</td>
+                    <td>JUN</td>
+                    <td>JUL</td>
+                    <td>AUG</td>
+                    <td>SEP</td>
+                    <td>OCT</td>
+                    <td>NOV</td>
+                    <td>DEC</td>
+                    <td>JAN</td>
+                    <td>FEB</td>
+                    <td>MAR</td>
+                </tr>
+            </thead>
+
+            <!-- 10 Operator Rows -->
+            <tbody id="operatorBody"></tbody>
+
+            <!-- Footer -->
+            <tfoot>
+                <tr class="pa-row">
+                    <td colspan="2" rowspan="2" class="bold" style="font-size:9.5px;">NUMBER OF PERSON PER PROCESS</td>
+                    <td class="bold">PLAN</td>
+                    <td colspan="2"><input type="text" class="inp inp-bold"></td>
+                    <td colspan="2"><input type="text" class="inp inp-bold"></td>
+                    <td colspan="2"><input type="text" class="inp inp-bold"></td>
+                    <td colspan="2"><input type="text" class="inp inp-bold"></td>
+                    <td colspan="2"><input type="text" class="inp inp-bold"></td>
+                    <td colspan="2"><input type="text" class="inp inp-bold"></td>
+                    <td><input type="text" class="inp inp-bold"></td>
+                    <td><input type="text" class="inp inp-bold"></td>
+                    <td colspan="13" rowspan="2"></td>
+                </tr>
+                <tr class="pa-row">
+                    <td class="bold">ACTUAL</td>
+                    <td colspan="2"><input type="text" class="inp inp-bold"></td>
+                    <td colspan="2"><input type="text" class="inp inp-bold"></td>
+                    <td colspan="2"><input type="text" class="inp inp-bold"></td>
+                    <td colspan="2"><input type="text" class="inp inp-bold"></td>
+                    <td colspan="2"><input type="text" class="inp inp-bold"></td>
+                    <td colspan="2"><input type="text" class="inp inp-bold"></td>
+                    <td><input type="text" class="inp inp-bold"></td>
+                    <td><input type="text" class="inp inp-bold"></td>
+                </tr>
+
+                <tr style="height: 24px;">
+                    <td colspan="10" class="bold">SKILL LEVEL GUIDELINE</td>
+                    <td colspan="7" class="bold left">UPDATION DATE</td>
+                    <td></td>
+                    <script>
+                        for (let m = 0; m < 12; m++) document.write(`<td><input type="text" class="inp"></td>`);
+                    </script>
+                </tr>
+
+                <tr style="height: 24px;">
+                    <td id="guideIcon0"></td>
+                    <td class="bold">Level 0</td>
+                    <td colspan="8" class="guide-desc">UNDER TRAINING PERIOD</td>
+                    <td colspan="7" class="bold left">SIGN.</td>
+                    <td></td>
+                    <script>
+                        for (let m = 0; m < 12; m++) document.write(`<td><input type="text" class="inp"></td>`);
+                    </script>
+                </tr>
+
+                <tr style="height: 28px;">
+                    <td id="guideIcon1"></td>
+                    <td class="bold">0 ~25 % (Level 1)</td>
+                    <td colspan="8" class="guide-desc">FULFILL THE SKILL MATRIX CRITERIA 25% OR<br>CAN WORK UNDER
+                        SUPERVISION</td>
+                    <td colspan="20" rowspan="4" class="notes-box">
+                        * MINIMUM SKILL LEVEL SHOULD BE 50 % (LEVEL- 2) FOR WORK INDEPENDENTLY,<br>
+                        * (LEVEL -1) OPERATOR CAN WORK UNDER SUPERVISION OF SUPERVISOR OR LEVEL 4 OPERATOR<br><br>
+                        LEGENDS:- (NATURE OF PROCESS)<br>
+                        A --- MARU-A PROCESS<br>
+                        I &nbsp;--- INSPECTION PROCESS
+                    </td>
+                </tr>
+                <tr style="height: 28px;">
+                    <td id="guideIcon2"></td>
+                    <td class="bold">26 ~ 50% (Level 2)</td>
+                    <td colspan="8" class="guide-desc">FULFILL THE SKILL MATRIX CRITERIA 50% OR<br>CAN PERFORM QUALITY
+                        JOB SAFELY IN TAKT TIME WITHOUT SUPERVISION</td>
+                </tr>
+                <tr style="height: 28px;">
+                    <td id="guideIcon3"></td>
+                    <td class="bold">51 ~ 75% (Level 3)</td>
+                    <td colspan="8" class="guide-desc">FULFILL THE SKILL MATRIX CRITERIA 75% OR<br>CAN SOLVE PROBLEMS
+                    </td>
+                </tr>
+                <tr style="height: 28px;">
+                    <td id="guideIcon4"></td>
+                    <td class="bold">76 ~ 100 %(Level 4)</td>
+                    <td colspan="8" class="guide-desc">FULFILL THE SKILL MATRIX CRITERIA 100% OR<br>CAN TRAIN OTHERS
+                    </td>
+                </tr>
+            </tfoot>
+        </table>
+
+        <div class="sign-footer">
+            <div class="sign-item">PREPARED BY :- <input type="text" class="sign-line"></div>
+            <div class="sign-item">CHECKED BY:- <input type="text" class="sign-line"></div>
+            <div class="sign-item">APPROVED BY :- <input type="text" class="sign-line"></div>
+        </div>
+    </div>
+
+    <input type="file" id="photoUploader" accept="image/*" style="display:none;">
+
+    <script>
+        function getSkillSVG(level, cls = "skill-svg") {
+            const q1 = level >= 1 ? `<path d="M16,16 L16,2 A14,14 0 0,1 30,16 Z" fill="#111"/>` : "";
+            const q2 = level >= 2 ? `<path d="M16,16 L30,16 A14,14 0 0,1 16,30 Z" fill="#111"/>` : "";
+            const q3 = level >= 3 ? `<path d="M16,16 L16,30 A14,14 0 0,1 2,16 Z" fill="#111"/>` : "";
+            const q4 = level >= 4 ? `<path d="M16,16 L2,16 A14,14 0 0,1 16,2 Z" fill="#111"/>` : "";
+            return `
+      <svg class="${cls}" viewBox="0 0 32 32">
+        <circle cx="16" cy="16" r="14" fill="#fff" stroke="#111" stroke-width="1.6"/>
+        ${q1}${q2}${q3}${q4}
+        <line x1="16" y1="2" x2="16" y2="30" stroke="#111" stroke-width="1"/>
+        <line x1="2" y1="16" x2="30" y2="16" stroke="#111" stroke-width="1"/>
+        <circle cx="16" cy="16" r="14" fill="none" stroke="#111" stroke-width="1.6"/>
+      </svg>`;
+        }
+
+        function cycleSkill(td) {
+            let lvl = parseInt(td.getAttribute("data-level") || "0", 10);
+            lvl = (lvl + 1) % 5;
+            td.setAttribute("data-level", lvl);
+            td.innerHTML = getSkillSVG(lvl);
+        }
+
+        const tbody = document.getElementById("operatorBody");
+        let rowsHtml = "";
+        for (let i = 1; i <= 10; i++) {
+            let planMonths = "", actualMonths = "";
+            for (let m = 0; m < 12; m++) {
+                planMonths += `<td><input type="text" class="inp"></td>`;
+                actualMonths += `<td><input type="text" class="inp"></td>`;
+            }
+            rowsHtml += `
+      <tr class="op-row">
+        <td rowspan="2" class="bold">${i}</td>
+        <td rowspan="2"><input type="text" class="inp inp-left"></td>
+        <td rowspan="2" class="photo-cell" onclick="pickPhoto(this)">
+          <span class="photo-placeholder">+ Photo</span>
+        </td>
+        <td colspan="2" rowspan="2" class="skill-cell" data-level="0" onclick="cycleSkill(this)">${getSkillSVG(0)}</td>
+        <td colspan="2" rowspan="2" class="skill-cell" data-level="0" onclick="cycleSkill(this)">${getSkillSVG(0)}</td>
+        <td colspan="2" rowspan="2" class="skill-cell" data-level="0" onclick="cycleSkill(this)">${getSkillSVG(0)}</td>
+        <td colspan="2" rowspan="2" class="skill-cell" data-level="0" onclick="cycleSkill(this)">${getSkillSVG(0)}</td>
+        <td colspan="2" rowspan="2" class="skill-cell" data-level="0" onclick="cycleSkill(this)">${getSkillSVG(0)}</td>
+        <td colspan="2" rowspan="2" class="skill-cell" data-level="0" onclick="cycleSkill(this)">${getSkillSVG(0)}</td>
+        <td rowspan="2"><input type="text" class="inp inp-bold"></td>
+        <td rowspan="2"><input type="text" class="inp inp-bold"></td>
+        <td class="pa-label">PLAN</td>
+        ${planMonths}
+      </tr>
+      <tr class="op-row">
+        <td class="pa-label">ACTUAL</td>
+        ${actualMonths}
+      </tr>
+    `;
+        }
+        tbody.innerHTML = rowsHtml;
+
+        document.querySelectorAll("thead .skill-cell").forEach(td => {
+            const lvl = parseInt(td.getAttribute("data-level") || "0", 10);
+            td.innerHTML = getSkillSVG(lvl);
+        });
+        for (let lvl = 0; lvl <= 4; lvl++) {
+            document.getElementById("guideIcon" + lvl).innerHTML = getSkillSVG(lvl, "guide-svg");
+        }
+
+        let activePhotoCell = null;
+        const uploader = document.getElementById("photoUploader");
+        function pickPhoto(td) {
+            activePhotoCell = td;
+            uploader.value = "";
+            uploader.click();
+        }
+        uploader.addEventListener("change", function (e) {
+            const file = e.target.files[0];
+            if (!file || !activePhotoCell) return;
+            const reader = new FileReader();
+            reader.onload = function (ev) {
+                activePhotoCell.innerHTML = `<img class="photo-preview" src="${ev.target.result}" alt="Photo">`;
+            };
+            reader.readAsDataURL(file);
+        });
+    </script>
+
+</body>
+
+</html>

@@ -35,6 +35,7 @@ from typing import Optional, List
 
 from database import get_conn, dict_cursor
 from auth import get_current_user, require_admin, FLOOR_SCOPED_ROLES
+import maint_master
 from ddl_once import once
 
 router = APIRouter(prefix="/api/zones", tags=["zones"])
@@ -105,7 +106,18 @@ class ZoneUpdate(BaseModel):
 # ── Routes ─────────────────────────────────────────────────────
 
 @router.get("/")
-def list_zones(plant_id: Optional[int] = None, user=Depends(get_current_user)):
+def list_zones(plant_id: Optional[int] = None, all_plants: bool = False, user=Depends(get_current_user)):
+    """21-Dec-2026 — two plants: only the zones of the plant this login sees (plant_scope.py);
+    admin + ?all_plants=1 = every zone (Admin -> Lines move picker)."""
+    import plant_scope as PS
+    rows = _list_zones(plant_id, user)
+    if PS.can_switch(user) and all_plants:
+        return rows
+    pid = plant_id if (PS.can_switch(user) and plant_id) else PS.user_plant(user)
+    return [z for z in rows if z["plant_id"] == pid]
+
+
+def _list_zones(plant_id, user):
     """Return active zones, optionally filtered by plant. Includes line count.
 
     Scoped by ASSIGNMENT (mirrors routers/lines.list_lines): a non-admin user
@@ -206,8 +218,10 @@ def get_zone(zone_id: int, user=Depends(get_current_user)):
 
 @router.post("/", status_code=201)
 def create_zone(body: ZoneCreate, admin=Depends(require_admin)):
-    """Create a new zone. Admin only."""
+    """Create a new zone. Admin only.  16-Nov-2026: the name is picked from the
+    maintenance machine master (maint_master.check_zone)."""
     _ensure_schema()
+    body.zone_name = maint_master.check_zone(body.zone_name)
     color = _clean_color(body.color)
     with get_conn() as conn:
         cur = dict_cursor(conn)
@@ -243,6 +257,8 @@ def update_zone(zone_id: int, body: ZoneUpdate, admin=Depends(require_admin)):
     # anything that is not a hex value.
     if "color" in updates:
         updates["color"] = _clean_color(updates["color"])
+    if "zone_name" in updates:                 # 16-Nov-2026: names come from the maintenance master
+        updates["zone_name"] = maint_master.check_zone(updates["zone_name"])
     if not updates:
         raise HTTPException(400, "Nothing to update")
 
@@ -326,14 +342,19 @@ def assign_line_to_zone(zone_id: int, line_id: int, admin=Depends(require_admin)
         cur = dict_cursor(conn)
 
         # Verify both exist
-        cur.execute("SELECT id FROM mes_zones WHERE id = %s AND is_active = true", (zone_id,))
-        if not cur.fetchone():
+        cur.execute("SELECT id, zone_name FROM mes_zones WHERE id = %s AND is_active = true", (zone_id,))
+        zone = cur.fetchone()
+        if not zone:
             raise HTTPException(404, "Zone not found")
 
         cur.execute("SELECT id, line_name FROM mes_lines WHERE id = %s", (line_id,))
         line = cur.fetchone()
         if not line:
             raise HTTPException(404, "Line not found")
+        # 16-Nov-2026: a maintenance-master line may only sit in its own master
+        # zone (a line not in the master at all, e.g. NUT LIFTING, may go anywhere).
+        if any(r["line_name"] == line["line_name"] for r in maint_master.active()):
+            maint_master.check_line(line["line_name"], zone["zone_name"])
 
         conn.cursor().execute(
             "UPDATE mes_lines SET zone_id = %s, updated_at = NOW() WHERE id = %s",
@@ -518,7 +539,7 @@ def toggle_zone_shift_ot(zone_id: int, shift_name: str, body: OTUpdate, admin=De
                 cur.execute("""
                     UPDATE mes_shift_configs
                        SET ot_enabled  = true,
-                           ot_end_time = %s,
+                           ot_end_time = COALESCE(%s, ot_end_time),   -- 2026-12-10: empty = keep the set end
                            ot_plan     = COALESCE(%s, ot_plan)
                      WHERE line_id = %s AND shift_name = %s
                 """, (body.ot_end_time or None, body.ot_plan, lid, shift_name))
@@ -618,7 +639,14 @@ def set_zone_slots(zone_id: int, body: List[HourlySlotZone], admin=Depends(requi
         lines = _all_lines(zone_id, conn)
         if not lines:
             raise HTTPException(404, "No active lines in zone")
+        from routers import slot_plan_log            # 2026-12-22 — dated plans (routers/slot_plan_log.py)
         for line in lines:
+            _pcur = dict_cursor(conn)
+            _before = slot_plan_log.snapshot(_pcur, line["id"])
+            _after = dict(_before)
+            _after.update({(s.shift_name, s.slot_label): (None if s.plan_pieces is None else int(s.plan_pieces))
+                           for s in body})
+            slot_plan_log.record(_pcur, line["id"], _before, _after, admin)
             for s in body:
                 conn.cursor().execute("""
                     INSERT INTO mes_hourly_slots
@@ -686,6 +714,9 @@ def get_zone_machines(zone_id: int, user=Depends(get_current_user)):
                 pc.protocol,
                 pc.ok_bit_address,
                 pc.ng_bit_address,
+                pc.ok_data_register,     -- 16-Nov-2026: the count registers are what the UI shows
+                pc.ng_data_register,
+                pc.machine_no,
                 pc.status_address,
                 pc.model_address,
                 pc.ideal_cycle_time,

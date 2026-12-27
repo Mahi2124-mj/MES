@@ -444,6 +444,10 @@ elif [[ -f "$CMS_DIR/backend/api_server.py" ]]; then
   # 2026-10-08 — switched ON (30 min): the 18:30 rotation on production days
   # left 40-105 cameras hung for 1.5-2.5 h every day; with segments the
   # boundary no longer disconnects any camera.
+  # 2026-12-01 — MALLOC_ARENA_MAX=8: with 64 cores glibc allowed 512 per-thread
+  # malloc pools; the CMS's short-lived video threads filled 502 of them and held
+  # ~25 GiB of freed memory.  8 pools keep it to a few GiB.
+  MALLOC_ARENA_MAX="${MALLOC_ARENA_MAX:-8}" \
   CLIP_RENDER_PARALLEL="${CLIP_RENDER_PARALLEL:-24}" \
   TS_ROTATE_QUIET_S="${TS_ROTATE_QUIET_S:-90}" \
   TS_SEGMENT_MIN="${TS_SEGMENT_MIN:-30}" \

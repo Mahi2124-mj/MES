@@ -39,7 +39,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
 from database import get_conn, dict_cursor
-from auth import get_current_user
+from auth import get_current_user, verify_password
 from ddl_once import once
 
 router = APIRouter(prefix="/api/agents", tags=["agents"])
@@ -146,17 +146,32 @@ _fails = {}
 _fails_lock = threading.Lock()
 
 
+# 2026-12-05 (operator): "password different nahi hona chahiye, same as admin password" — on / off asks
+# for the password of the `admin` login itself (mes_admin, the login's own hash; changing the admin
+# password changes this too).  The separate agent password (mes_agent_control) is no longer used.
+AGENT_PW_LOGIN = "admin"
+
+
+def _admin_login_hash() -> str:
+    with get_conn() as conn:
+        cur = dict_cursor(conn)
+        cur.execute("SELECT password_hash FROM mes_admin WHERE lower(username) = %s", (AGENT_PW_LOGIN,))
+        r = cur.fetchone()
+        conn.rollback()
+    return (r or {}).get("password_hash") or ""
+
+
 def _check_password(user, pw: str):
-    """Raise unless pw matches.  5 wrong tries lock that login out for 5 min."""
+    """Raise unless pw is the admin login's password.  5 wrong tries lock that login out for 5 min."""
     who = user.get("username") or "?"
     with _fails_lock:
         n, until = _fails.get(who, (0, 0))
         if until and time.time() < until:
             raise HTTPException(429, f"Too many wrong passwords. Try again in {int(until - time.time())} s.")
-    st = _stored_hash()
-    if not st or not st.get("value"):
-        raise HTTPException(409, "Set the agent-control password first.")
-    if not _verify(pw or "", st["value"]):
+    h = _admin_login_hash()
+    if not h:
+        raise HTTPException(409, "The admin login has no password.")
+    if not verify_password(pw or "", h):
         with _fails_lock:
             n, _u = _fails.get(who, (0, 0))
             n += 1
@@ -428,9 +443,9 @@ def _clear():
 def list_agents(user=Depends(get_current_user)):
     _admin_only(user)
     data = dict(_report())
-    st = _stored_hash()
-    data["password_set"] = bool(st and st.get("value"))
-    data["password_changed"] = {"by": st.get("updated_by"), "at": st["updated_at"].isoformat()} if st else None
+    data["password_set"] = bool(_admin_login_hash())
+    data["password_is"] = "admin"                   # 2026-12-05: the admin login's password
+    data["password_changed"] = None
     return data
 
 
@@ -441,8 +456,9 @@ class PasswordBody(BaseModel):
 
 @router.post("/password")
 def set_password(body: PasswordBody, user=Depends(get_current_user)):
-    """First time: no current password needed.  After that the current one is."""
+    """2026-12-05: no separate agent password any more (it is the admin login's password)."""
     _admin_only(user)
+    raise HTTPException(400, "The Agents page uses the admin login password. Change the admin password to change it.")
     if len(body.new or "") < 4:
         raise HTTPException(400, "Use at least 4 characters.")
     st = _stored_hash()

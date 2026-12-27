@@ -19,6 +19,9 @@
          overflowed and looked tiny. These rules reflow only the heaviest
          fixed layouts on narrow screens. Desktop / TV (>600px) is untouched. -->
     <style>
+      /* 2026-11-23 — full visible height on a phone browser: 100dvh follows the
+         address bar (100vh is the height without it); browsers without dvh keep 100vh */
+      .vh-fill { height: 100vh; height: 100dvh; }
       /* Capacitor / installed-app: keep content clear of the phone status bar +
          notch. env(safe-area-inset-*) is 0 in a normal browser, so this only
          affects the installed Android app on an edge-to-edge / notched phone. */
@@ -44,6 +47,42 @@
          offset still equals the real status bar under zoom; 1 everywhere else. */
       html.cap-android #root { padding-top: calc(var(--cap-sat, 28px) * var(--mes-zinv, 1)) !important; }
       html.cap-android .db-topbar { top: calc(var(--cap-sat, 28px) * var(--mes-zinv, 1)) !important; }
+      /* 2026-11-22 (operator: "LAN app se save PDF/excel button ko remove kar de")
+         — every Save PDF / Excel / CSV download button carries data-export; the
+         LAN panel app (html.mes-lan, App.jsx) shows none of them.  The website
+         and the phone app keep them.  Print buttons stay. */
+      html.mes-lan [data-export] { display: none !important; }
+      /* 2026-11-22 — small extras the LAN header has no room for (e.g. Weld
+         Monitor's "Signed in as", which met the title once Refresh joined it) */
+      html.mes-lan [data-lan-hide] { display: none !important; }
+      /* 2026-11-26 (operator: every delete button and icon in #c30010, outline style)
+         — every delete / remove button carries data-delete: white button with
+         #c30010 text, icon and border.  data-delete="icon" = a bare icon or ✕
+         with no box: #c30010 only.  AdminPanel's Btn: variant="delete". */
+      [data-delete] { color: #c30010 !important; }
+      [data-delete]:not([data-delete="icon"]) { background: #fff !important; border: 1px solid #c30010 !important; }
+      [data-delete]:not([data-delete="icon"]):not(:disabled):hover { background: #fdf0f1 !important; }
+      button[data-delete]:disabled { opacity: .5 !important; cursor: not-allowed !important; }
+      /* 2026-11-26 / 27 (operator: "theme ka option … system default, light and dark"; then "dark theme
+         pe kaam kar kyonki usme colour achche se matchup nahi ho rahe hai aur kisi kisi jagah par colour
+         invert ho rahe hai") — DARK THEME.  html.mes-dark (the theme script below) turns on
+         src/utils/darkMode.js, which gives every light background a dark colour of the same hue and
+         dark writing a light one; coloured buttons, badges, headers, photos, emoji and video keep
+         their own colours.  Here: the page under it, form controls and scroll bars dark (color-scheme),
+         placeholders, and the black line icons and signatures (dark ink on a clear sheet) shown light.
+         Screen only: printing and Save PDF stay light. */
+      @media screen {
+        html.mes-dark { color-scheme: dark; background-color: #121316; }
+        html.mes-dark ::placeholder { color: #6b7280 !important; opacity: 1; }
+        html.mes-dark img[src$="-icon.png"],
+        html.mes-dark img[alt*="sign" i],
+        html.mes-dark .ojt-sign, html.mes-dark .ojt-rsign { filter: invert(1) hue-rotate(180deg); mix-blend-mode: screen; }
+        html.mes-dark .mes-theme-keep img[src$="-icon.png"], html.mes-dark .mes-theme-keep img[alt*="sign" i],
+        html.mes-dark [data-signpad] img { filter: none; mix-blend-mode: normal; }
+        html.mes-dark [data-delete]:not([data-delete="icon"]) { background: #24121a !important; }
+        html.mes-dark [data-delete]:not([data-delete="icon"]):not(:disabled):hover { background: #34161f !important; }
+        html.mes-dark [data-delete] { color: #ff5c6b !important; }
+      }
       /* 2026-11-03 — LAN panel app (html.mes-lan + cap-android).  Android 15
          draws the WebView edge-to-edge and ignores StatusBar.setBackgroundColor,
          so the status bar was see-through: page content scrolled visibly behind
@@ -80,7 +119,18 @@
       html.mes-lan .hist-topbar > div[style*="translateX(-50%)"],
       html.mes-lan .audit-topbar > div[style*="translateX(-50%)"],
       html.mes-lan .admin-topbar > div[style*="translateX(-50%)"] {
-        white-space: nowrap; max-width: calc(100% - 250px); overflow: hidden; text-overflow: ellipsis;
+        /* 2026-11-22 — 300 px (was 250): the centred title keeps clear of the
+           Refresh button at the right end of the bar */
+        white-space: nowrap; max-width: calc(100% - 300px); overflow: hidden; text-overflow: ellipsis;
+      }
+      /* …and the 37 px titles are 32 px in the LAN app, so the long ones
+         ("Production Breakdown Slip", "Change Information Note") still fit
+         in full inside that width */
+      html.mes-lan [style*="position: sticky"] > div[style*="translateX(-50%)"][style*="font-size: 37px"],
+      html.mes-lan .hist-topbar > div[style*="translateX(-50%)"][style*="font-size: 37px"],
+      html.mes-lan .audit-topbar > div[style*="translateX(-50%)"][style*="font-size: 37px"],
+      html.mes-lan .admin-topbar > div[style*="translateX(-50%)"][style*="font-size: 37px"] {
+        font-size: 32px !important;
       }
 
       @media (max-width: 600px) {
@@ -188,6 +238,27 @@
            stack. Only the 2 chart headers use flex-wrap:nowrap and the
            landscape one is display:none on the phone, so this is safe. */
         div[style*="flex-wrap: nowrap"] { flex-wrap: wrap !important; row-gap: 4px !important; }
+
+        /* 2026-11-27 — phone-app audit (every page at 360 and 393 px, both themes) */
+        /* Control Board View: the MACHINE pill was squeezed to "Y." — it gets its own line,
+           Supervisor / Control Board under it; the shift-timeline header wraps */
+        .cbv-mgroup { flex-wrap: wrap !important; row-gap: 5px; }
+        .cbv-mgroup > button:first-child { flex: 1 1 100% !important; }
+        .cbv-tlhdr, .cbv-tlhdr > div:first-child { flex-wrap: wrap !important; row-gap: 4px; }
+        /* Supervisor screen chart cards: the machine name was squeezed to nothing by the
+           OK / Alarm / Avg CT figures — name on its own line, figures below */
+        .wl-chdr { height: auto !important; flex-wrap: wrap !important; row-gap: 1px; padding-top: 2px !important; padding-bottom: 2px !important; }
+        .wl-chdr > div:first-child { flex: 1 1 100% !important; }
+        .wl-chdr > div:last-child { flex: 1 1 100% !important; min-width: 0 !important; flex-wrap: wrap; gap: 2px 8px !important; }
+        /* YWD fullscreen: the two panels stack; the model / ideal CT / clock group wraps */
+        .ywd-two { grid-template-columns: minmax(0, 1fr) !important; }
+        .ywd-hright { margin-left: 0 !important; flex-wrap: wrap; }
+        /* Historical Data filter boxes (Video Archive, …): 2 per row, not 4-5 */
+        .filter-grid[style*="grid-template-columns"] { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
+        /* Admin → Production Lines: the buttons go under the line name instead of over it */
+        .ap-linerow { flex-wrap: wrap !important; row-gap: 8px !important; }
+        .ap-linerow > div:nth-child(2) { flex: 1 1 calc(100% - 60px) !important; }
+        .ap-linerow > div:last-child { flex: 1 1 220px; flex-wrap: wrap; }
       }
 
       /* 2026-09-13 — Instant boot loader shown inside #root until React mounts.
@@ -208,6 +279,39 @@
         border: 4px solid rgba(255,255,255,.25); border-top-color: #fff; animation: mesBootSpin .9s linear infinite; }
       #mes-boot .mb-tx { color: #dbe4ff; font: 600 15px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; letter-spacing: .3px; }
     </style>
+    <script>
+      /* 2026-11-26 — THEME (menu → Theme since 27-Nov): "light" (the default: nothing
+         stored), "dark" or "system" (follows the device's light / dark setting).  Kept
+         per device in localStorage (mes-theme), so every PC, phone and panel keeps its
+         own choice.  Runs before the first paint (no light flash), and again on every
+         page change (App.jsx ThemeRoute) and when the device setting changes.  Pages already
+         drawn dark (TV wallboards, Supervisor / Management, Control Board View,
+         Waiting Time, Meeting Videos, Bin Filling, login) and the CMS app inside the
+         MES keep their own colours: KEEP. */
+      (function () {
+        var KEY = "mes-theme";
+        var KEEP = /^\/(login|fullscreen\/|ywd-fullscreen\/|submachine-fullscreen\/|wallboard\/|waiting-time|meeting-videos|bin-filling|control-board-view|thin-rec|cms-portal)|^\/[^\/]+\/(SUPERVISOR|MANAGEMENT)\/?$/;
+        var mq = null;
+        try { mq = window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null; } catch (e) {}
+        function pref() {
+          try { var v = localStorage.getItem(KEY); return v === "dark" || v === "system" ? v : "light"; }
+          catch (e) { return "light"; }
+        }
+        function systemDark() { return !!(mq && mq.matches); }
+        function dark() { var p = pref(); return p === "dark" || (p === "system" && systemDark()); }
+        function apply() {
+          try { document.documentElement.classList.toggle("mes-dark", dark() && !KEEP.test(location.pathname)); } catch (e) {}
+        }
+        function set(v) {
+          try { if (v === "dark" || v === "system") localStorage.setItem(KEY, v); else localStorage.removeItem(KEY); } catch (e) {}
+          apply();
+        }
+        window.__mesTheme = { pref: pref, set: set, dark: dark, systemDark: systemDark, apply: apply, mq: mq };
+        apply();
+        try { if (mq) { if (mq.addEventListener) mq.addEventListener("change", apply); else mq.addListener(apply); } } catch (e) {}
+        window.addEventListener("storage", function (e) { if (e.key === KEY) apply(); });
+      })();
+    </script>
     <script>
       /* 2026-09-05 — Capacitor Android status-bar fix.
          The installed Android app draws the WebView UNDER the status bar and
@@ -299,6 +403,61 @@
     </script>
   </head>
   <body>
+    <script>
+      /* 2026-12-07 — SMOOTH RELOAD (operator: "panel screen smooth refresh ho background me aur open page par koi
+         effect na pade").  When the app reloads itself (new version, LAN watchdog) src/utils/safeReload.js leaves
+         the page's background colour and a picture of the screen in sessionStorage.  Here, before the app starts,
+         that picture is put back on top ("freeze frame") with the same colour and scroll position, so the panel
+         does not blink; once the new app has drawn the page and gone quiet it fades out.  A tap, a key or 7 s
+         removes it in any case.  Only for the same page and only within 30 s of the reload. */
+      (function () {
+        var ov = null;
+        try {
+          var raw = sessionStorage.getItem("mes_freeze");
+          if (!raw) return;
+          sessionStorage.removeItem("mes_freeze");
+          var s = JSON.parse(raw);
+          if (!s || Date.now() - s.at > 30000) return;
+          var de = document.documentElement, bd = document.body;
+          if (s.bg) { de.style.backgroundColor = s.bg; bd.style.backgroundColor = s.bg; }
+          var unbg = function () { de.style.backgroundColor = ""; bd.style.backgroundColor = ""; };
+          if (!s.html || s.path !== location.pathname + location.search) { setTimeout(unbg, 4000); return; }
+          ov = document.createElement("div");
+          ov.id = "mes-freeze";
+          ov.setAttribute("aria-hidden", "true");
+          ov.style.cssText = "position:fixed;inset:0;z-index:2147483646;overflow:hidden;transition:opacity .3s ease;background:" + (s.bg || "#fff");
+          var inner = document.createElement("div");
+          inner.style.cssText = "position:absolute;left:" + (-s.sx || 0) + "px;top:" + (-s.sy || 0) + "px;width:" + (s.w || innerWidth) + "px";
+          inner.innerHTML = s.html;
+          ov.appendChild(inner);
+          bd.appendChild(ov);
+          var t0 = Date.now(), done = false, quiet = null;
+          var release = function () {
+            if (done) return; done = true;
+            try { if (s.sx || s.sy) window.scrollTo(s.sx || 0, s.sy || 0); } catch (e) {}
+            ov.style.opacity = "0";
+            setTimeout(function () { try { ov.remove(); } catch (e) {} unbg(); }, 320);
+          };
+          var settle = function () {
+            clearTimeout(quiet);
+            quiet = setTimeout(function () {
+              var r = document.getElementById("root");
+              if (r && r.children.length && !document.getElementById("mes-boot") && Date.now() - t0 > 1500) release();
+              else settle();
+            }, 700);
+          };
+          document.addEventListener("DOMContentLoaded", function () {
+            var r = document.getElementById("root");
+            if (!r) { release(); return; }
+            new MutationObserver(settle).observe(r, { childList: true, subtree: true, characterData: true });
+            settle();
+          });
+          ov.addEventListener("pointerdown", release);
+          window.addEventListener("keydown", release, { once: true });
+          setTimeout(release, 7000);
+        } catch (e) { try { if (ov) ov.remove(); } catch (e2) {} }
+      })();
+    </script>
     <div id="root">
       <div id="mes-boot">
         <img src="/icon-192.png" alt="MES" />
